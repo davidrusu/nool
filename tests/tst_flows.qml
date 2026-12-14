@@ -1,0 +1,671 @@
+import QtQuick
+import QtTest
+// The real view against a mock hub that really edits: blocks of text, with
+// splits / joins / kinds, answered after `lat` ms, events in the backend's
+// order (layout, then focus).
+Item {
+    id: top
+    width: 1100; height: 800
+    property int lat: 40
+    property bool dropSplits: false
+    property bool failTitleEnter: false
+    property var blocks: []       // [{id, text, kind}]
+    property int nextId: 1
+    property var calls: []
+    function oid(n) { return ("0b" + n + "f").padEnd(64, "0") }
+    function gid(n) { return ("0a" + n + "f").padEnd(64, "0") }
+    function num(obj) { return obj.substring(2, obj.indexOf("f", 2)) }
+    function find(obj) { for (var i = 0; i < blocks.length; i++) if (oid(blocks[i].id) === obj) return i; return -1 }
+    function mk(text, kind) { return { id: "" + (nextId++), text: text, kind: kind || "" } }
+    function setDoc(texts) { nextId = 1; blocks = texts.map(function(t) { return mk(t) }); publish() }
+    function texts() { return blocks.map(function(b) { return b.text }) }
+    property var lastText: ({})
+    function publish() {
+        for (var i = 0; i < blocks.length; i++) {
+            var b = blocks[i]
+            if (lastText[b.id] !== b.text) push(b, applied[b.id] || 0, false)
+        }
+        backend.layout = blocks.map(function(b) {
+            return { t: "leaf", origin: gid(b.id), obj: oid(b.id), atom: "a", parent_origin: "", parent_obj: "", depth: 1,
+                     conflicted: false, kind: b.kind || undefined, num: 0, text: b.text, spans: top.spansOf(b), embeds: top.embedsOf(b) }
+        })
+    }
+    function push(b, seq, forced) {
+        lastText[b.id] = b.text
+        backend.blockUpdated({ object: oid(b.id), text: b.text, spans: spansOf(b), embeds: embedsOf(b), forced: !!forced, seq: seq })
+    }
+    // b.img: the block is one image (its text the object character).
+    function embedsOf(b) {
+        return b.img ? [{ kind: "image", index: 0, payload: gid(b.id), mime: "image/png", url: "" }] : []
+    }
+    // b.em = [from, to): an italic range that, like the hub's, does not grow
+    // when text is typed at its edges.
+    function spansOf(b) {
+        if (!b.em) return [{ text: b.text, marks: [] }]
+        var out = [], cut = [0, b.em[0], b.em[1], b.text.length]
+        for (var i = 0; i < 3; i++)
+            if (cut[i + 1] > cut[i])
+                out.push({ text: b.text.substring(cut[i], cut[i + 1]), marks: i === 1 ? [{ kind: "italic" }] : [] })
+        return out
+    }
+    property var applied: ({})
+    property QtObject logos: QtObject {
+        signal viewModuleReadyChanged(string mod, bool isReady)
+        signal viewModuleCrashed(string mod)
+        function module(n) { return backend }
+        function model(n, m, p) { return pagesModel }
+        function isViewModuleReady(n) { return true }
+        function watch(p, ok, err) {
+            var t = Qt.createQmlObject("import QtQuick; Timer { }", top)
+            t.interval = top.lat
+            t.triggered.connect(function() {
+                var r = p.fx ? p.fx() : {}
+                t.destroy()
+                if (r && r.error) { if (err) err(r.error) } else if (ok) ok(r)
+            })
+            t.start()
+        }
+        function request(i, params, cb) { cb({ ok: false }) }
+        function streamUpload() {}
+    }
+    ListModel { id: pagesModel; ListElement { obj: "p1"; title: "Home"; depth: 0; orphan: false; conflicted: false } }
+    QtObject {
+        id: backend
+        property string hubStatus: "online"
+        property string spaceId: "demo"
+        property string currentPage: "p1"
+        property string pageTitle: "Home"
+        property string statusMessage: "Online"
+        property bool offline: false
+        property var comments: []
+        property var presence: []
+        property var titleConflict: []
+        property var recentSpaces: []
+        property var layout: []
+        signal blockUpdated(var ev)
+        signal focusBlock(var ev)
+        signal focusTitle(var ev)
+        signal error(var ev)
+        function rec(m, a, fx) { top.calls.push(m + " " + JSON.stringify(a)); return { fx: fx } }
+        function start(a) { return rec("start", a) }
+        function set_handle(a) { return { fx: null } }
+        function announce_presence(a) { return { fx: null } }
+        function apply_block_edit(a) {
+            return rec("apply_block_edit", a, function() {
+                var i = top.find(a.object); if (i < 0) return { error: "gone" }
+                var b = top.blocks[i]
+                if (a.pos + a.removed > b.text.length) { top.applied[b.id] = Math.max(top.applied[b.id] || 0, a.seq); top.push(b, top.applied[b.id], true); return { error: "range" } }
+                b.text = b.text.substring(0, a.pos) + a.inserted + b.text.substring(a.pos + a.removed)
+                top.applied[b.id] = Math.max(top.applied[b.id] || 0, a.seq)
+                top.push(b, top.applied[b.id], false)
+                return {}
+            })
+        }
+        function split_block(a) {
+            if (top.dropSplits) { top.calls.push("split_block dropped"); return { fx: function() { return {} } } }
+            return rec("split_block", a, function() {
+                var i = top.find(a.object), b = top.blocks[i]
+                var nb = top.mk(b.text.substring(a.caret), b.kind)
+                b.text = b.text.substring(0, a.caret)
+                top.blocks.splice(i + 1, 0, nb)
+                top.publish()
+                backend.focusBlock({ object: top.oid(nb.id), caret: 0 })
+                return {}
+            })
+        }
+        function join_block(a) {
+            return rec("join_block", a, function() {
+                var i = top.find(a.object); if (i <= 0) return {}
+                var p = top.blocks[i - 1], at = p.text.length
+                p.text += top.blocks[i].text
+                top.blocks.splice(i, 1)
+                top.publish()
+                backend.focusBlock({ object: top.oid(p.id), caret: at })
+                return {}
+            })
+        }
+        function insert_block_after(a) {
+            return rec("insert_block_after", a, function() {
+                if (!a.act) return { error: "act: tstr .size (1..64)" }  // as the contract
+                var i = top.find(a.object), nb = top.mk("")
+                top.blocks.splice(i + 1, 0, nb)
+                top.publish()
+                backend.focusBlock({ object: top.oid(nb.id), caret: 0 })
+                return {}
+            })
+        }
+        function add_comment(a) {
+            return rec("add_comment", a, function() {
+                var tag = ("c" + (top.nextId++)).padEnd(64, "0")
+                backend.comments = backend.comments.concat([{ tag: tag, thread_obj: tag, fragments: [], messages: [] }])
+                return {}
+            })
+        }
+        function reply_comment(a) { return rec("reply_comment", a, function() { return {} }) }
+        function paste_markdown(a) { return rec("paste_markdown", a, function() { return {} }) }
+        function set_block_kind(a) {
+            return rec("set_block_kind", a, function() { top.blocks[top.find(a.object)].kind = a.kind; top.publish(); return {} })
+        }
+        // A laid-out DAG like the backend's: one box per block, a place op then a chain
+        // of chars, each pinning the one before.
+        function page_dag(a) {
+            return rec("page_dag", a, function() {
+                var objects = [], nodes = [], edges = []
+                for (var b = 0; b < top.blocks.length; b++) {
+                    var y = 30 + b * 50
+                    objects.push({ obj: top.oid(top.blocks[b].id), layer: "text", label: "block · " + top.blocks[b].text,
+                                   x: 10, y: y - 20, w: 40 + 30 * (top.blocks[b].text.length + 1), h: 40, label_x: 30, label_y: y - 12 })
+                    nodes.push({ id: top.gid(b), obj: b, layer: "placement", op: "place", label: "place", x: 40, y: y, w: 24, h: 18 })
+                    for (var c = 0; c < top.blocks[b].text.length; c++) {
+                        var x = 70 + 30 * c
+                        edges.push({ from: nodes.length, to: nodes.length - 1, kind: "pin", path: [x - 12, y, x - 15, y, x - 20, y, x - 28, y] })
+                        nodes.push({ id: top.gid(b + "_" + c), obj: b, layer: "text", op: "insert",
+                                     label: top.blocks[b].text[c], x: x, y: y, w: 24, h: 18 })
+                    }
+                }
+                return { dag: { objects: objects, nodes: nodes, edges: edges, width: 400, height: 40 + 50 * top.blocks.length,
+                                total: nodes.length, truncated: false } }
+            })
+        }
+        function mark_block_range(a) { return rec("mark_block_range", a, function() { return {} }) }
+        function rename_page(a) { return rec("rename_page", a, function() { backend.pageTitle = a.title; return {} }) }
+        function title_enter(a) {
+            return rec("title_enter", a, function() {
+                if (top.failTitleEnter) return { error: "no page" }
+                var nb = top.mk("")
+                top.blocks.splice(0, 0, nb)
+                top.publish()
+                backend.focusBlock({ object: top.oid(nb.id), caret: 0 })
+                return {}
+            })
+        }
+    }
+    Loader { id: view; anchors.fill: parent; source: "../src/qml/HashwebView.qml" }
+    function findBy(it, pred) {
+        if (!it) return null
+        if (pred(it)) return it
+        for (var i = 0; i < it.children.length; i++) { var r = findBy(it.children[i], pred); if (r) return r }
+        return null
+    }
+    function editor(n) { var l = view.item.leafRegistry[oid(n)]; return l ? findBy(l, function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) : null }
+    function title() { return findBy(view.item, function(it) { return it.backendTitle !== undefined }) }
+    function focused() {
+        for (var o in view.item.leafRegistry) { var e = editor(num(o)); if (e && e.activeFocus) return { n: num(o), caret: e.cursorPosition } }
+        return null
+    }
+
+    TestCase {
+        name: "flows"
+        when: windowShown
+        function init() { top.lat = 40; top.calls = []; top.failTitleEnter = false; backend.pageTitle = "Home" }
+        function focusTitleEnd() {
+            var t = top.title(); t.forceActiveFocus(); t.cursorPosition = t.text.length
+            top.calls = []
+        }
+        function called(m) { return top.calls.filter(function(c) { return c.indexOf(m + " ") === 0 }) }
+        function settle() { wait(top.lat * 6 + 200) }
+        function startAt(texts, n, caret) {
+            top.setDoc(texts); wait(150)
+            var e = top.editor(n); e.forceActiveFocus(); e.cursorPosition = caret
+            top.calls = []
+        }
+        function typeStr(s) { for (var i = 0; i < s.length; i++) keyClick(s[i]) }
+
+        function test_title_enter_then_type_fast() {
+            top.lat = 300
+            top.setDoc(["body"]); wait(150)
+            focusTitleEnd()
+            keyClick(Qt.Key_Return); typeStr("Hello")
+            settle()
+            compare(top.texts(), ["Hello", "body"])
+            compare(top.title().text, "Home")
+            compare(called("rename_page").length, 0)
+            compare(top.focused().n, "2"); compare(top.focused().caret, 5)
+        }
+        function test_title_enter_reuses_an_empty_first_block() {
+            top.setDoc(["", "x"]); wait(150)
+            focusTitleEnd()
+            keyClick(Qt.Key_Return); typeStr("hi")
+            settle()
+            compare(top.texts(), ["hi", "x"])
+            compare(called("title_enter").length, 0)
+            compare(top.focused().n, "1")
+        }
+        function test_the_dag_view_reads_the_page_and_follows_edits() {
+            top.setDoc(["ab", "c"]); wait(150)
+            var v = view.item, dv = findChild(v, "dagView")
+            verify(dv && !dv.visible)
+            v.dagOpen = true
+            tryVerify(function() { return dv.visible && dv.dag !== null }, 2000)
+            compare(dv.dag.objects.length, 2)
+            compare(dv.dag.nodes.length, 5)
+            // Edges index by node: the second char pins the first.
+            compare(dv.outEdges[2].length, 1)
+            compare(dv.dag.edges[dv.outEdges[2][0]].to, 1)
+            compare(dv.inEdges[1].length, 1)
+            // Hit testing finds the op under a point, and nothing between ops.
+            wait(50); dv.autoFit = false; dv.zoom = 1
+            var p = dv.screenOf(1)
+            compare(dv.hitTest(p.x, p.y), 1)
+            compare(dv.hitTest(p.x + 15, p.y), -1)
+            // A peer's edit re-reads (debounced).
+            var before = called("page_dag").length
+            top.blocks[1].text = "cde"; top.push(top.blocks[1], 1, false)
+            tryVerify(function() { return dv.dag.nodes.length === 7 }, 3000)
+            verify(called("page_dag").length > before)
+            // Closing goes back to the page.
+            dv.selected = 2
+            compare(dv.dag.nodes[dv.selected].label, "b")
+            v.dagOpen = false
+            verify(!dv.visible)
+        }
+
+        function test_the_dag_view_zooms_about_the_pointer_and_pans() {
+            top.setDoc(["ab", "c"]); wait(150)
+            var v = view.item, dv = findChild(v, "dagView")
+            v.dagOpen = true
+            tryVerify(function() { return dv.visible && dv.dag !== null }, 2000)
+            wait(50)
+            // Zooming keeps the op under the pointer where it was.
+            var p = dv.screenOf(1), z = dv.zoom
+            dv.zoomBy(2, p.x, p.y)
+            compare(dv.zoom, z * 2)
+            var q = dv.screenOf(1)
+            fuzzyCompare(q.x, p.x, 0.01); fuzzyCompare(q.y, p.y, 0.01)
+            verify(!dv.autoFit)
+            // Panning moves the drawing with the hand.
+            dv.panBy(12, -7)
+            q = dv.screenOf(1)
+            fuzzyCompare(q.x, p.x + 12, 0.01); fuzzyCompare(q.y, p.y - 7, 0.01)
+            // Dragging the empty background pans too, and selects nothing.
+            dv.selected = -1
+            var area = findChild(dv, "panArea"), before = dv.screenOf(1)
+            mouseDrag(area, 5, 5, 30, 20)
+            q = dv.screenOf(1)
+            fuzzyCompare(q.x, before.x + 30, 1); fuzzyCompare(q.y, before.y + 20, 1)
+            compare(dv.selected, -1)
+            // Clicking an op still selects it.
+            q = dv.screenOf(1)
+            mouseClick(area, q.x, q.y)
+            compare(dv.selected, 1)
+            // The drawing can't be pushed off screen, and 0 fits it again.
+            dv.panBy(100000, 100000)
+            verify(dv.screenOf(1).x < area.width + dv.dag.width * dv.zoom)
+            dv.forceActiveFocus(); keyClick(Qt.Key_0)
+            verify(dv.autoFit)
+            v.dagOpen = false
+        }
+
+        function test_the_dag_view_pinches_to_zoom_about_the_fingers() {
+            top.setDoc(["ab", "c"]); wait(150)
+            var v = view.item, dv = findChild(v, "dagView")
+            v.dagOpen = true
+            tryVerify(function() { return dv.visible && dv.dag !== null }, 2000)
+            wait(50)
+            var area = findChild(dv, "panArea"), z = dv.zoom
+            var c = Qt.point(area.width / 2, area.height / 2)
+            var t = touchEvent(area)
+            t.press(0, area, c.x - 20, c.y).press(1, area, c.x + 20, c.y).commit()
+            for (var i = 1; i <= 10; i++) {
+                t.move(0, area, c.x - 20 - 4 * i, c.y).move(1, area, c.x + 20 + 4 * i, c.y).commit()
+                wait(10)
+            }
+            t.release(0, area, c.x - 60, c.y).release(1, area, c.x + 60, c.y).commit()
+            // Fingers 40 → 120 apart: zoomed well in (the drag threshold eats the first steps).
+            verify(dv.zoom > z * 1.5, "zoom " + z + " → " + dv.zoom)
+            verify(!dv.autoFit)
+            v.dagOpen = false
+        }
+
+        function test_title_enter_failing_keeps_the_typing_in_the_title() {
+            top.failTitleEnter = true
+            top.setDoc(["body"]); wait(150)
+            focusTitleEnd()
+            keyClick(Qt.Key_Return); typeStr("!!")
+            settle()
+            compare(top.texts(), ["body"])
+            compare(backend.pageTitle, "Home!!")
+        }
+        function test_type_enter_type_fast() {
+            startAt([""], "1", 0)
+            typeStr("hello"); keyClick(Qt.Key_Return); typeStr("world")
+            settle()
+            compare(top.texts(), ["hello", "world"])
+            compare(top.focused().n, "2"); compare(top.focused().caret, 5)
+        }
+        function test_double_enter_during_split() {
+            startAt([""], "1", 0)
+            typeStr("a"); keyClick(Qt.Key_Return); keyClick(Qt.Key_Return); typeStr("b")
+            settle()
+            compare(top.texts(), ["a", "", "b"])
+            compare(top.focused().n, "3")
+        }
+        function test_enter_mid_block() {
+            startAt(["headtail"], "1", 4)
+            wait(50)
+            keyClick(Qt.Key_Return); settle()
+            compare(top.texts(), ["head", "tail"])
+            compare(top.focused().n, "2"); compare(top.focused().caret, 0)
+        }
+        function test_backspace_joins() {
+            startAt(["ab", "cd"], "2", 0)
+            keyClick(Qt.Key_Backspace); settle()
+            compare(top.texts(), ["abcd"])
+            compare(top.focused().n, "1"); compare(top.focused().caret, 2)
+            typeStr("X"); settle()
+            compare(top.texts(), ["abXcd"])
+        }
+        function test_hold_backspace_across_blocks() {
+            startAt(["ab", "", "", "cd"], "4", 0)
+            for (var i = 0; i < 4; i++) { keyClick(Qt.Key_Backspace); wait(10) }
+            settle()
+            compare(top.texts(), ["acd"])
+            compare(top.focused().n, "1"); compare(top.focused().caret, 1)
+        }
+        function test_keys_in_the_gap_after_a_join_still_land() {
+            // The join destroys the focused block; until the caret lands in
+            // the joined one, focus sits on the document. A key there must
+            // still reach the page.
+            startAt(["ab", "cd"], "2", 0)
+            var ed = view.item.Window.activeFocusItem
+            keyClick(Qt.Key_Backspace)
+            ed.focus = false  // as when the block goes away
+            verify(view.item.Window.activeFocusItem !== ed)
+            keyClick("X")
+            settle()
+            compare(top.texts(), ["abXcd"])
+        }
+        function test_held_backspace_under_slow_hub() {
+            top.lat = 900  // slower than any fixed timeout would allow
+            startAt(["ab", "", "", "cd"], "4", 0)
+            for (var i = 0; i < 4; i++) { keyClick(Qt.Key_Backspace); wait(10) }
+            wait(5000)
+            compare(top.texts(), ["acd"])
+        }
+        function test_type_right_after_join() {
+            startAt(["ab", "cd"], "2", 0)
+            keyClick(Qt.Key_Backspace); typeStr("XY")
+            settle()
+            compare(top.texts(), ["abXYcd"])
+            compare(top.focused().caret, 4)
+        }
+        function test_enter_then_backspace_fast() {
+            startAt(["abc"], "1", 3)
+            keyClick(Qt.Key_Return); keyClick(Qt.Key_Backspace); typeStr("d")
+            settle()
+            compare(top.texts(), ["abcd"])
+        }
+        function test_enter_type_backspace_in_buffer() {
+            startAt(["x"], "1", 1)
+            keyClick(Qt.Key_Return); typeStr("ab"); keyClick(Qt.Key_Backspace); typeStr("c")
+            settle()
+            compare(top.texts(), ["x", "ac"])
+        }
+        function test_backspace_on_first_block_is_quiet() {
+            startAt(["", "b"], "1", 0)
+            keyClick(Qt.Key_Backspace); typeStr("a")
+            settle()
+            compare(top.texts(), ["a", "b"])
+        }
+        function test_lost_split_answer_types_in_place() {
+            startAt(["ab"], "1", 2)
+            top.dropSplits = true
+            keyClick(Qt.Key_Return); typeStr("cd")
+            wait(1200)
+            top.dropSplits = false
+            compare(top.texts(), ["abcd"])
+        }
+        function test_arrows_move_between_blocks() {
+            startAt(["one", "two"], "1", 3)
+            keyClick(Qt.Key_Down); compare(top.focused().n, "2")
+            keyClick(Qt.Key_Up); compare(top.focused().n, "1")
+            keyClick(Qt.Key_Right); compare(top.focused().n, "2"); compare(top.focused().caret, 0)
+            keyClick(Qt.Key_Left); compare(top.focused().n, "1"); compare(top.focused().caret, 3)
+        }
+        // Held Down walks the whole page, long wrapped blocks included: every press
+        // lands, none is lost while focus crosses a block boundary.
+        function test_held_down_walks_every_block() {
+            var long = "word ".repeat(60)
+            startAt(["a", long, "b", long, "c"], "1", 0)
+            function walk(key, stop) {
+                var seen = []
+                for (var i = 0; i < 40 && !stop(); i++) {
+                    keyClick(key)
+                    var f = top.focused()
+                    var n = f ? f.n : "title"
+                    if (seen[seen.length - 1] !== n) seen.push(n)
+                }
+                return seen.join(",")
+            }
+            compare(walk(Qt.Key_Down, function() { var f = top.focused(); return f && f.n === "5" }), "2,3,4,5")
+            compare(walk(Qt.Key_Up, function() { return top.title().activeFocus }), "4,3,2,1,title")
+        }
+        // The page follows the caret: walking down a page taller than the
+        // window scrolls the last block into view.
+        function test_the_page_follows_the_caret() {
+            var many = []
+            for (var i = 0; i < 60; i++) many.push("line " + i)
+            startAt(many, "1", 0)
+            var f = findChild(view.item, "docScroll").contentItem
+            compare(f.contentY, 0)
+            for (var k = 0; k < 59; k++) keyClick(Qt.Key_Down)
+            compare(top.focused().n, "60")
+            var ed = top.editor("60")
+            var p = ed.mapToItem(f.contentItem, 0, ed.cursorRectangle.y)
+            verify(p.y >= f.contentY && p.y + ed.cursorRectangle.height <= f.contentY + f.height,
+                   "caret at " + p.y + " outside [" + f.contentY + ", " + (f.contentY + f.height) + "]")
+        }
+        // A paste is taken from where the shortcut put it, not from a minimal
+        // diff: text that repeats its surroundings would come back trimmed.
+        function test_a_paste_over_itself_sends_all_of_it() {
+            startAt(["| A | B | | - | - |"], "1", 0)
+            var ed = top.editor("1"), leaf = view.item.leafRegistry[top.oid("1")]
+            ed.select(0, ed.length)
+            leaf.pasteArmed = true
+            leaf.pasteAt = { start: 0, end: ed.length, len: ed.length }
+            var md = "| A | B |\n| - | - |\n"
+            // One change, as a real paste is; <br> reads back as a newline.
+            ed.text = md.replace(/\|/g, "&#124;").replace(/\n/g, "<br>")
+            wait(150)
+            var p = called("paste_markdown")
+            compare(p.length, 1)
+            var a = JSON.parse(p[0].substring("paste_markdown ".length))
+            compare(a.md, md)
+            compare(a.pos, 0)
+            compare(called("apply_block_edit").length, 1, "the replaced text is removed first")
+        }
+        // Modified arrows select (or jump) inside the block: Cmd+Shift+Up on a
+        // one-line block selects it rather than leaving for the block above.
+        function test_modified_arrows_stay_in_the_block() {
+            startAt(["one", "two", "three"], "2", 3)
+            keyClick(Qt.Key_Up, Qt.ControlModifier | Qt.ShiftModifier)
+            compare(top.focused().n, "2")
+            keyClick(Qt.Key_Up, Qt.ShiftModifier)
+            compare(top.focused().n, "2")
+            var ed = top.editor("2")
+            ed.cursorPosition = 0
+            keyClick(Qt.Key_Down, Qt.ShiftModifier)
+            compare(top.focused().n, "2")
+            keyClick(Qt.Key_Left, Qt.ShiftModifier)
+            compare(top.focused().n, "2")
+        }
+        function test_hash_hash_space_makes_a_heading() {
+            startAt([""], "1", 0)
+            typeStr("## Where"); settle()
+            compare(top.texts(), ["# Where"])
+            compare(top.editor("1").cursorPosition, 7)
+        }
+        // Return on a selected image opens a paragraph below it.
+        function test_return_on_an_image_writes_below_it() {
+            top.setDoc(["intro", "\uFFFC"]); top.blocks[1].img = true; top.publish(); top.push(top.blocks[1], 0, true); wait(150)
+            var leaf = view.item.leafRegistry[top.oid("2")]
+            verify(leaf.isImageBlock)
+            // Focus arriving the generic way (the scope's remembered child is the
+            // hidden editor) still ends on the image itself.
+            top.editor("2").forceActiveFocus(); wait(50); top.calls = []
+            tryVerify(function() { return view.item.Window.activeFocusItem === leaf }, 1000, "the image itself is selected")
+            keyClick(Qt.Key_Return); wait(150)
+            tryVerify(function() { return called("insert_block_after").length === 1 }, 2000,
+                      JSON.stringify(top.calls))
+            tryVerify(function() { return top.texts().length === 3 }, 2000)
+            compare(top.texts(), ["intro", "\uFFFC", ""])
+            compare(top.focused().n, "3")
+        }
+        // A new comment takes the keyboard: keys typed right after asking for it
+        // go to the thread, never over the commented text.
+        function test_a_new_comment_takes_the_keyboard() {
+            backend.comments = []
+            startAt(["the convergence problem"], "1", 0)
+            var ed = top.editor("1")
+            ed.select(4, 15)
+            keyClick(Qt.Key_M, Qt.ControlModifier)
+            typeStr("why")        // before the hub has answered
+            tryVerify(function() { var f = view.item.Window.activeFocusItem; return f && f.objectName === "replyField" }, 2000)
+            typeStr("?")
+            var f = view.item.Window.activeFocusItem
+            compare(f.text, "why?")
+            compare(top.texts(), ["the convergence problem"], "the document is untouched")
+            compare(called("apply_block_edit").length, 0)
+            backend.comments = []
+        }
+        // A peer's comment rebuilds the rail; a reply being typed survives it.
+        function test_a_reply_draft_survives_a_peers_comment() {
+            backend.comments = [{ tag: "a".padEnd(64, "0"), thread_obj: "a".padEnd(64, "0"), fragments: [], messages: [{ author: "ana", text: "first" }] }]
+            startAt(["text"], "1", 0)
+            wait(100)
+            var field = findChild(view.item, "replyField")
+            field.forceActiveFocus()
+            typeStr("half a tho")
+            backend.comments = backend.comments.concat([{ tag: "b".padEnd(64, "0"), thread_obj: "b".padEnd(64, "0"), fragments: [], messages: [{ author: "bo", text: "peer" }] }])
+            wait(100)
+            var f = view.item.Window.activeFocusItem
+            verify(f && f.objectName === "replyField", "still replying")
+            compare(f.text, "half a tho")
+            typeStr("ught")
+            compare(f.text, "half a thought")
+            backend.comments = []
+        }
+        // Each run of one person's messages is headed by their name; unsigned
+        // (older) messages show bare.
+        function test_comment_messages_show_their_authors() {
+            backend.comments = [{ tag: "d".padEnd(64, "0"), thread_obj: "d".padEnd(64, "0"), fragments: [],
+                                  messages: [{ author: "ana", text: "one" }, { author: "ana", text: "two" },
+                                             { author: "bo", text: "three" }, { author: "", text: "old" }] }]
+            startAt(["text"], "1", 0)
+            wait(100)
+            var shown = []
+            function walk(it) {
+                if (it.objectName === "commentAuthor" && it.visible) shown.push(it.text)
+                for (var i = 0; i < it.children.length; i++) walk(it.children[i])
+            }
+            walk(view.item)
+            compare(shown, ["ana", "bo"])
+            backend.comments = []
+        }
+        function test_dash_space_makes_bullet() {
+            startAt([""], "1", 0)
+            typeStr("- item"); settle()
+            compare(top.blocks[0].kind, "bullet")
+            compare(top.texts(), ["item"])
+            var leaf = view.item.leafRegistry[top.oid("1")]
+            compare(leaf.blockKind, "bullet")
+            top.blocks[0].kind = ""; top.publish(); wait(100)
+            compare(leaf.blockKind, "")  // an absent kind is plain, not stale
+        }
+        function test_typing_under_slow_hub() {
+            top.lat = 300
+            startAt(["x"], "1", 1)
+            typeStr(" quick brown fox")
+            settle()
+            compare(top.texts(), ["x quick brown fox"])
+            var n = top.calls.filter(function(c) { return c.indexOf("apply_block_edit") === 0 }).length
+            console.log("16 keys under 300ms latency →", n, "calls")
+            verify(n <= 3)
+            compare(top.editor("1").getText(0, 100), "x quick brown fox")
+        }
+        function marks() { return top.calls.filter(function(c) { return c.indexOf("mark_block_range") === 0 }).map(function(c) { var a = JSON.parse(c.substring(17)); return a.kind + ":" + a.start + "-" + a.end }) }
+        function test_markdown_delimiters_mark_as_you_type() {
+            var cases = [["**bold** x", "bold x", ["bold:2-6"]],
+                         ["*it* x", "it x", ["italic:1-3"]],
+                         ["_it_ x", "it x", ["italic:1-3"]],
+                         ["`co` x", "co x", ["code:1-3"]],
+                         ["$x^2$ y", "x^2 y", ["math:1-4"]],
+                         ["snake_case_name", "snake_case_name", []],
+                         ["a * b * c", "a * b * c", []],
+                         ["$5 and $10", "$5 and $10", []],
+                         ["**two words**", "two words", ["bold:2-11"]]]
+            for (var i = 0; i < cases.length; i++) {
+                startAt([""], "1", 0)
+                typeStr(cases[i][0]); settle()
+                compare(top.texts()[0], cases[i][1], cases[i][0])
+                compare(marks(), cases[i][2], cases[i][0])
+            }
+        }
+        function test_bold_shortcut() {
+            startAt(["hello world"], "1", 0)
+            var e = top.editor("1"); e.select(6, 11)
+            keyClick(Qt.Key_B, Qt.ControlModifier); settle()
+            verify(top.calls.some(function(c) { return c.indexOf("mark_block_range") === 0 && c.indexOf('"start":6') !== -1 }), JSON.stringify(top.calls))
+        }
+    
+        // Typing right after an italic run: the editor would carry the italic
+        // over, the hub doesn't; the face must end up as the hub's.
+        function test_typing_after_a_mark_takes_the_hubs_face() {
+            top.setDoc(["say oil now"]); top.blocks[0].em = [4, 7]
+            top.push(top.blocks[0], 0, false); wait(150)
+            var e = top.editor(1); e.forceActiveFocus(); e.cursorPosition = 7
+            typeStr("X"); settle()
+            compare(top.texts(), ["say oilX now"])
+            verify(e.getFormattedText(4, 7).indexOf("italic") !== -1, "oil stays italic")
+            verify(e.getFormattedText(7, 8).indexOf("italic") === -1, e.getFormattedText(7, 8))
+        }
+        // "/page link": the space is part of the command.
+        function test_slash_query_with_a_space() {
+            startAt([""], 1, 0)
+            typeStr("/page link")
+            var m = findChild(view.item, "slashMenu")
+            verify(m.visible)
+            compare(m.filtered.length, 1)
+            compare(m.filtered[0].act, "pagelink")
+            typeStr("zz")
+            verify(!m.visible)
+        }
+        // A multi-line paste into the title keeps its first line as the title and
+        // pastes the rest into the page, not 15 KB of title the hub refuses.
+        function test_a_paste_into_the_title_fills_the_page() {
+            startAt(["body"], "1", 0)
+            var t = top.title()
+            t.forceActiveFocus()
+            t.selectAll()
+            t.remove(0, t.length)
+            t.insert(0, "Guide\n\n# Intro\n\nBody")
+            settle()
+            compare(called("rename_page"), ['rename_page {"title":"Guide"}'])
+            var p = called("paste_markdown")
+            compare(p.length, 1)
+            compare(JSON.parse(p[0].slice("paste_markdown ".length)).md, "# Intro\n\nBody")
+            compare(t.text, "Guide")
+        }
+        // Titles clip to the contract's 1024 UTF-8 bytes, on a character boundary.
+        function test_a_huge_title_is_clipped_to_fit() {
+            startAt(["body"], "1", 0)
+            var t = top.title()
+            t.forceActiveFocus()
+            t.selectAll()
+            t.remove(0, t.length)
+            t.insert(0, "é".repeat(600))
+            settle()
+            var r = called("rename_page")
+            compare(r.length, 1)
+            compare(JSON.parse(r[0].slice("rename_page ".length)).title, "é".repeat(512))
+        }
+        // A title longer than the column wraps instead of scrolling its start away.
+        function test_a_long_title_wraps() {
+            backend.pageTitle = "The Strait of Hormuz: a short history of a narrow and much fought-over waterway"
+            var t = top.title()
+            tryVerify(function() { return t.text === backend.pageTitle })
+            verify(t.lineCount > 1, "lines " + t.lineCount)
+            compare(called("rename_page").length, 0)
+        }
+    }
+}

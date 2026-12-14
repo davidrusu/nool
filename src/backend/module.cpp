@@ -1,0 +1,1576 @@
+// hashweb_ui_backend: the backend of Nool, the HashWeb notes app for Basecamp (contracts/hashweb_ui_backend.cddl).
+//
+// The hub (hashweb_module) owns the documents and every kb gesture; this module holds the view's
+// session: the open space and page, the view state and its change events, the page list
+// (snapshot + deltas), presence, and image uploads. Gestures forward to the hub's kb family,
+// then re-read the page so the view's state and the caret move together.
+//
+// Threads (shared mode: handlers run concurrently on the SDK's threads):
+// - `op_mu_` serializes every session read-modify-write, hub calls included (they are short;
+//   the hub serializes per space anyway).
+// - Nothing publishes under a mutex: events are queued, in order, to the outbox thread, the
+//   only publisher.
+// - Hub events arrive on SDK delivery threads, which must not call the hub: they flag the
+//   worker thread, which also runs the presence heartbeat.
+
+#include "dag_layout.hpp"
+#include "hashweb_ui_backend.hpp"
+#include "hub.hpp"
+#include "util.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cxxabi.h>
+#include <typeinfo>
+#include <cstdlib>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+// NOOL_TIMING=1: one stderr line per gesture / rebuild phase, for profiling large pages.
+bool timing_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("NOOL_TIMING");
+        return v && *v && *v != '0';
+    }();
+    return on;
+}
+struct Timer {
+    const char* what;
+    std::string detail;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    explicit Timer(const char* w, std::string d = {}) : what(w), detail(std::move(d)) {}
+    double ms() const {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+    bool stopped = false;
+    void stop() {
+        if (stopped) return;
+        stopped = true;
+        if (!timing_on()) return;
+        std::fprintf(stderr, "[nool-timing] %s %.2fms%s%s\n", what, ms(), detail.empty() ? "" : " ",
+                     detail.c_str());
+        std::fflush(stderr);
+    }
+    ~Timer() { stop(); }
+};
+template <class T>
+std::string type_name() {
+    int st = 0;
+    char* d = abi::__cxa_demangle(typeid(T).name(), nullptr, nullptr, &st);
+    std::string out = st == 0 && d ? d : typeid(T).name();
+    std::free(d);
+    if (auto at = out.rfind("::"); at != std::string::npos) out = out.substr(at + 2);
+    return out;
+}
+}  // namespace
+
+namespace hw = ::hashweb;
+namespace ui = ::hashweb_ui;
+using ::logos::sdk::Invocation;
+using ::logos::sdk::Result;
+
+namespace hwui {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr auto kPresenceInterval = std::chrono::seconds(3);
+constexpr std::size_t kMaxUploads = 4;
+constexpr std::size_t kMaxUploadBytes = 16u * 1024u * 1024u;  // the hub's kb_insert_image bound
+constexpr auto kUploadTtl = std::chrono::minutes(10);
+// Dot is superlinear in the graph: the DAG view reads the first ops of a big page.
+constexpr std::uint32_t kDagDefaultNodes = 1500;
+constexpr auto kFrameDebounce = std::chrono::milliseconds(40);
+constexpr auto kReconnectInterval = std::chrono::seconds(5);
+
+// --- response arms ---------------------------------------------------------------------------------
+//
+// Every response is a two-armed variant: a success arm and `{ failure }`. These find the arms by
+// shape, so one helper serves every method.
+
+struct Err {
+    std::string code;
+    std::string detail;
+};
+
+template <class T>
+concept HasFailure = requires(T t) { t.failure; };
+
+template <class V, std::size_t I = 0>
+constexpr std::size_t failure_index() {
+    static_assert(std::variant_size_v<V> == 2, "a response is { ok } / { failure }");
+    if constexpr (HasFailure<std::variant_alternative_t<I, V>>) {
+        return I;
+    } else {
+        return failure_index<V, I + 1>();
+    }
+}
+
+template <class Resp>
+using Arms = decltype(Resp::arm);
+template <class Resp>
+inline constexpr std::size_t kFail = failure_index<Arms<Resp>>();
+template <class Resp>
+inline constexpr std::size_t kOk = 1 - kFail<Resp>;
+template <class Resp>
+using OkOf = std::variant_alternative_t<kOk<Resp>, Arms<Resp>>;
+
+std::string code_name(hw::Failure_code c) {
+    switch (c) {
+        case hw::Failure_code::Invalid_argument: return "invalid-argument";
+        case hw::Failure_code::Not_found: return "not-found";
+        case hw::Failure_code::Not_joined: return "not-joined";
+        case hw::Failure_code::Out_of_range: return "out-of-range";
+        case hw::Failure_code::Too_large: return "too-large";
+        case hw::Failure_code::Failed: break;
+    }
+    return "failed";
+}
+
+// A hub call's success arm, or the failure in `e`.
+template <class Resp>
+std::optional<OkOf<Resp>> ok_of(Result<Resp> r, Err& e) {
+    if (!r) {
+        e = {"hub-unavailable", r.error().message.value_or("the hashweb_module call failed")};
+        return std::nullopt;
+    }
+    auto& arms = r.value().arm;
+    if (arms.index() == kFail<Resp>) {
+        const auto& f = std::get<kFail<Resp>>(arms).failure;
+        e = {code_name(f.code), f.detail.value_or("")};
+        return std::nullopt;
+    }
+    return std::get<kOk<Resp>>(std::move(arms));
+}
+
+// At most `max` bytes of UTF-8, cut on a character boundary.
+std::string clip(std::string s, std::size_t max) {
+    if (s.size() <= max) return s;
+    std::size_t n = max;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    s.resize(n);
+    return s;
+}
+
+template <class Resp, class... A>
+Resp ui_ok(A&&... a) {
+    Resp r;
+    r.arm.template emplace<kOk<Resp>>(std::forward<A>(a)...);
+    return r;
+}
+
+template <class Resp>
+Resp ui_fail(const Err& e) {
+    std::variant_alternative_t<kFail<Resp>, Arms<Resp>> arm;
+    arm.failure.code = clip(e.code.empty() ? "failed" : e.code, 64);
+    if (!e.detail.empty()) arm.failure.detail = clip(e.detail, 512);
+    Resp r;
+    r.arm.template emplace<kFail<Resp>>(std::move(arm));
+    return r;
+}
+
+// --- hub → view ------------------------------------------------------------------------------------
+
+std::vector<ui::Span> to_ui(const std::vector<hw::Span>& spans) {
+    std::vector<ui::Span> out;
+    out.reserve(spans.size());
+    std::uint32_t pos = 0;
+    for (const auto& s : spans) {
+        ui::Span u;
+        u.text = s.text;
+        u.start = pos;
+        pos += utf16_len(s.text);
+        u.end = pos;
+        for (const auto& m : s.marks) {
+            ui::Mark um;
+            // Peer-authored: held to the contract's bounds, or the whole event is refused.
+            um.kind = clip(m.kind, 1024);
+            for (const auto& v : m.values) um.values.push_back(clip(v, 1024));
+            u.marks.push_back(std::move(um));
+        }
+        out.push_back(std::move(u));
+    }
+    return out;
+}
+
+ui::Embed to_ui(const hw::Kb_embed& e) {
+    ui::Embed u;
+    if (const auto* p = std::get_if<hw::Kb_embed_AR_Page>(&e.arm)) {
+        u.idx = p->index;
+        u.payload = hex(p->payload);
+        u.kind = ui::Embed_Kind::Page;
+        u.title = p->title;
+    } else if (const auto* t = std::get_if<hw::Kb_embed_AR_Table>(&e.arm)) {
+        u.idx = t->index;
+        u.payload = hex(t->payload);
+        u.kind = ui::Embed_Kind::Table;
+        std::vector<std::vector<ui::Cell>> rows;
+        for (const auto& row : t->rows) {
+            std::vector<ui::Cell> cells;
+            for (const auto& c : row) {
+                ui::Cell uc;
+                uc.obj = hex(c.obj);
+                uc.text = c.text;
+                cells.push_back(std::move(uc));
+            }
+            rows.push_back(std::move(cells));
+        }
+        u.rows = std::move(rows);
+    } else {
+        const auto& a = std::get<hw::Kb_embed_AR_Map_index_kind_payload>(e.arm);
+        u.idx = a.index;
+        u.payload = hex(a.payload);
+        switch (a.kind) {
+            case hw::Kb_embed_AR_Map_index_kind_payload_Kind::Image: u.kind = ui::Embed_Kind::Image; break;
+            case hw::Kb_embed_AR_Map_index_kind_payload_Kind::Pending: u.kind = ui::Embed_Kind::Pending; break;
+            case hw::Kb_embed_AR_Map_index_kind_payload_Kind::Chip: u.kind = ui::Embed_Kind::Chip; break;
+        }
+    }
+    return u;
+}
+
+std::vector<ui::Embed> to_ui(const std::vector<hw::Kb_embed>& embeds) {
+    std::vector<ui::Embed> out;
+    out.reserve(embeds.size());
+    for (const auto& e : embeds) out.push_back(to_ui(e));
+    return out;
+}
+
+void place_of(ui::Node& n, const hw::Kb_block& b) {
+    n.origin = hex(b.origin);
+    n.obj = hex(b.obj);
+    n.atom = hex(b.atom);
+    n.parent_origin = hex(b.parent_origin);
+    n.parent_obj = hex(b.parent_obj);
+    n.depth = b.depth;
+    n.conflicted = b.conflicted;
+}
+
+ui::Node to_ui(const hw::Kb_node& n) {
+    ui::Node u;
+    if (const auto* l = std::get_if<hw::Kb_node_AR_Map_leaf>(&n.arm)) {
+        const auto& leaf = l->leaf;
+        place_of(u, leaf.block);
+        u.t = ui::Node_T::Leaf;
+        if (!leaf.kind.empty()) u.kind = clip(leaf.kind, 256);
+        if (leaf.number > 0) u.num = leaf.number;
+        u.text = leaf.text;
+        u.spans = to_ui(leaf.spans);
+        u.embeds = to_ui(leaf.embeds);
+    } else {
+        const auto& c = std::get<hw::Kb_node_AR_Map_children_container>(n.arm);
+        place_of(u, c.container);
+        u.t = ui::Node_T::Cont;
+        std::vector<ui::Node> kids;
+        kids.reserve(c.children.size());
+        for (const auto& k : c.children) kids.push_back(to_ui(k));
+        u.children = std::move(kids);
+    }
+    return u;
+}
+
+// The layout minus what typing changes: equal structures keep the view's delegates alive, and
+// content then travels by block_updated_event. Atoms go too (a move re-anchors without a
+// visual change).
+std::vector<ui::Node> structure_of(const std::vector<ui::Node>& layout) {
+    std::vector<ui::Node> out = layout;
+    for (auto& n : out) {
+        n.text.reset();
+        n.spans.reset();
+        n.embeds.reset();
+        n.atom.clear();
+        if (n.children) n.children = structure_of(*n.children);
+    }
+    return out;
+}
+
+ui::Hub_status status_of(hw::Network_state s, const std::optional<std::string>& detail, std::string& msg) {
+    const std::string d = detail.value_or("");
+    switch (s) {
+        case hw::Network_state::Online: msg = "Online"; return ui::Hub_status::Online;
+        case hw::Network_state::Degraded:
+            msg = d.empty() ? "Online (degraded)" : "Online (degraded): " + d;
+            return ui::Hub_status::Online;
+        case hw::Network_state::Offline: msg = "Offline: edits stay local until you reconnect"; return ui::Hub_status::Offline;
+        case hw::Network_state::Unbound: msg = "No delivery node: edits stay local"; return ui::Hub_status::Offline;
+        case hw::Network_state::Starting: msg = "Connecting to delivery..."; return ui::Hub_status::Initialising;
+        case hw::Network_state::Disconnected: msg = "Reconnecting to delivery..."; return ui::Hub_status::Initialising;
+        case hw::Network_state::Stopped: msg = "Delivery stopped"; return ui::Hub_status::Stopped;
+        case hw::Network_state::Failed: break;
+    }
+    msg = d.empty() ? "Delivery failed" : d;
+    return ui::Hub_status::Error;
+}
+
+// --- the module ------------------------------------------------------------------------------------
+
+class Backend final : public ::logos::module::HashwebUiBackendBase {
+public:
+    explicit Backend(const ::logos::sdk::ModuleInit& init) : svc_(init.services), sid_(random_hex(6)) {
+        view_.hub_status = ui::Hub_status::Initialising;
+        view_.status_message = "Starting...";
+        HubLink::Sink sink;
+        sink.on_frame = [this](const hw::Frame_event& ev) {
+            std::lock_guard<std::mutex> l(wmu_);
+            if (ev.space == watched_space_) {
+                dirty_ = true;
+                wcv_.notify_one();
+            }
+        };
+        sink.on_network = [this](const hw::Network_state_changed_event& ev) {
+            std::lock_guard<std::mutex> l(wmu_);
+            net_ = ev;
+            wcv_.notify_one();
+        };
+        sink.on_reopened = [this] {
+            std::lock_guard<std::mutex> l(wmu_);
+            reopened_ = true;
+            wcv_.notify_one();
+        };
+        sink.on_lost = [this] {
+            std::lock_guard<std::mutex> l(wmu_);
+            lost_ = true;
+            wcv_.notify_one();
+        };
+        hub_ = std::make_unique<HubLink>(svc_, std::move(sink));
+        outbox_ = std::thread([this] { outbox_loop(); });
+        worker_ = std::thread([this] { worker_loop(); });
+    }
+
+    ~Backend() override { destroy(); }
+
+    void destroy() noexcept override {
+        {
+            std::lock_guard<std::mutex> l(wmu_);
+            if (stop_) return;
+            stop_ = true;
+            wcv_.notify_one();
+        }
+        hub_->close();  // ends in-flight hub calls
+        if (worker_.joinable()) worker_.join();
+        {
+            std::lock_guard<std::mutex> l(omu_);
+            ostop_ = true;
+            ocv_.notify_all();
+        }
+        if (outbox_.joinable()) outbox_.join();  // drains what is queued first
+    }
+
+    // -- view state --
+
+    Result<ui::Get_view_state_response> get_view_state(Invocation&, const ui::Get_view_state_request&) override {
+        // Older patches still queued would land after this snapshot and regress it.
+        drain_outbox();
+        std::lock_guard<std::mutex> l(op_mu_);
+        return view_;
+    }
+
+    Result<ui::Pages_snapshot_response> pages_snapshot(Invocation&, const ui::Pages_snapshot_request& r) override {
+        std::lock_guard<std::mutex> l(op_mu_);
+        ui::Pages_snapshot_response out;
+        out.revision = rev_;
+        out.total = static_cast<std::uint32_t>(rows_.size());
+        const std::size_t off = std::min<std::size_t>(r.offset.value_or(0), rows_.size());
+        const std::size_t lim = r.limit.value_or(0) == 0 ? rows_.size() : *r.limit;
+        const std::size_t end = std::min(rows_.size(), off + lim);
+        out.rows.assign(rows_.begin() + static_cast<std::ptrdiff_t>(off), rows_.begin() + static_cast<std::ptrdiff_t>(end));
+        return out;
+    }
+
+    // -- spaces --
+
+    Result<ui::Start_response> start(Invocation&, const ui::Start_request&) override {
+        return run<ui::Start_response>([&](Err& e) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            reopened_locked(*c);
+            rebuild_locked(*c);
+            started_ = true;
+            // Opening the route queued the same work for the worker; it is done.
+            std::lock_guard<std::mutex> l(wmu_);
+            reopened_ = false;
+            return true;
+        });
+    }
+
+    Result<ui::Join_space_response> join_space(Invocation&, const ui::Join_space_request& r) override {
+        return run<ui::Join_space_response>([&](Err& e) {
+            const std::string space(trim(r.space));
+            if (space.empty()) return fail(e, "invalid-argument", "a space id is required");
+            if (space == space_) return true;  // already here: keep the open page
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Join_space_request q;
+            q.space = space;
+            if (!ok_of(c->join_space(q), e)) return false;
+            close_page_locked();
+            set_space_locked(space);
+            set(view_.status_message, patch_.status_message, "Joined " + space);
+            refresh_spaces_locked(*c);
+            rebuild_pages_locked(*c);
+            if (!hub_pages_.empty()) open_page_locked(*c, hub_pages_.front().obj);
+            return true;
+        });
+    }
+
+    Result<ui::Leave_space_response> leave_space(Invocation&, const ui::Leave_space_request&) override {
+        return run<ui::Leave_space_response>([&](Err& e) {
+            if (space_.empty()) return true;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Leave_space_request q;
+            q.space = space_;
+            if (!ok_of(c->leave_space(q), e)) return false;
+            close_page_locked();
+            set_space_locked("");
+            hub_pages_.clear();
+            publish_rows_locked({});
+            last_presence_.clear();
+            set(view_.presence, patch_.presence, {});
+            refresh_spaces_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Set_offline_response> set_offline(Invocation&, const ui::Set_offline_request& r) override {
+        return run<ui::Set_offline_response>([&](Err& e) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Set_offline_request q;
+            q.offline = r.offline;
+            auto res = c->set_offline(q);
+            if (!res) return fail(e, "hub-unavailable", res.error().message.value_or("set_offline failed"));
+            return true;  // the hub's network_state_changed_event carries the new state
+        });
+    }
+
+    // -- pages --
+
+    Result<ui::Open_page_response> open_page(Invocation&, const ui::Open_page_request& r) override {
+        return run<ui::Open_page_response>([&](Err& e) {
+            if (r.page.empty()) {
+                close_page_locked();
+                return true;
+            }
+            auto page = id_arg(r.page, e);
+            if (!page || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            return c && open_page_locked(*c, *page, &e);
+        });
+    }
+
+    Result<ui::New_page_response> new_page(Invocation&, const ui::New_page_request&) override {
+        return run<ui::New_page_response>([&](Err& e) { return create_page_locked(std::nullopt, e); });
+    }
+
+    Result<ui::New_subpage_response> new_subpage(Invocation&, const ui::New_subpage_request&) override {
+        return run<ui::New_subpage_response>([&](Err& e) { return need_page(e) && create_page_locked(page_, e); });
+    }
+
+    Result<ui::Delete_page_response> delete_page(Invocation&, const ui::Delete_page_request&) override {
+        return run<ui::Delete_page_response>([&](Err& e) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_delete_page_request q;
+            q.space = space_;
+            q.page = *page_;
+            if (!ok_of(c->kb_delete_page(q), e)) return false;
+            close_page_locked();
+            rebuild_pages_locked(*c);
+            if (!hub_pages_.empty()) open_page_locked(*c, hub_pages_.front().obj);
+            return true;
+        });
+    }
+
+    Result<ui::Rename_page_response> rename_page(Invocation&, const ui::Rename_page_request& r) override {
+        return run<ui::Rename_page_response>([&](Err& e) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_set_title_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.title = r.title;
+            if (!ok_of(c->kb_set_title(q), e)) return false;
+            set(view_.page_title, patch_.page_title, r.title.empty() ? std::string("Untitled") : r.title);
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Drop_page_response> drop_page(Invocation&, const ui::Drop_page_request& r) override {
+        return run<ui::Drop_page_response>([&](Err& e) {
+            auto src = id_arg(r.src, e);
+            auto target = id_arg(r.target, e);
+            if (!src || !target || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_move_page_request q;
+            q.space = space_;
+            q.page = *src;
+            q.target = *target;
+            switch (r.zone) {
+                case ui::Drop_page_request_Zone::Above: q.zone = hw::Kb_move_page_request_Zone::Above; break;
+                case ui::Drop_page_request_Zone::Below: q.zone = hw::Kb_move_page_request_Zone::Below; break;
+                case ui::Drop_page_request_Zone::Into: q.zone = hw::Kb_move_page_request_Zone::Into; break;
+            }
+            if (!ok_of(c->kb_move_page(q), e)) return false;
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Title_enter_response> title_enter(Invocation&, const ui::Title_enter_request&) override {
+        return run<ui::Title_enter_response>([&](Err& e) { return insert_block_locked(std::nullopt, "", e); });
+    }
+
+    // -- blocks --
+
+    Result<ui::Apply_block_edit_response> apply_block_edit(Invocation&, const ui::Apply_block_edit_request& r) override {
+        return run<ui::Apply_block_edit_response>([&](Err& e) {
+            auto block = id_arg(r.object, e);
+            if (!block || !need_space(e)) return false;
+            // Processed, applied or not: the next read reports it (the view waits on it).
+            auto& applied = applied_seq_[r.object];
+            applied = std::max(applied, r.seq);
+            auto c = hub_locked(e);
+            if (c) {
+                hw::Kb_edit_request q;
+                q.space = space_;
+                q.block = *block;
+                q.pos = r.pos;
+                q.removed = r.removed;
+                q.inserted = r.inserted;
+                if (ok_of(c->kb_edit(q), e)) return true;  // the hub's frame echo refreshes the view
+                rebuild_blocks_locked(*c);
+            }
+            // The editor's shadow advanced but the hub did not: push the hub's text (or the last
+            // read of it, with the hub unreachable) as authoritative, so the editor resyncs
+            // instead of keeping text the hub never took.
+            if (auto it = content_.find(r.object); it != content_.end()) {
+                ui::Block_updated_event ev;
+                ev.object = r.object;
+                ev.text = it->second.text;
+                ev.spans = it->second.spans;
+                ev.embeds = it->second.embeds;
+                ev.forced = true;
+                ev.seq = applied;
+                reported_seq_[r.object] = applied;
+                emit(std::move(ev));
+            }
+            return false;
+        });
+    }
+
+    Result<ui::Split_block_response> split_block(Invocation&, const ui::Split_block_request& r) override {
+        return block_gesture<ui::Split_block_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_split_block_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = b;
+            q.caret = r.caret;
+            auto ok = ok_of(c.kb_split_block(q), e);
+            return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
+        });
+    }
+
+    Result<ui::Join_block_response> join_block(Invocation&, const ui::Join_block_request& r) override {
+        return block_gesture<ui::Join_block_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_join_block_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = b;
+            auto ok = ok_of(c.kb_join_block(q), e);
+            return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
+        });
+    }
+
+    Result<ui::Set_block_kind_response> set_block_kind(Invocation&, const ui::Set_block_kind_request& r) override {
+        return block_gesture<ui::Set_block_kind_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_set_block_kind_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = b;
+            q.kind = r.kind;
+            return done(ok_of(c.kb_set_block_kind(q), e));
+        });
+    }
+
+    Result<ui::Mark_block_range_response> mark_block_range(Invocation&, const ui::Mark_block_range_request& r) override {
+        return block_gesture<ui::Mark_block_range_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_mark_request q;
+            q.space = space_;
+            q.block = b;
+            q.start = r.start;
+            q.end = r.end;
+            q.kind = r.kind;
+            q.value = r.value;
+            return done(ok_of(c.kb_mark(q), e));
+        });
+    }
+
+    Result<ui::Unmark_block_range_response> unmark_block_range(Invocation&, const ui::Unmark_block_range_request& r) override {
+        return block_gesture<ui::Unmark_block_range_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_unmark_request q;
+            q.space = space_;
+            q.block = b;
+            q.start = r.start;
+            q.end = r.end;
+            q.kind = r.kind;
+            return done(ok_of(c.kb_unmark(q), e));
+        });
+    }
+
+    Result<ui::Make_heading_response> make_heading(Invocation&, const ui::Make_heading_request& r) override {
+        return block_gesture<ui::Make_heading_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_make_heading_request q;
+            q.space = space_;
+            q.block = b;
+            return done(ok_of(c.kb_make_heading(q), e));
+        });
+    }
+
+    Result<ui::Make_block_region_response> make_block_region(Invocation&, const ui::Make_block_region_request& r) override {
+        return block_gesture<ui::Make_block_region_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_make_region_request q;
+            q.space = space_;
+            q.block = b;
+            if (r.kind == "codeblock") {
+                q.kind = hw::Kb_make_region_request_Kind::Codeblock;
+            } else if (r.kind == "eqblock") {
+                q.kind = hw::Kb_make_region_request_Kind::Eqblock;
+            } else {
+                fail(e, "invalid-argument", "a region is \"codeblock\" or \"eqblock\"");
+                return std::optional<std::optional<hw::Kb_focus>>();
+            }
+            return done(ok_of(c.kb_make_region(q), e));
+        });
+    }
+
+    Result<ui::Insert_block_after_response> insert_block_after(Invocation&, const ui::Insert_block_after_request& r) override {
+        return run<ui::Insert_block_after_response>([&](Err& e) {
+            auto block = id_arg(r.object, e);
+            return block && insert_block_locked(block, r.act, e);
+        });
+    }
+
+    Result<ui::Add_block_at_end_response> add_block_at_end(Invocation&, const ui::Add_block_at_end_request&) override {
+        return run<ui::Add_block_at_end_response>([&](Err& e) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_append_block_request q;
+            q.space = space_;
+            q.page = *page_;
+            auto ok = ok_of(c->kb_append_block(q), e);
+            if (!ok) return false;
+            after_locked(*c, ok->focus);
+            return true;
+        });
+    }
+
+    Result<ui::Move_block_response> move_block(Invocation&, const ui::Move_block_request& r) override {
+        return block_gesture<ui::Move_block_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_move_block_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = b;
+            q.delta = r.delta;
+            auto ok = ok_of(c.kb_move_block(q), e);
+            return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
+        });
+    }
+
+    Result<ui::Drop_block_response> drop_block(Invocation&, const ui::Drop_block_request& r) override {
+        return run<ui::Drop_block_response>([&](Err& e) {
+            auto src = id_arg(r.src, e);
+            auto target = id_arg(r.target, e);
+            if (!src || !target || !need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_drop_block_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.src = *src;
+            q.target = *target;
+            switch (r.dir) {
+                case ui::Drop_block_request_Dir::Top: q.dir = hw::Kb_drop_block_request_Dir::Top; break;
+                case ui::Drop_block_request_Dir::Bottom: q.dir = hw::Kb_drop_block_request_Dir::Bottom; break;
+                case ui::Drop_block_request_Dir::Left: q.dir = hw::Kb_drop_block_request_Dir::Left; break;
+                case ui::Drop_block_request_Dir::Right: q.dir = hw::Kb_drop_block_request_Dir::Right; break;
+            }
+            auto ok = ok_of(c->kb_drop_block(q), e);
+            if (!ok) return false;
+            after_locked(*c, ok->focus);
+            return true;
+        });
+    }
+
+    Result<ui::Drop_to_end_response> drop_to_end(Invocation&, const ui::Drop_to_end_request& r) override {
+        return run<ui::Drop_to_end_response>([&](Err& e) {
+            auto src = id_arg(r.src, e);
+            if (!src || !need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_drop_to_end_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.src = *src;
+            if (!ok_of(c->kb_drop_to_end(q), e)) return false;
+            after_locked(*c, std::nullopt);
+            return true;
+        });
+    }
+
+    Result<ui::Paste_markdown_response> paste_markdown(Invocation&, const ui::Paste_markdown_request& r) override {
+        return block_gesture<ui::Paste_markdown_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            if (trim(r.md).empty()) return std::optional<std::optional<hw::Kb_focus>>(std::optional<hw::Kb_focus>());
+            hw::Kb_paste_markdown_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = b;
+            q.caret = r.pos;
+            q.md = r.md;
+            auto ok = ok_of(c.kb_paste_markdown(q), e);
+            return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
+        });
+    }
+
+    // -- embeds --
+
+    Result<ui::Insert_table_response> insert_table(Invocation&, const ui::Insert_table_request& r) override {
+        return block_gesture<ui::Insert_table_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_insert_table_request q;
+            q.space = space_;
+            q.block = b;
+            q.pos = r.pos;
+            return done(ok_of(c.kb_insert_table(q), e));
+        });
+    }
+
+    Result<ui::Table_add_row_response> table_add_row(Invocation&, const ui::Table_add_row_request& r) override {
+        return block_gesture<ui::Table_add_row_response>(r.table, [&](HubClient& c, const Id& t, Err& e) {
+            hw::Kb_table_add_row_request q;
+            q.space = space_;
+            q.table = t;
+            return done(ok_of(c.kb_table_add_row(q), e));
+        });
+    }
+
+    Result<ui::Table_add_col_response> table_add_col(Invocation&, const ui::Table_add_col_request& r) override {
+        return block_gesture<ui::Table_add_col_response>(r.table, [&](HubClient& c, const Id& t, Err& e) {
+            hw::Kb_table_add_col_request q;
+            q.space = space_;
+            q.table = t;
+            return done(ok_of(c.kb_table_add_col(q), e));
+        });
+    }
+
+    Result<ui::Insert_page_link_response> insert_page_link(Invocation&, const ui::Insert_page_link_request& r) override {
+        return block_gesture<ui::Insert_page_link_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            auto target = id_arg(r.page, e);
+            if (!target) return std::optional<std::optional<hw::Kb_focus>>();
+            hw::Kb_insert_page_link_request q;
+            q.space = space_;
+            q.block = b;
+            q.pos = r.pos;
+            q.target = *target;
+            return done(ok_of(c.kb_insert_page_link(q), e));
+        });
+    }
+
+    // The open page's op DAG for the visualizer: the hub's read, laid out by graphviz
+    // (dag_layout.cpp) outside the op lock.
+    Result<ui::Page_dag_response> page_dag(Invocation&, const ui::Page_dag_request& r) override {
+        Err e;
+        std::optional<hw::Kb_dag> raw;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            std::optional<HubClient> c;
+            if (need_page(e)) c = hub_locked(e);
+            if (c) {
+                hw::Kb_page_dag_request q;
+                q.space = space_;
+                q.page = *page_;
+                q.max_nodes = r.max_nodes ? r.max_nodes : std::optional<std::uint32_t>(kDagDefaultNodes);
+                if (auto ok = ok_of(c->kb_page_dag(q), e)) raw = std::move(ok->dag);
+            }
+        }
+        if (!raw) return ui_fail<ui::Page_dag_response>(e);
+        std::string why;
+        auto dag = layout_dag(*raw, why);
+        if (!dag) {
+            e.code = "LAYOUT_FAILED";
+            e.detail = why;
+            return ui_fail<ui::Page_dag_response>(e);
+        }
+        ui::Page_dag_response_AR_Map_dag arm;
+        arm.dag = std::move(*dag);
+        return ui_ok<ui::Page_dag_response>(std::move(arm));
+    }
+
+    Result<ui::Request_image_response> request_image(Invocation&, const ui::Request_image_request& r) override {
+        Err e;
+        std::optional<std::string> url;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            auto artifact = id_arg(r.artifact, e);
+            std::optional<HubClient> c;
+            if (artifact && need_space(e)) c = hub_locked(e);
+            if (c) {
+                hw::Resolve_bytes_request q;
+                q.space = space_;
+                q.artifact = *artifact;
+                if (auto ok = ok_of(c->resolve_bytes(q), e)) {
+                    url.emplace();
+                    // The view hands this to SandboxImages.sourceFor, which takes PNG and JPEG;
+                    // anything else stays "" and renders as a chip.
+                    if (ok->bytes) {
+                        const auto mime = sniff_image(*ok->bytes);
+                        if (mime == "image/png" || mime == "image/jpeg")
+                            *url = "data:" + std::string(mime) + ";base64," + base64(*ok->bytes);
+                    }
+                }
+            }
+        }
+        if (!url) return ui_fail<ui::Request_image_response>(e);
+        ui::Request_image_response_AR_Map_artifact_data_url arm;
+        arm.artifact = r.artifact;
+        arm.data_url = std::move(*url);
+        return ui_ok<ui::Request_image_response>(std::move(arm));
+    }
+
+    // Uploads: `logos.streamUpload` drives init → chunks → finalize; the bytes become an image
+    // block (see the contract).
+
+    Result<ui::Upload_init_response> upload_init(Invocation&, const ui::Upload_init_request& r) override {
+        Err e;
+        std::string session;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            const auto now = Clock::now();
+            std::erase_if(uploads_, [&](const auto& kv) { return now - kv.second.at > kUploadTtl; });
+            auto block = id_arg(r.object, e);
+            if (block && need_page(e)) {
+                if (uploads_.size() >= kMaxUploads) {
+                    fail(e, "busy", "too many uploads in flight");
+                } else {
+                    session = random_hex(16);
+                    uploads_[session] = Upload{*block, *page_, space_, {}, now};
+                }
+            }
+        }
+        if (session.empty()) return ui_fail<ui::Upload_init_response>(e);
+        ui::Upload_init_response_AR_Map_session arm;
+        arm.session = std::move(session);
+        return ui_ok<ui::Upload_init_response>(std::move(arm));
+    }
+
+    Result<ui::Upload_chunk_response> upload_chunk(Invocation&, const ui::Upload_chunk_request& r) override {
+        return run<ui::Upload_chunk_response>([&](Err& e) {
+            auto it = uploads_.find(r.session);
+            if (it == uploads_.end()) return fail(e, "not-found", "no such upload");
+            auto& bytes = it->second.bytes;
+            // The image travels as one frame: refuse early rather than after the whole file.
+            const std::size_t cap = max_frame_ > 256 ? static_cast<std::size_t>(max_frame_ - 256) : kMaxUploadBytes;
+            if (bytes.size() + r.data.size() > std::min(cap, kMaxUploadBytes)) {
+                uploads_.erase(it);
+                return fail(e, "too-large",
+                            "images on this network are capped at " + std::to_string(std::min(cap, kMaxUploadBytes) / 1024) + " KiB");
+            }
+            bytes.insert(bytes.end(), r.data.begin(), r.data.end());
+            it->second.at = Clock::now();
+            return true;
+        });
+    }
+
+    Result<ui::Upload_finalize_response> upload_finalize(Invocation&, const ui::Upload_finalize_request& r) override {
+        return run<ui::Upload_finalize_response>([&](Err& e) {
+            auto node = uploads_.extract(r.session);
+            if (node.empty()) return fail(e, "not-found", "no such upload");
+            Upload& up = node.mapped();
+            if (sniff_image(up.bytes).empty()) return fail(e, "invalid-argument", "not a PNG, JPEG, GIF or WebP image");
+            if (up.space != space_) return fail(e, "not-joined", "the space changed during the upload");
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_insert_image_request q;
+            q.space = up.space;
+            q.page = up.page;
+            q.block = up.object;
+            q.bytes = std::move(up.bytes);
+            if (!ok_of(c->kb_insert_image(q), e)) {
+                if (e.code == "too-large") e.detail = "image too large for the network: " + e.detail;
+                return false;
+            }
+            after_locked(*c, std::nullopt);
+            return true;
+        });
+    }
+
+    // -- comments --
+
+    Result<ui::Add_comment_response> add_comment(Invocation&, const ui::Add_comment_request& r) override {
+        return block_gesture<ui::Add_comment_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+            hw::Kb_add_comment_request q;
+            q.space = space_;
+            q.block = b;
+            q.start = r.start;
+            q.end = r.end;
+            return done(ok_of(c.kb_add_comment(q), e));
+        });
+    }
+
+    Result<ui::Reply_comment_response> reply_comment(Invocation&, const ui::Reply_comment_request& r) override {
+        return block_gesture<ui::Reply_comment_response>(r.tag, [&](HubClient& c, const Id& tag, Err& e) {
+            if (trim(r.text).empty()) return std::optional<std::optional<hw::Kb_focus>>(std::optional<hw::Kb_focus>());
+            hw::Kb_reply_comment_request q;
+            q.space = space_;
+            q.tag = tag;
+            q.text = r.text;
+            // Signed with the handle presence shows (clipped to 64 at set_handle).
+            if (!handle_.empty()) q.author = handle_;
+            return done(ok_of(c.kb_reply_comment(q), e));
+        });
+    }
+
+    Result<ui::Resolve_comment_response> resolve_comment(Invocation&, const ui::Resolve_comment_request& r) override {
+        return block_gesture<ui::Resolve_comment_response>(r.tag, [&](HubClient& c, const Id& tag, Err& e) {
+            hw::Kb_resolve_comment_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.tag = tag;
+            return done(ok_of(c.kb_resolve_comment(q), e));
+        });
+    }
+
+    // -- presence (ephemeral: the hub relays it, never stores it) --
+
+    Result<ui::Announce_presence_response> announce_presence(Invocation&, const ui::Announce_presence_request& r) override {
+        return run<ui::Announce_presence_response>([&](Err& e) {
+            if (space_.empty()) return true;
+            page_seen_ = r.page;
+            block_seen_ = r.block;
+            caret_seen_ = r.caret;
+            last_presence_ = presence_state();
+            auto c = hub_locked(e);
+            return c && announce_locked(*c, e);
+        });
+    }
+
+    Result<ui::Set_handle_response> set_handle(Invocation&, const ui::Set_handle_request& r) override {
+        return run<ui::Set_handle_response>([&](Err& e) {
+            // The name is the user's chosen handle, never an OS identity: presence is
+            // broadcast to the whole space.
+            handle_ = clip(std::string(trim(r.handle)), 64);
+            if (last_presence_.empty() || space_.empty()) return true;
+            last_presence_ = presence_state();  // a heartbeat replays it verbatim
+            auto c = hub_locked(e);
+            return c && announce_locked(*c, e);
+        });
+    }
+
+private:
+    struct Content {
+        std::string text;
+        std::vector<ui::Span> spans;
+        std::vector<ui::Embed> embeds;
+        bool operator==(const Content&) const = default;
+    };
+
+    struct Upload {
+        Id object;
+        Id page;
+        std::string space;
+        std::vector<std::uint8_t> bytes;
+        Clock::time_point at;
+    };
+
+    using FocusResult = std::optional<std::optional<hw::Kb_focus>>;  // none: failed
+
+    // -- plumbing --
+
+    static bool fail(Err& e, std::string code, std::string detail) {
+        e = {std::move(code), std::move(detail)};
+        return false;
+    }
+
+    template <class Ok>
+    static FocusResult done(const std::optional<Ok>& ok) {
+        return ok ? FocusResult(std::optional<hw::Kb_focus>()) : std::nullopt;
+    }
+
+    // Runs `f` (returning success) under the session lock; failures also reach the view as an
+    // error_event, since most gestures are fire-and-forget there.
+    template <class Resp, class F>
+    Result<Resp> run(F&& f) {
+        Timer t("gesture", timing_on() ? type_name<Resp>() : std::string());
+        Err e;
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            ok = f(e);
+            if (!ok) {
+                ui::Error_event ev;
+                ev.message = clip(e.detail.empty() ? e.code : e.detail, 1024);
+                emit(std::move(ev));
+            }
+            flush_locked();
+        }
+        if (ok) return ui_ok<Resp>();
+        return ui_fail<Resp>(e);
+    }
+
+    // A gesture on one object of the open page: parse it, call the hub, re-read the page, and
+    // move the caret where the hub says.
+    template <class Resp, class F>
+    Result<Resp> block_gesture(const std::string& object, F&& f) {
+        return run<Resp>([&](Err& e) {
+            auto id = id_arg(object, e);
+            if (!id || !need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            FocusResult focus = f(*c, *id, e);
+            if (!focus) return false;
+            after_locked(*c, *focus);
+            return true;
+        });
+    }
+
+    std::optional<Id> id_arg(const std::string& hex_id, Err& e) {
+        auto id = parse_id(hex_id);
+        if (!id) fail(e, "invalid-argument", "not a 64-digit hex id: \"" + clip(hex_id, 80) + "\"");
+        return id;
+    }
+
+    bool need_space(Err& e) { return !space_.empty() || fail(e, "not-joined", "join a space first"); }
+    bool need_page(Err& e) { return need_space(e) && (page_.has_value() || fail(e, "no-page", "open a page first")); }
+
+    std::optional<HubClient> hub_locked(Err& e) {
+        auto c = hub_->client();
+        if (!c) {
+            const std::string why = c.error().message.value_or("no route");
+            fail(e, "hub-unavailable", "hashweb_module is unavailable: " + why);
+            set(view_.hub_status, patch_.hub_status, ui::Hub_status::Error);
+            set(view_.status_message, patch_.status_message, e.detail);
+            return std::nullopt;
+        }
+        return std::move(c.value());
+    }
+
+    template <class T>
+    void set(T& cur, std::optional<T>& patch, T v) {
+        if (cur == v) return;
+        cur = v;
+        patch = std::move(v);
+        patched_ = true;
+    }
+
+    template <class Ev>
+    void emit(Ev ev) {
+        std::lock_guard<std::mutex> l(omu_);
+        outq_.push_back([this, ev = std::move(ev)] { (void)HashwebUiBackendBase::publish(svc_, ev); });
+        ocv_.notify_all();
+    }
+
+    // The view-state patch, then any focus move: the focus names a block the patch may be
+    // what brings into the layout.
+    void flush_locked() {
+        if (patched_) {
+            emit(std::move(patch_));
+            patch_ = {};
+            patched_ = false;
+        }
+        if (pending_focus_) emit(*std::exchange(pending_focus_, std::nullopt));
+        if (std::exchange(pending_title_focus_, false)) {
+            ui::Focus_title_event ev;
+            ev.focus = true;
+            emit(std::move(ev));
+        }
+    }
+
+    void focus_locked(const hw::Kb_focus& f) {
+        ui::Focus_block_event ev;
+        ev.object = hex(f.block);
+        ev.caret = f.caret;
+        pending_focus_ = std::move(ev);
+    }
+
+    void after_locked(HubClient& c, const std::optional<hw::Kb_focus>& focus) {
+        rebuild_blocks_locked(c);
+        if (focus) focus_locked(*focus);
+    }
+
+    // -- session --
+
+    void set_space_locked(const std::string& space) {
+        space_ = space;
+        set(view_.space_id, patch_.space_id, space);
+        std::lock_guard<std::mutex> l(wmu_);
+        watched_space_ = space;
+    }
+
+    void close_page_locked() {
+        page_.reset();
+        structure_.clear();
+        content_.clear();
+        set(view_.current_page, patch_.current_page, std::string());
+        set(view_.page_title, patch_.page_title, std::string());
+        set(view_.title_conflict, patch_.title_conflict, {});
+        set(view_.comments, patch_.comments, {});
+        set(view_.layout, patch_.layout, {});
+    }
+
+    bool open_page_locked(HubClient& c, const Id& page, Err* err = nullptr) {
+        if (page_ == page) return true;
+        Err local;
+        Err& e = err ? *err : local;
+        hw::Kb_open_page_request q;
+        q.space = space_;
+        q.page = page;
+        if (!ok_of(c.kb_open_page(q), e)) return false;
+        close_page_locked();
+        page_ = page;
+        set(view_.current_page, patch_.current_page, hex(page));
+        rebuild_blocks_locked(c);
+        return true;
+    }
+
+    bool create_page_locked(std::optional<Id> parent, Err& e) {
+        if (!need_space(e)) return false;
+        auto c = hub_locked(e);
+        if (!c) return false;
+        hw::Kb_create_page_request q;
+        q.space = space_;
+        q.parent = parent;
+        auto ok = ok_of(c->kb_create_page(q), e);
+        if (!ok) return false;
+        rebuild_pages_locked(*c);
+        if (!open_page_locked(*c, ok->page, &e)) return false;
+        pending_title_focus_ = true;
+        return true;
+    }
+
+    bool insert_block_locked(const std::optional<Id>& after, const std::string& act, Err& e) {
+        if (!need_page(e)) return false;
+        auto c = hub_locked(e);
+        if (!c) return false;
+        hw::Kb_insert_block_request q;
+        q.space = space_;
+        q.page = *page_;
+        q.after = after;
+        q.act = act;
+        auto ok = ok_of(c->kb_insert_block(q), e);
+        if (!ok) return false;
+        after_locked(*c, ok->focus);
+        return true;
+    }
+
+    void refresh_spaces_locked(HubClient& c) {
+        auto r = c.list_spaces(hw::List_spaces_request{});
+        if (r) set(view_.recent_spaces, patch_.recent_spaces, r.value().spaces);
+    }
+
+    void apply_network_locked(hw::Network_state s, const std::optional<std::string>& detail) {
+        net_status_ = status_of(s, detail, net_msg_);
+        set(view_.offline, patch_.offline, s == hw::Network_state::Offline);
+        publish_status_locked();
+    }
+
+    void publish_status_locked() {
+        std::string msg = net_msg_;
+        set(view_.hub_status, patch_.hub_status, net_status_);
+        set(view_.status_message, patch_.status_message, clip(std::move(msg), 512));
+    }
+
+    // The hub's counters: frames it kept local (too large to send).
+    void read_status_locked(HubClient& c, bool with_network) {
+        auto st = c.status(hw::Status_request{});
+        if (!st) return;
+        const auto& v = st.value();
+        max_frame_ = v.max_frame;
+        if (with_network) net_status_ = status_of(v.network, v.detail, net_msg_);
+        if (dropped_seen_ && v.dropped_frames > *dropped_seen_) {
+            ui::Error_event ev;
+            ev.message = "An edit was too large for the network: it is saved here but did not reach peers";
+            emit(std::move(ev));
+        }
+        dropped_seen_ = v.dropped_frames;
+        publish_status_locked();
+    }
+
+    // A fresh route: the hub may have restarted, so rejoin and re-read what events cover.
+    void reopened_locked(HubClient& c) {
+        read_status_locked(c, true);
+        refresh_spaces_locked(c);
+        if (!space_.empty()) {
+            hw::Join_space_request q;
+            q.space = space_;
+            Err e;
+            ok_of(c.join_space(q), e);
+        }
+    }
+
+    // -- re-reads --
+
+    void rebuild_locked(HubClient& c) {
+        rebuild_pages_locked(c);
+        rebuild_blocks_locked(c);
+    }
+
+    void rebuild_pages_locked(HubClient& c) {
+        if (space_.empty()) return;
+        Timer t("rebuild_pages");
+        hw::Kb_page_tree_request q;
+        q.space = space_;
+        Err e;
+        auto ok = ok_of(c.kb_page_tree(q), e);
+        if (!ok) return;
+        hub_pages_ = std::move(ok->pages);
+        std::vector<ui::Page_row> rows;
+        rows.reserve(hub_pages_.size());
+        bool open_alive = false;
+        for (const auto& p : hub_pages_) {
+            ui::Page_row row;
+            row.obj = hex(p.obj);
+            row.origin = hex(p.origin);
+            row.title = p.title;
+            row.parent = hex(p.parent);
+            row.depth = p.depth;
+            row.orphan = p.orphan;
+            row.conflicted = p.conflicted;
+            rows.push_back(std::move(row));
+            open_alive = open_alive || (page_ && p.obj == *page_);
+        }
+        publish_rows_locked(std::move(rows));
+        if (page_ && !open_alive) close_page_locked();  // deleted, possibly by a peer
+    }
+
+    // The page list as lcn_ui_model deltas: in-place updates when only rows changed, a reset
+    // when the shape did.
+    void publish_rows_locked(std::vector<ui::Page_row> next) {
+        if (next == rows_) return;
+        ui::Pages_delta_event ev;
+        if (next.size() == rows_.size()) {
+            for (std::size_t i = 0; i < next.size();) {
+                if (next[i] == rows_[i]) {
+                    ++i;
+                    continue;
+                }
+                ui::Pages_delta_op_AR_Update up;
+                up.index = static_cast<std::uint32_t>(i);
+                for (; i < next.size() && !(next[i] == rows_[i]); ++i) up.rows.push_back(next[i]);
+                ui::Pages_delta_op op;
+                op.arm = std::move(up);
+                ev.ops.push_back(std::move(op));
+            }
+        } else {
+            ui::Pages_delta_op_AR_Reset reset;
+            reset.rows = next;
+            reset.total = static_cast<std::uint32_t>(next.size());
+            ui::Pages_delta_op op;
+            op.arm = std::move(reset);
+            ev.ops.push_back(std::move(op));
+        }
+        ev.prev_revision = rev_;
+        ev.new_revision = ++rev_;
+        rows_ = std::move(next);
+        emit(std::move(ev));
+    }
+
+    void rebuild_blocks_locked(HubClient& c) {
+        if (!page_) return;
+        Timer total("rebuild_blocks");
+        Err e;
+        hw::Kb_page_blocks_request q;
+        q.space = space_;
+        q.page = *page_;
+        Timer read("  kb_page_blocks");
+        auto ok = ok_of(c.kb_page_blocks(q), e);
+        if (!ok) return;
+        read.detail = std::to_string(ok->page.leaves.size()) + " leaves";
+        read.stop();
+        const auto& pg = ok->page;
+        set(view_.page_title, patch_.page_title, pg.title);
+        set(view_.title_conflict, patch_.title_conflict, pg.title_conflict);
+
+        // The layout replicates only on a structural change; typing rides block_updated_event,
+        // so the view's delegates survive it. The snapshot copy stays current for new views.
+        std::vector<ui::Node> layout;
+        layout.reserve(pg.tree.size());
+        for (const auto& n : pg.tree) layout.push_back(to_ui(n));
+        auto structure = structure_of(layout);
+        if (structure != structure_) {
+            structure_ = std::move(structure);
+            patch_.layout = layout;
+            patched_ = true;
+        }
+        view_.layout = std::move(layout);
+
+        std::map<std::string, Content> next;
+        for (const auto& leaf : pg.leaves) {
+            Content content{leaf.text, to_ui(leaf.spans), to_ui(leaf.embeds)};
+            const std::string obj = hex(leaf.block.obj);
+            const auto it = content_.find(obj);
+            const bool changed = it != content_.end() && !(it->second == content);
+            // Also when only our edit seq moved (typed and deleted within one read; a block
+            // edited before a read first saw it): the view waits for a push covering it.
+            const auto as = applied_seq_.find(obj);
+            const std::uint64_t applied = as == applied_seq_.end() ? 0 : as->second;
+            auto& reported = reported_seq_[obj];
+            if (changed || applied > reported) {
+                ui::Block_updated_event ev;
+                ev.object = obj;
+                ev.text = content.text;
+                ev.spans = content.spans;
+                ev.embeds = content.embeds;
+                ev.forced = false;
+                ev.seq = applied;
+                reported = applied;
+                emit(std::move(ev));
+            }
+            next.emplace(obj, std::move(content));
+        }
+        content_ = std::move(next);
+
+        hw::Kb_comments_request cq;
+        cq.space = space_;
+        cq.page = *page_;
+        Timer cread("  kb_comments");
+        auto threads = ok_of(c.kb_comments(cq), e);
+        cread.stop();
+        if (threads) {
+            std::vector<ui::Thread> out;
+            for (const auto& t : threads->threads) {
+                ui::Thread u;
+                u.tag = hex(t.tag);
+                u.thread_obj = hex(t.thread_obj);
+                for (const auto& m : t.messages) {
+                    ui::Message um;
+                    um.author = m.author;
+                    um.text = m.text;
+                    u.messages.push_back(std::move(um));
+                }
+                for (const auto& f : t.fragments) {
+                    ui::Fragment uf;
+                    uf.obj = hex(f.obj);
+                    uf.start = f.start;
+                    uf.end = f.end;
+                    uf.quote = f.quote;
+                    u.fragments.push_back(std::move(uf));
+                }
+                out.push_back(std::move(u));
+            }
+            set(view_.comments, patch_.comments, std::move(out));
+        }
+    }
+
+    // -- presence --
+
+    std::string presence_state() const {
+        static constexpr const char* kPalette[] = {"#e0564f", "#4ec97b", "#d8a03d", "#6a9fe8", "#c586c0", "#3fbfb0"};
+        const auto color = kPalette[std::hash<std::string>{}(sid_) % std::size(kPalette)];
+        std::string s = "{\"sid\":";
+        json_escape_into(s, sid_);
+        s += ",\"name\":";
+        json_escape_into(s, handle_.empty() ? "anon" : handle_);
+        s += ",\"color\":";
+        json_escape_into(s, color);
+        s += ",\"page\":";
+        json_escape_into(s, page_seen_);
+        s += ",\"block\":";
+        json_escape_into(s, block_seen_);
+        s += ",\"caret\":" + std::to_string(caret_seen_) + "}";
+        return s;
+    }
+
+    bool announce_locked(HubClient& c, Err& e) {
+        hw::Announce_presence_request q;
+        q.space = space_;
+        q.state = last_presence_;
+        return ok_of(c.announce_presence(q), e).has_value();
+    }
+
+    void presence_tick_locked(HubClient& c) {
+        if (space_.empty()) {
+            set(view_.presence, patch_.presence, {});
+            return;
+        }
+        Err e;
+        if (!last_presence_.empty()) announce_locked(c, e);  // outlive the hub's presence TTL
+        read_status_locked(c, false);
+        hw::Presence_request q;
+        q.space = space_;
+        auto ok = ok_of(c.presence(q), e);
+        if (!ok) return;
+        std::vector<ui::Peer> peers;
+        for (const auto& state : ok->peers) {
+            auto o = parse_flat_json_object(state);
+            auto str = [&](const char* k) {
+                auto it = o.find(k);
+                return it != o.end() && it->second.is_string ? it->second.text : std::string();
+            };
+            ui::Peer p;
+            p.sid = clip(str("sid"), 64);
+            if (p.sid.empty() || p.sid == sid_) continue;  // our own echo
+            p.name = clip(str("name"), 64);
+            p.color = clip(str("color"), 32);
+            p.page = parse_id(str("page")) ? str("page") : std::string();
+            p.block = parse_id(str("block")) ? str("block") : std::string();
+            if (auto it = o.find("caret"); it != o.end() && !it->second.is_string)
+                p.caret = static_cast<std::uint32_t>(std::strtoul(it->second.text.c_str(), nullptr, 10));
+            peers.push_back(std::move(p));
+        }
+        set(view_.presence, patch_.presence, std::move(peers));
+    }
+
+    // -- threads --
+
+    void worker_loop() {
+        auto next_tick = Clock::now();
+        auto next_reconnect = Clock::now();
+        while (true) {
+            bool dirty = false, reopened = false, lost = false;
+            std::optional<hw::Network_state_changed_event> net;
+            {
+                std::unique_lock<std::mutex> l(wmu_);
+                wcv_.wait_until(l, next_tick, [&] { return stop_ || dirty_ || reopened_ || lost_ || net_.has_value(); });
+                if (stop_) return;
+                // Frames come in bursts (sync, a peer's typing run): let one re-read cover them.
+                if (dirty_ && !reopened_ && !lost_) {
+                    wcv_.wait_for(l, kFrameDebounce, [&] { return stop_; });
+                    if (stop_) return;
+                }
+                dirty = std::exchange(dirty_, false);
+                reopened = std::exchange(reopened_, false);
+                lost = std::exchange(lost_, false);
+                net = std::exchange(net_, std::nullopt);
+            }
+            const auto now = Clock::now();
+            const bool tick = now >= next_tick;
+            if (tick) next_tick = now + kPresenceInterval;
+
+            std::lock_guard<std::mutex> l(op_mu_);
+            hub_->refresh_if_due();
+            auto c = hub_->client_if_open();
+            if (!c && started_ && (lost || now >= next_reconnect)) {
+                // Route gone after `start` (the hub restarted): say so and reopen. Never before
+                // `start`: opening at load is the view's call to make.
+                set(view_.hub_status, patch_.hub_status, ui::Hub_status::Initialising);
+                set(view_.status_message, patch_.status_message, std::string("Reconnecting to hashweb_module..."));
+                next_reconnect = now + kReconnectInterval;
+                if (auto opened = hub_->client(); opened) {
+                    c = std::move(opened.value());
+                    reopened = true;
+                    std::lock_guard<std::mutex> w(wmu_);
+                    reopened_ = false;  // handled here
+                }
+            }
+            if (c) {
+                if (reopened) reopened_locked(*c);
+                if (net) apply_network_locked(net->network, net->detail);
+                if (dirty || reopened) rebuild_locked(*c);
+                if (tick) presence_tick_locked(*c);
+            }
+            flush_locked();
+        }
+    }
+
+    void outbox_loop() {
+        std::unique_lock<std::mutex> l(omu_);
+        while (true) {
+            ocv_.wait(l, [&] { return ostop_ || !outq_.empty(); });
+            if (outq_.empty()) return;  // stopping, drained
+            auto job = std::move(outq_.front());
+            outq_.pop_front();
+            obusy_ = true;
+            l.unlock();
+            job();
+            l.lock();
+            obusy_ = false;
+            ocv_.notify_all();
+        }
+    }
+
+    void drain_outbox() {
+        std::unique_lock<std::mutex> l(omu_);
+        ocv_.wait(l, [&] { return ostop_ || (outq_.empty() && !obusy_); });
+    }
+
+    ::logos::sdk::Services svc_;
+    std::unique_ptr<HubLink> hub_;
+
+    // worker inbox (`wmu_`)
+    std::mutex wmu_;
+    std::condition_variable wcv_;
+    bool stop_ = false;
+    bool dirty_ = false;
+    bool reopened_ = false;
+    bool lost_ = false;
+    std::optional<hw::Network_state_changed_event> net_;
+    std::string watched_space_;
+    std::thread worker_;
+
+    // outbox (`omu_`)
+    std::mutex omu_;
+    std::condition_variable ocv_;
+    std::deque<std::function<void()>> outq_;
+    bool obusy_ = false;
+    bool ostop_ = false;
+    std::thread outbox_;
+
+    // session (`op_mu_`)
+    std::mutex op_mu_;
+    std::string space_;
+    bool started_ = false;  // `start` ran: the worker may (re)open the route
+    ui::Hub_status net_status_ = ui::Hub_status::Initialising;
+    std::string net_msg_ = "Starting...";
+    std::uint64_t max_frame_ = 0;
+    std::optional<std::uint64_t> dropped_seen_;
+    std::optional<Id> page_;
+    ui::Get_view_state_response view_;
+    ui::View_state_changed_event patch_;
+    bool patched_ = false;
+    std::optional<ui::Focus_block_event> pending_focus_;
+    bool pending_title_focus_ = false;
+    std::vector<hw::Kb_page> hub_pages_;
+    std::vector<ui::Page_row> rows_;
+    std::uint64_t rev_ = 0;
+    std::vector<ui::Node> structure_;
+    std::map<std::string, Content> content_;  // by block object hex
+    // This view's edit seqs per block object: the last processed, the last a push reported.
+    // Kept across pages: the view's numbering is per session.
+    std::map<std::string, std::uint64_t> applied_seq_;
+    std::map<std::string, std::uint64_t> reported_seq_;
+    std::map<std::string, Upload> uploads_;
+    std::string sid_;
+    std::string handle_;
+    std::string last_presence_;
+    std::string page_seen_;
+    std::string block_seen_;
+    std::uint32_t caret_seen_ = 0;
+};
+
+}  // namespace
+}  // namespace hwui
+
+namespace logos::module {
+
+::logos::sdk::Result<std::unique_ptr<HashwebUiBackendBase>> create_hashweb_ui_backend(const ::logos::sdk::ModuleInit& init) {
+    return std::unique_ptr<HashwebUiBackendBase>(std::make_unique<::hwui::Backend>(init));
+}
+
+}  // namespace logos::module

@@ -1,0 +1,72 @@
+// Rendered by bc04/tools/gen_rep.py from contracts/hashweb_ui_backend.cddl. Do not edit.
+#include <QVariant>
+#include <QVariantMap>
+
+class HashwebUi
+{
+    // The view state (get_view_state_response), kept current by view_state_changed_event.
+    PROP(QVariant hubStatus READONLY)
+    PROP(QVariant statusMessage READONLY)
+    PROP(QVariant spaceId READONLY)
+    PROP(QVariant offline READONLY)
+    PROP(QVariant currentPage READONLY)
+    PROP(QVariant pageTitle READONLY)
+    PROP(QVariant titleConflict READONLY)
+    PROP(QVariant layout READONLY)
+    PROP(QVariant comments READONLY)
+    PROP(QVariant recentSpaces READONLY)
+    PROP(QVariant presence READONLY)
+    // The hub link is up and the view may call (logos-core-nim's isViewModuleReady).
+    PROP(bool hostReady=false READONLY)
+    // The page list as rows: 0.4.x's model replica drops rows that land while it starts.
+    PROP(QVariantList pageRows READONLY)
+
+    SIGNAL(error(QVariantMap payload))
+    SIGNAL(blockUpdated(QVariantMap payload))
+    SIGNAL(focusBlock(QVariantMap payload))
+    SIGNAL(focusTitle(QVariantMap payload))
+
+    // One per contract method: the request as a map, the response (or { failure }) back.
+    SLOT(QVariant get_view_state(QVariantMap args))
+    SLOT(QVariant start(QVariantMap args))
+    SLOT(QVariant join_space(QVariantMap args))
+    SLOT(QVariant leave_space(QVariantMap args))
+    SLOT(QVariant set_offline(QVariantMap args))
+    SLOT(QVariant open_page(QVariantMap args))
+    SLOT(QVariant new_page(QVariantMap args))
+    SLOT(QVariant new_subpage(QVariantMap args))
+    SLOT(QVariant delete_page(QVariantMap args))
+    SLOT(QVariant rename_page(QVariantMap args))
+    SLOT(QVariant drop_page(QVariantMap args))
+    SLOT(QVariant title_enter(QVariantMap args))
+    SLOT(QVariant apply_block_edit(QVariantMap args))
+    SLOT(QVariant split_block(QVariantMap args))
+    SLOT(QVariant join_block(QVariantMap args))
+    SLOT(QVariant set_block_kind(QVariantMap args))
+    SLOT(QVariant mark_block_range(QVariantMap args))
+    SLOT(QVariant unmark_block_range(QVariantMap args))
+    SLOT(QVariant upload_init(QVariantMap args))
+    SLOT(QVariant upload_chunk(QVariantMap args))
+    SLOT(QVariant upload_finalize(QVariantMap args))
+    SLOT(QVariant request_image(QVariantMap args))
+    SLOT(QVariant page_dag(QVariantMap args))
+    SLOT(QVariant add_comment(QVariantMap args))
+    SLOT(QVariant reply_comment(QVariantMap args))
+    SLOT(QVariant resolve_comment(QVariantMap args))
+    SLOT(QVariant insert_table(QVariantMap args))
+    SLOT(QVariant table_add_row(QVariantMap args))
+    SLOT(QVariant table_add_col(QVariantMap args))
+    SLOT(QVariant insert_page_link(QVariantMap args))
+    SLOT(QVariant move_block(QVariantMap args))
+    SLOT(QVariant drop_block(QVariantMap args))
+    SLOT(QVariant drop_to_end(QVariantMap args))
+    SLOT(QVariant add_block_at_end(QVariantMap args))
+    SLOT(QVariant make_heading(QVariantMap args))
+    SLOT(QVariant make_block_region(QVariantMap args))
+    SLOT(QVariant insert_block_after(QVariantMap args))
+    SLOT(QVariant paste_markdown(QVariantMap args))
+    SLOT(QVariant announce_presence(QVariantMap args))
+    SLOT(QVariant set_handle(QVariantMap args))
+    // Basecamp 0.4 has no streamUpload: the view hands over the picked file's URL.
+    SLOT(QVariant upload_image(QVariantMap args))
+}

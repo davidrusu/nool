@@ -1,34 +1,15 @@
 {
   "name": "hashweb_ui",
-  "display_name": "HashWeb",
-  "version": "0.1.1",
+  "display_name": "Nool",
+  "version": "0.2.0",
   "type": "ui_qml",
-  "interface": "universal",
+  "backend": "module",
+  "backend_module": "hashweb_ui_backend",
+  "placement": "sandbox",
+  "permissions": [],
   "category": "documents",
-  "description": "HashWeb document editor (single-object v1): collaborative text over Logos Delivery",
-  "main": "hashweb_ui_plugin",
-  "view": "qml/HashwebView.qml",
-  "dependencies": ["hashweb_module", "delivery_module"],
-
-  "codegen": {
-    "rep": "src/HashwebBackend.rep",
-    "backend_class": "HashwebBackend",
-    "backend_header": "HashwebBackend.h"
-  },
-
-  "dependency_overrides": {
-    "delivery_module": {
-      "input": "hashweb_module",
-      "file": "rust-lib/deps/delivery_module.lidl"
-    }
-  },
-
-  "nix": {
-    "packages": {
-      "build": [],
-      "runtime": ["qt6.qtdeclarative", "zstd", "krb5", "abseil-cpp"]
-    },
-    "external_libraries": [],
-    "cmake": { "find_packages": [], "extra_sources": [] }
-  }
+  "description": "Notes you write together, peer to peer and offline-first (HashWeb over Logos Delivery)",
+  "icon": "src/icons/nool.png",
+  "view": "src/qml/HashwebView.qml",
+  "dependencies": ["hashweb_module"]
 }

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="440" viewBox="0 0 720 440" font-family="Helvetica, Arial, sans-serif">
+  <rect width="720" height="440" fill="#ffffff"/>
+  <text x="24" y="34" font-size="18" font-weight="bold" fill="#222">Transformation property TP1</text>
+  <text x="24" y="56" font-size="12" fill="#666">Two sites start from the same state and apply each other's edit, transformed. They must meet.</text>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker></defs>
+  <g stroke="#444" stroke-width="2" fill="none" marker-end="url(#a)">
+    <line x1="345" y1="112" x2="190" y2="222"/>
+    <line x1="375" y1="112" x2="530" y2="222"/>
+    <line x1="190" y1="262" x2="345" y2="372"/>
+    <line x1="530" y1="262" x2="375" y2="372"/>
+  </g>
+  <g font-size="15">
+    <rect x="310" y="80" width="100" height="34" rx="6" fill="#eef5f3" stroke="#1f7a6d"/><text x="360" y="102" text-anchor="middle" fill="#1f7a6d">"abc"</text>
+    <rect x="120" y="226" width="140" height="34" rx="6" fill="#f7f7f7" stroke="#999"/><text x="190" y="248" text-anchor="middle">"aXbc"</text>
+    <rect x="460" y="226" width="140" height="34" rx="6" fill="#f7f7f7" stroke="#999"/><text x="530" y="248" text-anchor="middle">"abcY"</text>
+    <rect x="300" y="374" width="120" height="34" rx="6" fill="#eef5f3" stroke="#1f7a6d"/><text x="360" y="396" text-anchor="middle" fill="#1f7a6d">"aXbcY"</text>
+  </g>
+  <g font-size="13" fill="#c8553d">
+    <text x="190" y="160">a = ins(1, X)</text>
+    <text x="455" y="160">b = ins(3, Y)</text>
+    <text x="150" y="330">T(b, a) = ins(4, Y)</text>
+    <text x="440" y="330">T(a, b) = ins(1, X)</text>
+  </g>
+</svg>

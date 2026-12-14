@@ -1,0 +1,130 @@
+{
+  description = "Nool for Basecamp 0.4.x: the logos-core-nim modules, hosted by nool-host inside a 0.4.x universal UI module";
+
+  inputs = {
+    # Basecamp 0.4.2's pin of the builder (its flake.lock), so the plugin matches that release.
+    logos-module-builder.url = "github:logos-co/logos-module-builder/c1572d8fab858151e2547c752a856dc96215c290";
+    # The delivery_module Basecamp 0.4.2's catalogue ships (Logos-signed; installed as a dependency).
+    delivery_module.url = "github:logos-co/logos-delivery-module/v0.4.2";
+
+    # Nool itself: the view (src/qml, src/icons) and the logos-core-nim hashweb_ui_backend.
+    # Local pins for the dev tree; a release swaps them for the published repos.
+    nool.url = "git+file:///Users/davidrusu/src/hashweb-ui";
+    # The hub (hashweb_module), logos-core-nim build.
+    hub.url = "path:/Users/davidrusu/src/hashseq/basecamp";
+
+    # nool-host is Rust 2024; the builder's nixpkgs may predate it.
+    nixpkgs-rust.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  };
+
+  outputs =
+    inputs@{
+      logos-module-builder,
+      nool,
+      hub,
+      nixpkgs-rust,
+      ...
+    }:
+    let
+      systems = [ "aarch64-darwin" ];
+      pkgsFor = system: import logos-module-builder.inputs.nixpkgs { inherit system; };
+
+      noolHostFor =
+        system:
+        let
+          rpkgs = import nixpkgs-rust { inherit system; };
+        in
+        rpkgs.rustPlatform.buildRustPackage {
+          pname = "nool-host";
+          version = "0.1.0";
+          src = ./host;
+          cargoLock = {
+            lockFile = ./host/Cargo.lock;
+            allowBuiltinFetchGit = true;
+          };
+          doCheck = false;
+          installPhase = ''
+            runHook preInstall
+            mkdir -p $out/lib $out/include
+            find target -path '*/release/libnool_host.a' -exec cp {} $out/lib/ \; -quit
+            test -s $out/lib/libnool_host.a
+            cp include/nool_host.h $out/include/
+            runHook postInstall
+          '';
+        };
+
+      # The module's source: bc04's own files, plus the shared view.
+      moduleSrcFor =
+        system:
+        (pkgsFor system).runCommand "nool-bc04-src" { } ''
+          cp -R --no-preserve=mode,ownership ${./.} $out
+          rm -rf $out/host $out/flake.nix $out/flake.lock
+          mkdir -p $out/src/qml $out/src/icons
+          cp -R --no-preserve=mode,ownership ${nool}/src/qml/. $out/src/qml/
+          cp -R --no-preserve=mode,ownership ${nool}/src/icons/. $out/src/icons/
+          python3=${(pkgsFor system).python3}/bin/python3
+          $python3 ${./tools/gen_rep.py} ${nool}/contracts/hashweb_ui_backend.cddl $out/src --check
+        '';
+
+      moduleFor =
+        system:
+        let
+          pkgs = pkgsFor system;
+          noolHost = noolHostFor system;
+          hubLib = hub.packages.${system}.default;
+          uiLib = nool.packages.${system}.default;
+        in
+        logos-module-builder.lib.mkLogosQmlModule {
+          src = moduleSrcFor system;
+          configFile = ./metadata.json;
+          flakeInputs = inputs;
+          extraNativeBuildInputs = [ pkgs.darwin.sigtool pkgs.darwin.cctools ];
+          preConfigure = ''
+            export NOOL_HOST_DIR=${noolHost}
+          '';
+          # Nool's two logos-core-nim modules, beside the plugin; nool-host dlopens them. They
+          # may name nothing from the Nix store (a portable package has no store).
+          postInstall = ''
+            # The backend's lib output only (the builder runs this hook for its other outputs too).
+            if [ -n "$(find $out/lib -maxdepth 1 -name '*_plugin.dylib' 2>/dev/null)" ]; then
+            # The plugin links with undefined symbols allowed, so a missing definition of
+            # ours only shows up at dlopen. Catch it here.
+            undef=$(nm -u $out/lib/*_plugin.dylib | c++filt | grep -E 'HashwebUiBackend|nool::' || true)
+            if [ -n "$undef" ]; then
+              echo "undefined symbols of our own in the plugin:"; echo "$undef"; exit 1
+            fi
+            install -m 0644 ${hubLib}/lib/libhashweb_module.dylib $out/lib/nool_lcn_hub.dylib
+            install -m 0644 ${uiLib}/lib/libhashweb_ui_backend.dylib $out/lib/nool_lcn_ui.dylib
+            for f in $out/lib/nool_lcn_hub.dylib $out/lib/nool_lcn_ui.dylib; do
+              chmod u+w "$f"
+              install_name_tool -id "@rpath/$(basename "$f")" "$f"
+              for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/' || true); do
+                case "$dep" in
+                  */libiconv.2.dylib) install_name_tool -change "$dep" /usr/lib/libiconv.2.dylib "$f" ;;
+                  */libc++.1.dylib) install_name_tool -change "$dep" /usr/lib/libc++.1.dylib "$f" ;;
+                  *) echo "nool: $f links $dep, which a portable package cannot carry" >&2; exit 1 ;;
+                esac
+              done
+              codesign -f -s - "$f"
+            done
+            fi
+          '';
+        };
+    in
+    {
+      packages = builtins.listToAttrs (
+        map (system: {
+          name = system;
+          value =
+            let
+              m = moduleFor system;
+            in
+            (m.packages.${system} or { })
+            // {
+              nool-host = noolHostFor system;
+              src = moduleSrcFor system;
+            };
+        }) systems
+      );
+    };
+}

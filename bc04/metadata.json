@@ -1,0 +1,22 @@
+{
+  "name": "hashweb_ui",
+  "display_name": "Nool",
+  "version": "0.2.0",
+  "type": "ui_qml",
+  "interface": "universal",
+  "category": "documents",
+  "description": "Notes you write together, peer to peer and offline-first",
+  "author": "David Rusu",
+  "main": "hashweb_ui_plugin",
+  "backend": "module",
+  "icon": "src/icons/nool.png",
+  "view": "qml/HashwebView.qml",
+  "dependencies": ["delivery_module"],
+  "codegen": { "rep": "src/hashweb_ui.rep" },
+
+  "nix": {
+    "packages": { "build": [], "runtime": [] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [], "extra_include_dirs": [], "extra_link_libraries": [] }
+  }
+}

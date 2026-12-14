@@ -1,0 +1,94 @@
+#pragma once
+
+// Nool's backend on Basecamp 0.4.x: the core module hashweb_ui_backend that the view reaches as
+// logos.module("hashweb_ui").
+//
+// It holds no Nool logic. Nool's modules (the hashweb_module hub and the hashweb_ui_backend
+// session, built for logos-core-nim) ship beside this plugin and run inside nool-host
+// (bc04/host), which plays logosd for them; this class only translates:
+//   - each .rep SLOT -> the backend method of the same name (QVariantMap <-> CBOR);
+//   - the backend's events -> the view-state PROPs, the event SIGNALs and the pages model;
+//   - the hub's delivery_module v1 calls -> Basecamp 0.4.x's delivery_module, and its events back.
+
+#include "logos_module_context.h"
+#include "rep_hashweb_ui_source.h"
+
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QStringList>
+#include <QVariantList>
+
+#include <atomic>
+#include <functional>
+#include <vector>
+
+struct NoolHost;
+
+namespace nool {
+
+// The page list: rows of `page_row` maps, kept by `pages_delta_event`.
+class PagesModel final : public QAbstractListModel {
+    Q_OBJECT
+public:
+    PagesModel(QStringList roles, QObject* parent = nullptr);
+    int rowCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void reset(const QVariantList& rows);
+    void pushData(int first, int count);
+    const QVariantList& rows() const { return rows_; }
+    void apply(const QVariantList& ops);
+
+private:
+    QStringList roles_;
+    QVariantList rows_;
+};
+
+}  // namespace nool
+
+class HashwebUiBackend : public HashwebUiSimpleSource, public LogosModuleContext {
+    Q_OBJECT
+    Q_PROPERTY(QAbstractItemModel* pages READ pages CONSTANT)
+
+public:
+    explicit HashwebUiBackend(QObject* parent = nullptr);
+    ~HashwebUiBackend() override;
+
+    QAbstractItemModel* pages() const;
+
+#include "hashweb_ui_glue.inc"
+
+    // nool-host's callbacks land here (on any thread).
+    void postEvent(QString id, QByteArray cbor);
+    int delivery(const QString& op, const QString& topic, const QByteArray& payload, QString& err);
+    void log(const QString& line) const;
+
+protected:
+    void onContextReady() override;
+    LogosShutdown aboutToUnload() override;
+
+private:
+    QVariant forward(const char* method, const QVariantMap& args);
+    QVariant call(const char* method, const QVariantMap& args, QString* err = nullptr);
+    void handleEvent(const QString& id, const QByteArray& cbor);
+    void setStateField(const QString& field, const QVariant& value);
+    bool emitEvent(const QString& id, const QVariantMap& payload);
+    void hydrate();
+    static const QStringList& pageRoles();
+
+    // delivery_module, on the main thread.
+    void deliveryOnMain(const QString& op, const QString& topic, const QByteArray& payload,
+                        std::function<void(int, QString)> done);
+    void armDeliveryEvents();
+    void sendPaced(const QString& topic, const QByteArray& payload, std::function<void(int, QString)> done,
+                   int delayMs, int waitedMs);
+    void finishStarts(bool ok, const QString& message);
+    std::vector<std::function<void(int, QString)>> pendingStarts_;
+
+    nool::PagesModel* pages_;
+    std::atomic<NoolHost*> host_{nullptr};
+    std::atomic<bool> stopping_{false};
+    bool deliveryEventsArmed_ = false;
+};

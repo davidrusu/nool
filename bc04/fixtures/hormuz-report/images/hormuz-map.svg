@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<rect width="1200" height="900" fill="#dfeef0"/>
+<path d="M0.0,0.0 L0.0,272.0 L152.0,336.0 L260.0,248.0 L440.0,180.0 L580.0,136.0 L708.0,88.0 L820.0,100.0 L940.0,112.0 L1020.0,220.0 L1060.0,380.0 L1120.0,540.0 L1200.0,640.0 L1200.0,0.0 Z" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<path d="M0.0,900.0 L0.0,1000.0 L308.0,880.0 L420.0,760.0 L580.0,660.0 L620.0,580.0 L660.0,520.0 L688.0,480.0 L712.0,428.0 L744.0,400.0 L772.0,428.0 L772.0,480.0 L752.0,560.0 L732.0,640.0 L712.0,720.0 L740.0,840.0 L744.0,900.0 L760.0,1040.0 L0.0,1040.0 Z" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<path d="M312.0,340.0 L440.0,308.0 L560.0,260.0 L660.0,220.0 L720.0,176.0 L688.0,160.0 L560.0,200.0 L440.0,240.0 L340.0,280.0 Z" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<circle cx="784.0" cy="136.0" r="18.0" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<circle cx="744.0" cy="216.0" r="14.0" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<circle cx="324.0" cy="456.0" r="12.0" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<circle cx="260.0" cy="464.0" r="8.0" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<circle cx="212.0" cy="608.0" r="14.0" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<circle cx="800.0" cy="360.0" r="8.0" fill="#f3efe7" stroke="#b9b0a2" stroke-width="1.5"/>
+<path d="M1180.0,580.0 Q1000.0,480.0 944.0,436.0 Q888.0,392.0 844.0,356.0 Q800.0,320.0 740.0,316.0 Q680.0,312.0 600.0,346.0 Q520.0,380.0 450.0,436.0 Q380.0,492.0 310.0,506.0 Q240.0,520.0 120.0,536.0 L0.0,552.0" fill="none" stroke="#08776a" stroke-width="3" stroke-dasharray="14 8" stroke-linecap="round"/>
+<path d="M1180.0,620.0 Q980.0,520.0 920.0,474.0 Q860.0,428.0 830.0,398.0 Q800.0,368.0 740.0,360.0 Q680.0,352.0 604.0,386.0 Q528.0,420.0 464.0,476.0 Q400.0,532.0 320.0,546.0 Q240.0,560.0 120.0,576.0 L0.0,592.0" fill="none" stroke="#08776a" stroke-width="3" stroke-dasharray="14 8" stroke-linecap="round"/>
+<line x1="752.0" y1="228.0" x2="748.0" y2="396.0" stroke="#e0662a" stroke-width="3"/>
+<circle cx="752.0" cy="228.0" r="5" fill="#e0662a"/>
+<circle cx="748.0" cy="396.0" r="5" fill="#e0662a"/>
+<text x="600.0" y="32.0" font-size="30" fill="#675f57" font-weight="600" text-anchor="middle">IRAN</text>
+<text x="440.0" y="840.0" font-size="26" fill="#675f57" font-weight="600" text-anchor="middle">UAE</text>
+<text x="620.0" y="740.0" font-size="22" fill="#675f57" font-weight="600" text-anchor="end">OMAN</text>
+<text x="620.0" y="772.0" font-size="16" fill="#675f57" font-weight="400" text-anchor="end">(Musandam)</text>
+<text x="180.0" y="408.0" font-size="26" fill="#3f7d86" font-weight="400" text-anchor="middle" font-style="italic">Persian Gulf</text>
+<text x="1020.0" y="780.0" font-size="26" fill="#3f7d86" font-weight="400" text-anchor="middle" font-style="italic">Gulf of Oman</text>
+<text x="808.0" y="106.0" font-size="16" fill="#1f1b17" font-weight="500" text-anchor="start">Hormuz</text>
+<text x="724.0" y="190.0" font-size="16" fill="#1f1b17" font-weight="500" text-anchor="end">Larak</text>
+<text x="316.0" y="432.0" font-size="16" fill="#1f1b17" font-weight="500" text-anchor="start">Greater Tunb</text>
+<text x="268.0" y="492.0" font-size="16" fill="#1f1b17" font-weight="500" text-anchor="end">Lesser Tunb</text>
+<text x="212.0" y="582.0" font-size="16" fill="#1f1b17" font-weight="500" text-anchor="middle">Abu Musa</text>
+<text x="816.0" y="336.0" font-size="16" fill="#1f1b17" font-weight="500" text-anchor="start">Quoin Is.</text>
+<text x="520.0" y="228.0" font-size="18" fill="#1f1b17" font-weight="500" text-anchor="middle">Qeshm</text>
+<circle cx="708.0" cy="88.0" r="5" fill="#1f1b17"/>
+<text x="708.0" y="76.0" font-size="17" fill="#1f1b17" text-anchor="middle">Bandar Abbas</text>
+<circle cx="700.0" cy="488.0" r="5" fill="#1f1b17"/>
+<text x="690.0" y="493.0" font-size="17" fill="#1f1b17" text-anchor="end">Khasab</text>
+<text x="782.0" y="316.0" font-size="17" fill="#e0662a" font-weight="600">≈21 nmi (39 km) at the narrowest</text>
+<rect x="24" y="24" width="420" height="94" rx="10" fill="#fffefc" fill-opacity="0.92" stroke="#e8e3da"/>
+<line x1="44" y1="52" x2="94" y2="52" stroke="#08776a" stroke-width="3" stroke-dasharray="14 8"/>
+<text x="106" y="58" font-size="16" fill="#1f1b17">shipping lanes (schematic)</text>
+<line x1="44" y1="84" x2="94" y2="84" stroke="#e0662a" stroke-width="3"/>
+<text x="106" y="90" font-size="16" fill="#1f1b17">narrowest crossing</text>
+<text x="44" y="110" font-size="13" fill="#675f57">Schematic, approximate coastlines. Not for navigation.</text>
+<text x="1176" y="40" font-size="28" fill="#1f1b17" font-weight="600" text-anchor="end">The Strait of Hormuz</text>
+</svg>

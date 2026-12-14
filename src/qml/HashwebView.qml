@@ -1,32 +1,92 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
-import Logos.HashwebBackend 1.0
-import Logos.HashwebKb 1.0
+import QtQuick.Shapes
 import "MathRender.js" as MathJS
+import "KbText.js" as KbText
+import "Brand.js" as Brand
 
-// HashWeb knowledge base (the kb.js editor, Qt-native). The backend is a
-// thin client over hashweb_module; the document model is kb.js's: a
-// workspace kv, pages on containment registers, per-page layout TREES of
-// leaf blocks (containers alternate orientation by depth — the split
-// layout), blockKind registers for lists, marks for formatting. The layout
-// tree replicates as one JSON property that changes ONLY structurally;
-// per-keystroke content rides the blockUpdated signal so typing never
-// rebuilds delegates. Structural keys and drag-drop call the backend,
-// which composes the hub's primitives exactly as kb.js does.
+// Nool: notes you write together (the kb.js editor, Qt-native), a Basecamp app
+// over HashWeb.
+// hashweb_module (the hub) owns the documents and every editing gesture;
+// hashweb_ui_backend holds this view's session (open space and page, page
+// list, presence, uploads) and is reached as logos.module(...). The model
+// is kb.js's: a workspace kv, pages on containment registers, per-page
+// layout TREES of leaf blocks (containers alternate orientation by depth:
+// the split layout), blockKind registers for lists, marks for formatting.
+// The layout replicates as a view-state property that changes ONLY
+// structurally; per-keystroke content rides block_updated events, so
+// typing never rebuilds delegates. Positions are UTF-16 code units
+// throughout, the editor's own unit.
 Rectangle {
     id: root
     color: root.th.bg
 
     // ── theme ─────────────────────────────────────────────────────────────
     // Every color in the view routes through `th`, so the whole UI reskins
-    // on this one bool. INK is the original dark scheme; CREAM is warm
-    // paper. Values are plain strings: rich-text <font> tags and Canvas
-    // fill styles consume them as-is.
-    property bool cream: false
-    readonly property var th: cream ? themeCream : themeInk
+    // on this one bool. Neutrals plus one accent; accent2..4 (sun, pink,
+    // mint) are for small dots and sparkles only. Values are plain strings:
+    // rich-text <font> tags and Canvas fill styles consume them as-is.
+    property bool light: true
+    readonly property var th: withOverrides(light ? themeLight : themeDark, light ? paletteLight : paletteDark)
+    // Token overrides on top of the built-in themes (design review renders the
+    // view under candidate palettes; empty in the app).
+    property var paletteLight: ({})
+    property var paletteDark: ({})
+    function withOverrides(base, over) {
+        var keys = Object.keys(over || {})
+        if (keys.length === 0) return base
+        var out = Object.assign({}, base)
+        for (var i = 0; i < keys.length; i++) out[keys[i]] = over[keys[i]]
+        return out
+    }
+    // The op-DAG visualizer replaces the document while open (DagView.qml).
+    property bool dagOpen: false
+    // One read in flight at most: a big page takes a second or two to lay out, so
+    // edits during it queue one more read rather than a pile of them.
+    property bool dagAgain: false
+    function refreshDag() {
+        if (!dagOpen || currentPage === "") {
+            dagView.dag = null
+            return
+        }
+        if (dagView.loading) {
+            dagAgain = true
+            return
+        }
+        dagView.loading = true
+        function done() {
+            dagView.loading = false
+            if (dagAgain) {
+                dagAgain = false
+                Qt.callLater(refreshDag)
+            }
+        }
+        hub.direct("page_dag", {}, function(r) {
+            dagView.error = ""
+            dagView.dag = r && r.dag ? r.dag : null
+            done()
+        }, function(e) {
+            dagView.error = "couldn't draw this page's graph: " + root.errText(e)
+            done()
+        })
+    }
+    onDagOpenChanged: refreshDag()
+    // Edits (ours and peers') land as layout and block pushes: re-read, debounced.
+    Timer {
+        id: dagRefresh
+        interval: 500
+        onTriggered: root.refreshDag()
+    }
+    Connections {
+        target: root.dagOpen && d.backend ? d.backend : null
+        ignoreUnknownSignals: true
+        function onLayoutChanged() { dagRefresh.restart() }
+        function onBlockUpdated(ev) { dagRefresh.restart() }
+        function onPageTitleChanged() { dagRefresh.restart() }
+        function onCurrentPageChanged() { root.refreshDag() }
+    }
 
     // ── handle ────────────────────────────────────────────────────────────
     // The alias peers see in presence. Deliberately NEVER derived from the
@@ -50,63 +110,591 @@ Rectangle {
         return adjectives[Math.floor(Math.random() * adjectives.length)]
                + "-" + animals[Math.floor(Math.random() * animals.length)]
     }
-    onHandleChanged: if (d.backend) d.backend.setHandle(handle)
+    // Each set_handle re-announces presence to the space: once typing pauses.
+    onHandleChanged: handleTimer.restart()
+    Timer {
+        id: handleTimer
+        interval: 600
+        onTriggered: if (d.ready && d.hydrated) hub.setHandle(root.handle)
+    }
     Component.onCompleted: {
         if (handle === "")
             handle = rollHandle()
-        if (d.backend)
-            d.backend.setHandle(handle)
+        if (d.ready)
+            d.hydrate()
     }
 
     Settings {
         category: "hashweb-ui"
-        property alias creamTheme: root.cream
+        property alias lightTheme: root.light
         property alias handle: root.handle
+        property alias lastSpace: root.lastSpace
+        property alias lastPage: root.lastPage
     }
-    readonly property var themeInk: ({
-        bg: "#0f1216", panel: "#12161b", header: "#151a20", card: "#161c22",
-        hover: "#1d242d", border: "#232b34",
-        sel: "#2d4a63", selDown: "#24557a", off: "#1a2027",
-        text: "#e6edf3", textMid: "#c7d0dc", textSoft: "#aeb7c4",
-        dim: "#8a94a6", dimmer: "#5a6472", faint: "#3d4550", handle: "#2a323d",
-        green: "#4ec97b", greenBg: "#1f3d2b",
-        red: "#e0564f", redBg: "#5a2320", redText: "#ffd7d3",
-        amber: "#d8a03d", amberBg: "#2a2314", amberText: "#e8d5a0",
-        math: "#9ecbff", codeInk: "#7ee3a0", codeBlockInk: "#a8d0f0",
-        kw: "#c586c0", str: "#7ee3a0", cmt: "#5a6472", num: "#d8a03d"
+    // Where the user was: rejoined on launch, and a joined space opens its
+    // last page (or its first) instead of an empty canvas.
+    property string lastSpace: ""
+    property string lastPage: ""
+    property bool restorePage: false
+    onJoinedSpaceChanged: {
+        seenPeers = ({})
+        knownPages = ({})
+        joinedAt = Date.now()
+        if (joinedSpace !== "") {
+            if (joinedSpace !== lastSpace) lastPage = ""
+            lastSpace = joinedSpace
+            restorePage = true
+            Qt.callLater(maybeRestorePage)
+        }
+    }
+    function maybeRestorePage() {
+        if (!restorePage || joinedSpace === "" || currentPage !== "" || pageProbe.count === 0)
+            return
+        restorePage = false
+        var pick = pageProbe.itemAt(0).modelData.obj
+        for (var i = 0; i < pageProbe.count; i++)
+            if (pageProbe.itemAt(i).modelData.obj === lastPage) pick = lastPage
+        hub.openPage(pick)
+    }
+    Repeater {
+        id: pageProbe
+        model: d.pagesView
+        delegate: Item { required property var modelData }
+        onCountChanged: Qt.callLater(root.maybeRestorePage)
+    }
+    readonly property var themeLight: ({
+        bg: "#fffefc", panel: "#fbf9f5", header: "#fffefc", card: "#f6f3ee", hover: "#efebe4", border: "#e8e3da",
+        sel: "#c9eee6", selDown: "#abe2d6", off: "#ece8e1",
+        text: "#1f1b17", textMid: "#3b3530", textSoft: "#544d46",
+        dim: "#675f57", dimmer: "#91887e", faint: "#bbb3a8", handle: "#d8d1c7",
+        green: "#17773e", greenBg: "#e0f5e5",
+        red: "#d13b3b", redBg: "#fde7e5", redText: "#a02626",
+        amber: "#8a5808", amberBg: "#fff1cf", amberText: "#764a05",
+        math: "#0b6a85", codeInk: "#b4441f", codeBlockInk: "#2a2521",
+        kw: "#0a7265", str: "#b0432a", cmt: "#6b635b", num: "#855600",
+        accent: "#08776a", onAccent: "#ffffff", accentSoft: "#dcf4ee",
+        accent2: "#ff7a59", accent3: "#ffb03a", accent4: "#2fc7a5"
     })
-    readonly property var themeCream: ({
-        bg: "#f7f2e6", panel: "#f1ebdc", header: "#ede6d3", card: "#ece5d2",
-        hover: "#e4dcc6", border: "#d6ccb2",
-        sel: "#b7cfdf", selDown: "#a2c3d6", off: "#e7dfcb",
-        text: "#2d2a22", textMid: "#4c463a", textSoft: "#5f584a",
-        dim: "#7c745f", dimmer: "#9b927c", faint: "#b9af96", handle: "#d0c6ab",
-        green: "#2e7d4f", greenBg: "#dcead4",
-        red: "#b23a31", redBg: "#f2d5d0", redText: "#7c2620",
-        amber: "#9c6b1a", amberBg: "#f0e6c8", amberText: "#6d4d10",
-        math: "#345a9e", codeInk: "#2f6b45", codeBlockInk: "#34567e",
-        kw: "#7a3f8f", str: "#2f6b45", cmt: "#9b927c", num: "#9c6b1a"
+    readonly property var themeDark: ({
+        bg: "#191715", panel: "#1e1b19", header: "#191715", card: "#262320", hover: "#2f2b27", border: "#37322d",
+        sel: "#165247", selDown: "#1c6a5b", off: "#2a2623",
+        text: "#f2ede7", textMid: "#d8d1c8", textSoft: "#bdb5ab",
+        dim: "#9e958b", dimmer: "#776f66", faint: "#514a43", handle: "#423c36",
+        green: "#56d98a", greenBg: "#1a3324",
+        red: "#ff7468", redBg: "#45201e", redText: "#ffd5d1",
+        amber: "#f2bb4d", amberBg: "#3a2e12", amberText: "#f6dfa6",
+        math: "#6fcdea", codeInk: "#ff9b80", codeBlockInk: "#e4ddd4",
+        kw: "#55d8bd", str: "#ff9b80", cmt: "#958c82", num: "#f2bb4d",
+        accent: "#4fd8bc", onAccent: "#191715", accentSoft: "#173a33",
+        accent2: "#ff8d6e", accent3: "#ffc257", accent4: "#7be8d0"
     })
+    // Peers get a stable tint from their name, so a friend is the same colour
+    // on every screen.
+    readonly property var peerTints: ["#08776a", "#c2452d", "#1d6fa5", "#8f5b08", "#8a3f96", "#2f7d32", "#b3306a", "#4a5fb0"]
+    function peerTint(name) {
+        var h = 0
+        name = name || ""
+        for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
+        return peerTints[h % peerTints.length]
+    }
+    function peerCaretTint(name) {
+        var c = peerTint(name)
+        return light ? c : Qt.lighter(c, 1.35)
+    }
     // Prose reads in the platform's text face; monospace is reserved for
     // code (panels + inline `code` spans, applied by the highlighter).
     readonly property string proseFont: Qt.application.font.family
 
-    // The QtRO replica, from the host's `logos` context object.
+    // The backend replica and the page list, from the host's `logos` bridge.
     QtObject {
         id: d
-        readonly property var backend: typeof logos !== "undefined" && logos
-                                       ? logos.module("hashweb_ui") : null
-        readonly property var pages: typeof logos !== "undefined" && logos
-                                     ? logos.model("hashweb_ui", "pageModel") : null
+        readonly property bool bridged: typeof logos !== "undefined" && !!logos
+        // Basecamp 0.4.x (bc04/): no logosd. Its bridge has no streamUpload; the backend is
+        // the app's own module, `hashweb_ui`, which hosts Nool's modules and says when they
+        // are up (hostReady). The surface is otherwise the same.
+        readonly property bool bc04: bridged && typeof logos.streamUpload !== "function"
+        readonly property string moduleName: bc04 ? "hashweb_ui" : "hashweb_ui_backend"
+        readonly property var backend: bridged ? logos.module(moduleName) : null
+        readonly property var pages: bridged ? logos.model(moduleName, "pages", true) : null
+        // What the views show. Basecamp 0.4.x's model replica drops rows that land while it
+        // starts, so there the backend hands over the rows as a property instead.
+        readonly property var pagesView: bc04 ? (backend && backend.pageRows ? backend.pageRows : []) : pages
+        property bool ready: backend !== null && bridged && logos.isViewModuleReady(moduleName)
+                             && (!bc04 || backend.hostReady === true)
+        // The backend opens its hub route on `start` (never at load), then
+        // takes the handle; both are idempotent.
+        property bool hydrated: false
+        function hydrate() {
+            if (hydrated)
+                return
+            hydrated = true
+            hub.call("start", {}, function() {
+                if (root.joinedSpace === "" && root.lastSpace !== "")
+                    hub.joinSpace(root.lastSpace)
+            })
+            hub.setHandle(root.handle)
+        }
+    }
+    Connections {
+        target: d.bridged ? logos : null
+        ignoreUnknownSignals: true
+        function onViewModuleReadyChanged(mod, isReady) {
+            if (mod !== d.moduleName && mod !== "hashweb_ui")
+                return
+            d.ready = isReady && d.backend !== null && (!d.bc04 || d.backend.hostReady === true)
+            hub.reset()
+            d.hydrated = false
+            if (d.ready)
+                d.hydrate()
+        }
+        function onViewModuleCrashed(mod) {
+            if (mod !== d.moduleName && mod !== "hashweb_ui")
+                return
+            d.ready = false
+            d.hydrated = false
+            hub.reset()
+            errorBar.show("nool stopped unexpectedly — reopen it")
+        }
     }
 
-    readonly property int hubStatus: d.backend ? d.backend.hubStatus : HashwebBackend.Stopped
+    Connections {
+        target: d.bc04 ? d.backend : null
+        ignoreUnknownSignals: true
+        function onHostReadyChanged() {
+            var up = d.backend !== null && d.backend.hostReady === true
+                     && logos.isViewModuleReady(d.moduleName)
+            if (up === d.ready)
+                return
+            d.ready = up
+            hub.reset()
+            d.hydrated = false
+            if (d.ready)
+                d.hydrate()
+        }
+    }
+
+    // Every backend call, by the contract's names and fields. Gesture
+    // failures also arrive as error events (shown in the error bar), so the
+    // per-call error path stays quiet unless the call is a query.
+    //
+    // Mutations go through ONE ordered queue, one call in flight at a time:
+    // the backend runs calls concurrently, and keystrokes, input rules and
+    // gestures are only correct in the order typed. Queued keystrokes merge,
+    // so a fast typist sends a few calls per round trip, not one per key.
+    // Queries and presence (order-free) go direct.
+    QtObject {
+        id: hub
+        property var queue: []
+        property var inflight: null
+        property double inflightAt: 0
+        function direct(method, args, onOk, onErr) {
+            if (!d.ready || !d.backend || typeof d.backend[method] !== "function")
+                return
+            logos.watch(d.backend[method](args),
+                        function(r) { hub.answer(r, onOk, onErr) },
+                        function(e) { hub.rejected(method, e, onErr) })
+        }
+        // A call the transport refused (bad params, no such method): the backend never ran
+        // it, so no error event follows. Unhandled, it would vanish.
+        function rejected(method, e, onErr) {
+            if (onErr) { onErr(e); return }
+            var why = e && (e.message || e.detail || e.code) || String(e)
+            root.reportError(method.replace(/_/g, " ") + " was refused: " + why)
+        }
+        function call(method, args, onOk, onErr) {
+            if (!d.ready || !d.backend || typeof d.backend[method] !== "function")
+                return
+            queue.push({ method: method, args: args, onOk: onOk, onErr: onErr })
+            pump()
+        }
+        function pump() {
+            if (inflight || queue.length === 0 || !d.ready)
+                return
+            var job = queue.shift()
+            inflight = job
+            inflightAt = Date.now()
+            logos.watch(d.backend[job.method](job.args),
+                        function(r) { hub.settle(job); hub.answer(r, job.onOk, job.onErr) },
+                        function(e) { hub.settle(job); hub.rejected(job.method, e, job.onErr) })
+        }
+        // A `{ failure }` arm is an error, as logos-core-nim's bridge reports it; Basecamp
+        // 0.4.x hands it over as the answer.
+        function answer(r, onOk, onErr) {
+            if (r && r.failure) {
+                if (onErr)
+                    onErr({ kind: "domain", code: r.failure.code || "failed",
+                            message: r.failure.detail || "", detail: r.failure.detail || "" })
+            } else if (onOk) {
+                onOk(r)
+            }
+        }
+        function settle(job) {
+            if (inflight !== job)
+                return  // already abandoned by the watchdog
+            inflight = null
+            Qt.callLater(pump)
+        }
+        // Drops the queue (backend gone, or restarted).
+        function reset() {
+            queue = []
+            inflight = null
+        }
+        // Unsent edits to a block whose shadow turned out wrong.
+        function dropQueuedEdits(object) {
+            queue = queue.filter(function(j) {
+                return !(j.method === "apply_block_edit" && j.args.object === object)
+            })
+        }
+        function setHandle(h) { direct("set_handle", { handle: h }) }
+        function announcePresence(page, block, caret) {
+            direct("announce_presence", { page: page, block: block, caret: caret })
+        }
+        function joinSpace(space) { call("join_space", { space: space }) }
+        function leaveSpace() { call("leave_space", {}) }
+        function setOffline(off) { call("set_offline", { offline: off }) }
+        function openPage(page) { call("open_page", { page: page }) }
+        function newPage() { call("new_page", {}) }
+        function newSubpage() { call("new_subpage", {}) }
+        function deletePage() { call("delete_page", {}) }
+        function renamePage(title) { call("rename_page", { title: title }) }
+        function dropPage(src, target, zone) {
+            call("drop_page", { src: src, target: target, zone: zone })
+        }
+        function titleEnter() { call("title_enter", {}) }
+        // Each edit carries a sequence number; block_updated says which of
+        // ours it includes (root.editCaughtUp).
+        function applyBlockEdit(object, pos, removed, inserted) {
+            var seq = ++root.editSeq
+            root.lastEditSeq[object] = seq
+            var last = queue.length > 0 ? queue[queue.length - 1] : null
+            if (last && last.method === "apply_block_edit" && last.args.object === object) {
+                var a = last.args
+                if (removed === 0 && a.pos + a.inserted.length === pos) {
+                    a.inserted += inserted          // typing on
+                    a.seq = seq
+                    return
+                }
+                if (inserted === "" && a.inserted === "" && pos + removed === a.pos) {
+                    a.pos = pos                     // backspacing on
+                    a.removed += removed
+                    a.seq = seq
+                    return
+                }
+            }
+            call("apply_block_edit", { object: object, pos: pos, removed: removed,
+                                       inserted: inserted, seq: seq },
+                 null,
+                 function() {
+                     // The hub refused it: later edits were diffed against
+                     // a shadow it never had. Drop them; the backend pushes
+                     // the hub's text (forced) to resync on.
+                     hub.dropQueuedEdits(object)
+                     root.lastEditSeq[object] = seq
+                 })
+        }
+        // Key repeat on Backspace (or a second Enter) must not queue a gesture
+        // on a block the first one already consumed.
+        function pendingFor(method, object) {
+            if (inflight && inflight.method === method && inflight.args.object === object)
+                return true
+            return queue.some(function(j) { return j.method === method && j.args.object === object })
+        }
+        function splitBlock(object, caret) { call("split_block", { object: object, caret: caret }) }
+        function joinBlock(object) {
+            if (!pendingFor("join_block", object))
+                call("join_block", { object: object })
+        }
+        function setBlockKind(object, kind) { call("set_block_kind", { object: object, kind: kind }) }
+        function markBlockRange(object, start, end, kind, value) {
+            call("mark_block_range", { object: object, start: start, end: end, kind: kind, value: value })
+        }
+        function unmarkBlockRange(object, start, end, kind) {
+            call("unmark_block_range", { object: object, start: start, end: end, kind: kind })
+        }
+        function makeHeading(object) { call("make_heading", { object: object }) }
+        function makeBlockRegion(object, kind) { call("make_block_region", { object: object, kind: kind }) }
+        function insertBlockAfter(object, act) { call("insert_block_after", { object: object, act: act }) }
+        function addBlockAtEnd() { call("add_block_at_end", {}) }
+        function moveBlock(object, delta) { call("move_block", { object: object, delta: delta }) }
+        function dropBlock(src, target, dir) { call("drop_block", { src: src, target: target, dir: dir }) }
+        function dropToEnd(src) { call("drop_to_end", { src: src }) }
+        function pasteMarkdown(object, pos, md) { call("paste_markdown", { object: object, pos: pos, md: md }) }
+        function insertTable(object, pos) { call("insert_table", { object: object, pos: pos }) }
+        function tableAddRow(table) { call("table_add_row", { table: table }) }
+        function tableAddCol(table) { call("table_add_col", { table: table }) }
+        function insertPageLink(object, pos, page) {
+            call("insert_page_link", { object: object, pos: pos, page: page })
+        }
+        function addComment(object, start, end) {
+            call("add_comment", { object: object, start: start, end: end })
+        }
+        function replyComment(tag, text) { call("reply_comment", { tag: tag, text: text }) }
+        function resolveComment(tag) { call("resolve_comment", { tag: tag }) }
+
+        // An artifact's bytes as a displayable URL ("" until they arrive, or
+        // when they are not PNG/JPEG: the sandbox decodes only those).
+        function requestImage(artifact) {
+            if (root.imageCache[artifact] || root.imagePending[artifact])
+                return
+            root.imagePending[artifact] = true
+            direct("request_image", { artifact: artifact }, function(r) {
+                delete root.imagePending[artifact]
+                var url = r && r.data_url ? root.sandboxUrl(r.data_url) : ""
+                if (url === "")
+                    return
+                root.imageCache[artifact] = url
+                root.imageCacheRev++
+            }, function() { delete root.imagePending[artifact] })
+        }
+
+        // Image upload: the host's file picker hands back an opaque token
+        // (no paths reach the sandbox), and the bridge streams the file to
+        // upload_init / upload_chunk / upload_finalize.
+        function insertImage(object) {
+            if (!d.ready)
+                return
+            if (d.bc04) {
+                imagePicker.pick(object)
+                return
+            }
+            logos.request("pickFile", { title: "Insert image",
+                                        filter: "Images (*.png *.jpg *.jpeg)" }, function(res) {
+                var data = res && res.ok ? res.data : null
+                var token = data ? (data.token || data.fileToken) : ""
+                if (!token)
+                    return
+                root.uploading = true
+                logos.streamUpload(token, d.moduleName, { initParams: { object: object } },
+                                   function() { root.uploading = false },
+                                   function(err) {
+                                       root.uploading = false
+                                       errorBar.show("image upload failed (" + root.errText(err) + ")")
+                                   })
+            })
+        }
+    }
+    property bool uploading: false
+
+    // A new comment takes the keyboard: the editor would otherwise keep its
+    // selection, and the first keystrokes replaced the commented text. Keys
+    // typed before the thread's card exists are held here and handed over.
+    property real commentArmedAt: 0
+    property var commentTagsBefore: ({})
+    property string commentBuffer: ""
+    // Reply drafts and the focused reply survive the rail rebuilding its
+    // cards (every comments update replaces the model).
+    property var replyDrafts: ({})
+    property string replyFocusTag: ""
+    function armCommentFocus() {
+        var before = {}
+        for (var i = 0; i < root.comments.length; i++) before[root.comments[i].tag] = true
+        commentTagsBefore = before
+        commentBuffer = ""
+        commentArmedAt = Date.now()
+        commentCatcher.forceActiveFocus()
+    }
+    // Focus left a reply field: a rebuild hands it straight to the new card
+    // (so it's back by now); anything else means the user moved on.
+    function dropReplyFocusIfGone() {
+        var f = root.Window.activeFocusItem
+        if (!f || f.objectName !== "replyField") replyFocusTag = ""
+    }
+    function claimsNewComment(thread) {
+        return commentArmedAt > 0 && Date.now() - commentArmedAt < 5000
+            && thread.messages.length === 0 && !commentTagsBefore[thread.tag]
+    }
+    Item {
+        id: commentCatcher
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Escape) {
+                root.commentArmedAt = 0
+            } else if (event.key === Qt.Key_Backspace) {
+                root.commentBuffer = root.commentBuffer.slice(0, -1)
+            } else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32) {
+                root.commentBuffer += event.text
+            } else {
+                return
+            }
+            event.accepted = true
+        }
+    }
+    // Basecamp 0.4.x: the system file dialog, and the backend reads the file it names.
+    // The dialog has no parent object: Qt Quick Dialogs parent a native dialog to the
+    // window of the item it sits under, and on 0.4.x that is the offscreen window the
+    // view renders into, which Qt then shows as a blank "Offscreen" window.
+    QtObject {
+        id: imagePicker
+        property string object: ""
+        property var item: null
+        function pick(obj) {
+            object = obj
+            if (!d.bc04)
+                return
+            if (!item) {
+                var c = Qt.createComponent(Qt.resolvedUrl("ImagePicker.qml"))
+                if (c.status !== Component.Ready) {
+                    errorBar.show("no file dialog here (" + c.errorString() + ")")
+                    return
+                }
+                item = c.createObject(null)
+            }
+            item.open()
+        }
+    }
+    Connections {
+            target: imagePicker.item
+            ignoreUnknownSignals: true
+            function onPicked(url) {
+                root.uploading = true
+                hub.direct("upload_image", { object: imagePicker.object, url: url },
+                           function() { root.uploading = false },
+                           function(err) {
+                               root.uploading = false
+                               errorBar.show("image upload failed (" + root.errText(err) + ")")
+                           })
+            }
+    }
+    // A call that never answers (bridge trouble) must not wedge the queue.
+    Timer {
+        interval: 2000; repeat: true; running: hub.inflight !== null
+        onTriggered: if (hub.inflight && Date.now() - hub.inflightAt > 15000) {
+            hub.inflight = null
+            hub.pump()
+        }
+    }
+    // Edit sequence numbers: the last one sent per block object, and whether
+    // an authority push already includes it.
+    // Starts from the clock so a reloaded view never reuses numbers a
+    // still-running backend has seen.
+    property double editSeq: Date.now() * 1000
+    property var lastEditSeq: ({})
+    function editCaughtUp(object, auth) {
+        var mine = lastEditSeq[object] || 0
+        return mine === 0 || (auth ? (auth.seq || 0) : 0) >= mine
+    }
+    function errText(e) {
+        if (!e) return "unknown error"
+        if (typeof e === "string") return e
+        if (e.failure) e = e.failure
+        return e.detail || e.message || e.code || JSON.stringify(e)
+    }
+    // A data:image/png|jpeg URL as something this sandboxed engine loads.
+    function sandboxUrl(dataUrl) {
+        if (typeof SandboxImages === "undefined" || !SandboxImages)
+            return dataUrl  // outside Basecamp (a plain qml runner)
+        return SandboxImages.sourceFor(dataUrl)
+    }
+    // Embed atoms render as sized transparent images.
+    readonly property string blankImage: sandboxUrl(KbText.BLANK_PNG)
+
+    readonly property string hubStatus: d.backend ? d.backend.hubStatus : "stopped"
     readonly property string joinedSpace: d.backend ? d.backend.spaceId : ""
     readonly property string currentPage: d.backend ? d.backend.currentPage : ""
-    readonly property var comments: JSON.parse((d.backend && d.backend.commentsJson) || "[]")
+    readonly property var comments: (d.ready && d.backend && d.backend.comments) || []
 
     // ── presence (live peers; ephemeral, delivery-layer) ──────────────────
-    readonly property var presence: JSON.parse((d.backend && d.backend.presenceJson) || "[]")
+    readonly property var presence: (d.ready && d.backend && d.backend.presence) || []
+    // A blank page's first line: one of a few, stable per page.
+    readonly property var blankLines: [
+        "type, or / for headings, lists and code",
+        "press / for headings, lists, code, math, tables"
+    ]
+    function blankLine(pageId) {
+        var h = 0
+        pageId = pageId || ""
+        for (var i = 0; i < pageId.length; i++) h = (h * 31 + pageId.charCodeAt(i)) >>> 0
+        return blankLines[h % blankLines.length]
+    }
+    // The open page's ancestors, outermost first (the page list is a
+    // depth-annotated pre-order walk).
+    readonly property var parentTrail: {
+        var rows = []
+        for (var i = 0; i < pageProbe.count; i++) {
+            var it = pageProbe.itemAt(i)
+            if (it) rows.push(it.modelData)
+        }
+        var at = -1
+        for (var j = 0; j < rows.length; j++) if (rows[j].obj === currentPage) at = j
+        if (at < 0) return []
+        var out = [], want = rows[at].depth - 1
+        for (var k = at - 1; k >= 0 && want >= 0; k--)
+            if (rows[k].depth === want) { out.unshift(rows[k]); want-- }
+        return out
+    }
+
+    // Whose ink: the peer whose caret is in the block, else the accent.
+    function inkFor(origin) {
+        for (var i = 0; i < presence.length; i++)
+            if (presence[i].block === origin) return peerCaretTint(presence[i].name)
+        return th.accent
+    }
+    property double pageOpenedAt: 0
+    // Latency instrumentation, off unless QT_LOGGING_RULES="nool.timing.debug=true":
+    // `echo→paint` is a keystroke's text change to the next frame this view renders
+    // (what typing feels like); `update stall` is how long a hub push holds the UI thread.
+    LoggingCategory { id: timingLog; name: "nool.timing"; defaultLogLevel: LoggingCategory.Warning }
+    property double echoAt: 0
+    function painted() {
+        if (root.echoAt > 0) {
+            root.timing("echo→paint", Date.now() - root.echoAt)
+            root.echoAt = 0
+        }
+    }
+    function timing(what, ms, extra) { console.debug(timingLog, "[nool-timing] view", what, ms, "ms", extra || "") }
+    Connections {
+        target: root.Window.window
+        ignoreUnknownSignals: true
+        // Whichever the window has: an offscreen (render-control) view never swaps.
+        function onFrameSwapped() { root.painted() }
+        function onAfterFrameEnd() { root.painted() }
+        function onAfterRendering() { root.painted() }
+    }
+    // A backend list as a plain JS array of plain objects, converted once.
+    function plainList(xs) {
+        var out = []
+        if (!xs) return out
+        for (var i = 0, n = xs.length; i < n; i++) {
+            var x = xs[i], o = {}
+            for (var k in x) o[k] = x[k]
+            out.push(o)
+        }
+        return out
+    }
+    // `s` cut to at most `max` UTF-8 bytes, on a character boundary (CDDL `tstr .size`
+    // counts bytes).
+    function clipUtf8(s, max) {
+        var bytes = 0
+        for (var i = 0; i < s.length; i++) {
+            var c = s.charCodeAt(i)
+            var n = c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xD800 && c < 0xDC00) ? 4 : 3
+            if (bytes + n > max) return s.slice(0, i)
+            bytes += n
+            if (n === 4) i++
+        }
+        return s
+    }
+    // One block and nothing in it.
+    readonly property bool blankPage: {
+        var leaves = flatLeaves || []
+        if (leaves.length !== 1) return false
+        var rev = authorityRev
+        var a = blockAuthority[leaves[0].obj]
+        return (a ? a.text : leaves[0].text || "") === ""
+    }
+
+    // Peers seen this session: a newcomer gets a pop and a toast, once. Peers
+    // already here when we join just appear.
+    property var seenPeers: ({})
+    property var knownPages: ({})
+    property bool justJoined: false
+    property double joinedAt: 0
+    function greetPeer(name) {
+        if (seenPeers[name]) return false
+        seenPeers[name] = true
+        if (Date.now() - joinedAt < 3000) return false
+        toast.show(name + " dropped in", peerTint(name))
+        return true
+    }
     property string announceBlock: ""
     property int announceCaret: 0
     function queueAnnounce(block, caret) {
@@ -117,25 +705,64 @@ Rectangle {
     Timer {
         id: announceTimer
         interval: 400
-        onTriggered: if (d.backend && root.joinedSpace !== "")
-                         d.backend.announcePresence(root.currentPage,
-                                                    root.announceBlock,
-                                                    root.announceCaret)
+        onTriggered: if (root.joinedSpace !== "")
+                         hub.announcePresence(root.currentPage, root.announceBlock,
+                                              root.announceCaret)
     }
-    readonly property var titleConflicts: JSON.parse((d.backend && d.backend.titleConflictJson) || "[]")
+    readonly property var titleConflicts: (d.ready && d.backend && d.backend.titleConflict) || []
 
     // ── the layout tree (structure-only updates) ──────────────────────────
-    readonly property var layoutTree: JSON.parse((d.backend && d.backend.layoutJson) || "[]")
+    // Held still while a block is being dragged: a structural change under
+    // the cursor rebuilt the slots, cancelling the drag. It lands on drop.
+    readonly property var liveLayout: (d.ready && d.backend && d.backend.layout) || []
+    property var layoutTree: []
+    onLiveLayoutChanged: if (dragOrigin === "") layoutTree = liveLayout
+    onDragOriginChanged: if (dragOrigin === "" && layoutTree !== liveLayout) layoutTree = liveLayout
 
-    // Per-block content authority: blockUpdated pushes text/spans/embeds
-    // for live blocks; a structural update carries fresh content in the
-    // tree itself, so the authority resets with it.
+    // Per-block content authority: block_updated pushes text/spans/embeds
+    // (with the edit seq they include) for live blocks. The backend emits a
+    // block's update before any layout patch from the same read, so an
+    // entry is never older than the tree's copy and survives structural
+    // changes; the tree's content only seeds blocks without one.
     property var blockAuthority: ({})
     property int authorityRev: 0
     property var pendingFocusRestore: null
+    // Every layout node by origin, for the keyed slot models.
+    property var nodeByOrigin: ({})
+    property int layoutRev: 0
+    // Brings a keyed slot model in line with `nodes` by origin: moves,
+    // inserts and removes only, so surviving slots (and their leaves) stay.
+    function syncKeyed(model, nodes) {
+        for (var i = 0; i < nodes.length; i++) {
+            var k = nodes[i].origin
+            if (i < model.count && model.get(i).key === k)
+                continue
+            var j = -1
+            for (var m = i + 1; m < model.count; m++)
+                if (model.get(m).key === k) { j = m; break }
+            if (j >= 0) model.move(j, i, 1)
+            else model.insert(i, { key: k })
+        }
+        if (model.count > nodes.length)
+            model.remove(nodes.length, model.count - nodes.length)
+    }
     onLayoutTreeChanged: {
-        blockAuthority = {}
-        authorityRev++
+        var byOrigin = {}
+        ;(function index(nodes) {
+            for (var n = 0; n < nodes.length; n++) {
+                byOrigin[nodes[n].origin] = nodes[n]
+                if (nodes[n].children) index(nodes[n].children)
+            }
+        })(layoutTree)
+        nodeByOrigin = byOrigin
+        layoutRev++
+        syncKeyed(topSlots, layoutTree)
+        var live = {}
+        var leaves = flatLeaves || []  // not yet evaluated on the first layout
+        for (var i = 0; i < leaves.length; i++)
+            live[leaves[i].obj] = true
+        for (var o0 in blockAuthority)
+            if (!live[o0]) delete blockAuthority[o0]
         // The re-render may hop the focused editor through the stash;
         // restore focus and caret once the new tree settles.
         for (var o in leafPool) {
@@ -209,6 +836,20 @@ Rectangle {
         return out
     }
 
+    // Keep the caret on screen as it moves. The editors sit deep inside the
+    // page's ScrollView, so TextEdit's own follow-the-caret (direct Flickable
+    // children only) never fires: arrowing or typing past the fold scrolled nothing.
+    function revealCaret(ed) {
+        var f = docScroll.contentItem
+        if (!f || f.contentY === undefined || !ed.visible) return
+        var r = ed.cursorRectangle
+        var p = ed.mapToItem(f.contentItem, r.x, r.y)
+        var m = 32
+        if (p.y < f.contentY + m)
+            f.contentY = Math.max(0, p.y - m)
+        else if (p.y + r.height > f.contentY + f.height - m)
+            f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, p.y + r.height - f.height + m))
+    }
     function focusBlockAt(object, caret) {
         var it = leafRegistry[object]
         if (!it) return false
@@ -265,19 +906,20 @@ Rectangle {
     }
     function finishBlockDrag(x, y) {
         var src = dragOrigin
+        // Hit-test against the layout the user is looking at, before ending
+        // the drag releases any held-back layout change.
+        var l = src !== "" ? leafUnder(x, y) : null
+        var edge = l ? leafEdgeFor(l, x, y) : ""
+        var pt = blocksHost.mapFromItem(root, x, y)
+        var below = pt.x >= -40 && pt.x <= blocksHost.width + 40 && pt.y > blocksHost.height
         dragOrigin = ""
         hoverDrop = null
-        if (src === "" || !d.backend)
+        if (src === "" || !d.ready)
             return
-        var l = leafUnder(x, y)
-        if (l && l.origin !== src) {
-            d.backend.dropBlock(src, l.origin, leafEdgeFor(l, x, y))
-            return
-        }
-        // below the last block, inside the document column → append
-        var pt = blocksHost.mapFromItem(root, x, y)
-        if (pt.x >= -40 && pt.x <= blocksHost.width + 40 && pt.y > blocksHost.height)
-            d.backend.dropToEnd(src)
+        if (l && l.origin !== src)
+            hub.dropBlock(src, l.origin, edge)
+        else if (!l && below)
+            hub.dropToEnd(src)  // below the last block, inside the document column
     }
     function pageRowUnder(x, y) {
         for (var o in pageRowRegistry) {
@@ -306,26 +948,33 @@ Rectangle {
         var src = pageDragObj
         pageDragObj = ""
         hoverDrop = null
-        if (src === "" || !d.backend)
+        if (src === "" || !d.ready)
             return
         var r = pageRowUnder(x, y)
         if (r && r.pageObj !== src)
-            d.backend.dropPage(src, r.pageObj, pageZoneFor(r, x, y))
-    }
-
-    function statusColor(status) {
-        switch (status) {
-        case HashwebBackend.Online:  return root.th.green
-        case HashwebBackend.Error:   return root.th.red
-        case HashwebBackend.Offline: return root.th.dim
-        default:                     return root.th.amber
-        }
+            hub.dropPage(src, r.pageObj, pageZoneFor(r, x, y))
     }
 
     // Content-addressed image cache: an artifact's bytes can never change
-    // under its id, so entries live forever.
+    // under its id. Entries hold SandboxImages budget (64 MB per app), so
+    // they are released when the page changes; math renders are small and
+    // stay.
     property var imageCache: ({})
+    property var imagePending: ({})
     property int imageCacheRev: 0
+    onCurrentPageChanged: {
+        pageOpenedAt = Date.now()
+        if (currentPage !== "") {
+            lastPage = currentPage
+            restorePage = false
+        }
+        for (var a in imageCache)
+            if (typeof SandboxImages !== "undefined" && SandboxImages)
+                SandboxImages.release(imageCache[a])
+        imageCache = {}
+        imagePending = {}
+        imageCacheRev++
+    }
 
     // Rendered math, keyed by theme + ("D:"|"I:") + tex → {url,w,h}. The
     // theme tag keeps the two inks in separate cache slots so flipping the
@@ -335,7 +984,7 @@ Rectangle {
     property var mathPending: ({})
     property var mathQueue: []
     function mathKey(tex, display) {
-        return (cream ? "L:" : "K:") + (display ? "D:" : "I:") + tex.trim()
+        return (light ? "L:" : "K:") + (display ? "D:" : "I:") + tex.trim()
     }
     // Called from inside styledHtml BINDINGS — must never synchronously
     // touch anything a binding depends on (that recursed the binding until
@@ -366,6 +1015,9 @@ Rectangle {
         renderTarget: Canvas.Image
         property var job: null
         property var jobLayout: null
+        // Requests queued before the canvas could draw would wait for the
+        // next request otherwise.
+        onAvailableChanged: if (available) mathKickTimer.start()
         function kick() {
             if (job || root.mathQueue.length === 0 || !available)
                 return
@@ -410,61 +1062,417 @@ Rectangle {
             var asc = jobLayout.asc / 2
             job = null
             jobLayout = null
-            // toDataURL() from the paint path corrupts the context heap
-            // (QQuickContext2D::flush double-free) — grab the item and
-            // hand the QImage to the in-memory provider. No filesystem:
-            // Basecamp's plugin sandbox blocks file:// outside the plugin
-            // roots, and image:// is exempt from the network switch too.
-            var hkey = "v3:" + key
-            var hash = 5381
-            for (var ci = 0; ci < hkey.length; ci++)
-                hash = ((hash * 33) ^ hkey.charCodeAt(ci)) >>> 0
-            var id = hash.toString(16)
-            mathCanvas.grabToImage(function(result) {
-                var url = KbMath.saveImage(id, result.image,
-                                           Qt.resolvedUrl("."))
-                Qt.callLater(function() {
-                    delete root.mathPending[key]
+            // Export on the next turn of the event loop: toDataURL() from
+            // inside the paint path corrupts the context heap
+            // (QQuickContext2D::flush double-free). The sandbox loads
+            // neither files nor data: URLs; SandboxImages serves the PNG.
+            Qt.callLater(function() {
+                var url = root.sandboxUrl(mathCanvas.toDataURL("image/png"))
+                delete root.mathPending[key]
+                if (url !== "") {
                     root.mathCache[key] = { url: url, w: w, h: h, asc: asc }
                     root.mathCacheRev++
-                    mathKickTimer.start()
-                })
+                }
+                mathKickTimer.start()
             })
         }
     }
 
-    // Tool button with legible dark-theme colors (Qt's default flat-button
-    // palette renders near-invisible on this background).
+    // Ghost button: transparent until hovered, lowercase system text.
     component KbTool: Button {
         id: kbTool
-        property color tint: root.th.dim
+        property color tint: root.th.textSoft
+        property bool active: false
         flat: true
-        font.family: "Menlo"
-        font.pixelSize: 10
-        font.letterSpacing: 1
-        leftPadding: 10; rightPadding: 10; topPadding: 5; bottomPadding: 5
+        font.family: root.proseFont
+        font.pixelSize: 13
+        font.weight: Font.Medium
+        implicitHeight: 28
+        leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
         contentItem: Label {
             text: kbTool.text
-            color: kbTool.hovered
-                   ? (root.cream ? Qt.darker(kbTool.tint, 1.25)
-                                 : Qt.lighter(kbTool.tint, 1.4))
-                   : kbTool.tint
+            color: kbTool.active ? root.th.accent : kbTool.hovered ? root.th.text : kbTool.tint
             font: kbTool.font
             horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
-            radius: 5
-            color: kbTool.hovered ? root.th.hover : "transparent"
-            border.color: kbTool.hovered ? root.th.border : "transparent"
+            radius: 8
+            color: kbTool.active ? root.th.accentSoft
+                                 : kbTool.down ? root.th.selDown
+                                 : kbTool.hovered ? root.th.hover : "transparent"
+            Behavior on color { ColorAnimation { duration: 120 } }
         }
     }
 
-    FileDialog {
-        id: imageDialog
-        property string targetBlock: ""
-        nameFilters: ["Images (*.png *.jpg *.jpeg *.gif *.webp)"]
-        onAccepted: if (d.backend && targetBlock !== "")
-                        d.backend.insertImage(targetBlock, selectedFile.toString())
+    // Text input: page-coloured with a hairline, accent ring on focus.
+    component NoolField: TextField {
+        id: nf
+        // A disabled field must look it: a click there goes nowhere.
+        opacity: enabled ? 1 : 0.5
+        implicitHeight: 36
+        leftPadding: 12; rightPadding: 12; topPadding: 0; bottomPadding: 0
+        verticalAlignment: TextInput.AlignVCenter
+        font.family: root.proseFont
+        font.pixelSize: 14
+        color: root.th.text
+        placeholderTextColor: root.th.dimmer
+        selectionColor: root.th.sel
+        selectedTextColor: root.th.text
+        background: Rectangle {
+            color: nf.enabled ? root.th.bg : root.th.card
+            radius: 8
+            border.color: nf.activeFocus ? root.th.accent : root.th.border
+            border.width: nf.activeFocus ? 1.5 : 1
+        }
+    }
+
+    // Menus: a soft card, rounded rows, lowercase.
+    component NoolMenu: Menu {
+        padding: 4
+        background: Rectangle {
+            implicitWidth: 180
+            color: root.th.bg; radius: 8; border.color: root.th.border
+            Rectangle { anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
+                        radius: 9; z: -1; color: "#000000"; opacity: root.light ? 0.06 : 0.3 }
+        }
+    }
+    component NoolMenuItem: MenuItem {
+        id: nmi
+        property color tint: root.th.text
+        implicitHeight: 30
+        leftPadding: 10; rightPadding: 10
+        contentItem: Label {
+            text: nmi.text
+            color: !nmi.enabled ? root.th.faint : nmi.tint
+            font.family: root.proseFont
+            font.pixelSize: 13
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 6
+            color: nmi.highlighted ? root.th.hover : "transparent"
+        }
+    }
+
+    // ── small joys ─────────────────────────────────────────────────────────
+    // Every flourish is a one-shot on an event: when it ends nothing animates
+    // and nothing repaints, so an idle app costs nothing.
+
+    // A burst of dots flying out and fading (450ms).
+    component Sparkle: Item {
+        id: sp
+        property int count: 6
+        property real reach: 14
+        property real t: 0
+        width: 0; height: 0
+        visible: sparkAnim.running
+        function burst() { sparkAnim.restart() }
+        NumberAnimation { id: sparkAnim; target: sp; property: "t"; from: 0; to: 1
+                          duration: 450; easing.type: Easing.OutCubic }
+        Repeater {
+            model: sp.count
+            delegate: Rectangle {
+                required property int index
+                readonly property real a: index / sp.count * 2 * Math.PI + 0.5
+                readonly property real far: sp.reach * (index % 2 ? 1 : 0.7)
+                width: index % 2 ? 3 : 4; height: width; radius: width / 2
+                color: [root.th.accent, root.th.accent2, root.th.accent3, root.th.accent4][index % 4]
+                x: Math.cos(a) * far * sp.t - width / 2
+                y: Math.sin(a) * far * sp.t - height / 2
+                opacity: 1 - sp.t * sp.t
+            }
+        }
+    }
+
+    // One expanding ring (500ms), centred on its parent.
+    component Ripple: Rectangle {
+        id: rp
+        property color tint: root.th.accent
+        property real from: 8
+        property real to: 24
+        anchors.centerIn: parent
+        width: from; height: width; radius: width / 2
+        color: "transparent"; border.color: tint; border.width: 1.5
+        opacity: 0
+        visible: rippleAnim.running
+        function ping() { rippleAnim.restart() }
+        ParallelAnimation {
+            id: rippleAnim
+            NumberAnimation { target: rp; property: "width"; from: rp.from; to: rp.to
+                              duration: 500; easing.type: Easing.OutCubic }
+            NumberAnimation { target: rp; property: "opacity"; from: 0.6; to: 0; duration: 500 }
+        }
+    }
+
+    // The Nool mark: two linked rings of thread, teal over coral, tilted 5°
+    // up and to the right. Paths come from the brand SVGs (Brand.js); at
+    // 24px and under the heavier small cut is drawn.
+    component NoolMark: Item {
+        id: mark
+        property real size: 16
+        property real spin: 0                  // extra turn, for the landing intro
+        property color ringA: root.th.accent
+        property color ringB: root.th.accent2
+        readonly property bool small: size <= 24
+        width: size; height: size
+        Item {
+            width: 16; height: 16
+            scale: mark.size / 16
+            transformOrigin: Item.TopLeft
+            Shape {
+                anchors.fill: parent
+                rotation: -5 + mark.spin
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    fillColor: mark.ringA; strokeColor: "transparent"
+                    fillRule: ShapePath.OddEvenFill
+                    PathSvg { path: mark.small ? Brand.ringASmall : Brand.ringA }
+                }
+                ShapePath {
+                    fillColor: mark.ringB; strokeColor: "transparent"
+                    fillRule: ShapePath.OddEvenFill
+                    PathSvg { path: mark.small ? Brand.ringBSmall : Brand.ringB }
+                }
+            }
+        }
+    }
+
+    // "nool" in the brand's monoline letters. Letter units: x-height 0..32,
+    // the l rises to -13, strokes are 6.4; `unit` is px per letter unit.
+    // rings: the oo is the mark itself (large sizes only; it squeezes small).
+    // The full stop is a dot in the sun colour; the header uses it as the
+    // status light.
+    component NoolWord: Item {
+        id: word
+        property real unit: 1
+        property bool rings: false
+        property bool dot: true
+        property real dotScale: 1
+        property color ink: root.th.text
+        property color dotColor: root.th.accent3
+        property alias dotItem: dotIt
+        property alias ringsItem: ringMark
+        readonly property real lx: rings ? 81.94 : 112.4      // the l's stem
+        readonly property real dotR: 4.5 * dotScale
+        width: (lx + (dot ? 8.2 + 2 * dotR : 3.2)) * unit
+        height: 45 * unit
+        Item {
+            y: 13 * word.unit
+            scale: word.unit
+            transformOrigin: Item.TopLeft
+            Shape {
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: word.ink; strokeWidth: 6.4
+                    fillColor: "transparent"; capStyle: ShapePath.FlatCap
+                    PathSvg {
+                        path: "M3.2,32 V0 M3.2,12.5 A9.5,9.5 0 0 1 22.2,12.5 V32 M" + word.lx + ",32 V-13"
+                              + (word.rings ? "" : " M34.8,16 A13.1,13.1 0 1 0 61,16 A13.1,13.1 0 1 0 34.8,16"
+                                                 + " M73.6,16 A13.1,13.1 0 1 0 99.8,16 A13.1,13.1 0 1 0 73.6,16")
+                    }
+                }
+            }
+        }
+        // The rings sit at o height between n and l, kerned in close.
+        NoolMark {
+            id: ringMark
+            visible: word.rings
+            x: (28.4 - 1.322 * 3.5285) * word.unit
+            y: (13 - 0.3 - 3.396 * 3.5285) * word.unit
+            size: 16 * 3.5285 * word.unit
+        }
+        Shape {
+            id: dotIt
+            visible: word.dot
+            readonly property real r: word.dotR * word.unit
+            width: 2 * r; height: width
+            x: (word.lx + 8.2) * word.unit               // sits on the baseline
+            y: (13 + 32 - 2 * word.dotR) * word.unit
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                fillColor: word.dotColor; strokeColor: "transparent"
+                PathAngleArc { centerX: dotIt.r; centerY: dotIt.r; radiusX: dotIt.r; radiusY: dotIt.r
+                               startAngle: 0; sweepAngle: 360 }
+            }
+        }
+    }
+
+    // Small sizes: the mark, then the word. The word's x-height is centred on
+    // the mark. `size` is the mark's height.
+    component NoolLockup: Item {
+        id: lockup
+        property real size: 20
+        property real dotScale: 1
+        property color dotColor: root.th.accent3
+        readonly property Item word: lockupWord
+        readonly property Item dot: lockupWord.dotItem
+        readonly property real unit: size * 0.62 / 45
+        width: lockupWord.x + lockupWord.width
+        height: size
+        NoolMark { size: lockup.size }
+        NoolWord {
+            id: lockupWord
+            unit: lockup.unit
+            dotScale: lockup.dotScale
+            dotColor: lockup.dotColor
+            x: lockup.size * 1.08
+            y: lockup.size / 2 - 29 * lockup.unit
+        }
+    }
+
+    // A wavy thread with a bead, for empty places.
+    component Squiggle: Canvas {
+        property color thread: root.th.faint
+        property color bead: root.th.accent2
+        width: 56; height: 12
+        onThreadChanged: requestPaint()
+        onBeadChanged: requestPaint()
+        onPaint: {
+            var c = getContext("2d"); c.reset()
+            c.lineWidth = 1.5; c.lineCap = "round"; c.strokeStyle = thread
+            c.beginPath(); c.moveTo(2, 6)
+            for (var x = 2; x <= 48; x++) c.lineTo(x, 6 + 3 * Math.sin((x - 2) / 44 * 3 * Math.PI))
+            c.stroke()
+            c.fillStyle = bead
+            c.beginPath(); c.arc(51, 6, 3, 0, 2 * Math.PI); c.fill()
+        }
+    }
+
+    // Three hopping beads: the only loader. Gives up after 12 hops (~11s).
+    component Beads: Row {
+        id: beads
+        property bool running: false
+        spacing: 4
+        Repeater {
+            model: 3
+            delegate: Item {
+                id: beadSlot
+                required property int index
+                width: 5; height: 9
+                Rectangle { id: beadDot; y: 4; width: 5; height: 5; radius: 2.5
+                            color: [root.th.accent, root.th.accent2, root.th.accent3][beadSlot.index] }
+                SequentialAnimation {
+                    running: beads.running && beads.visible
+                    loops: 12; alwaysRunToEnd: true
+                    PauseAnimation { duration: beadSlot.index * 110 }
+                    NumberAnimation { target: beadDot; property: "y"; to: 0; duration: 180; easing.type: Easing.OutQuad }
+                    NumberAnimation { target: beadDot; property: "y"; to: 4; duration: 220; easing.type: Easing.InQuad }
+                    PauseAnimation { duration: 520 - beadSlot.index * 110 }
+                }
+            }
+        }
+    }
+
+    // A peer: a round avatar in their tint, initial in white. `fresh` pops it in.
+    component PeerDot: Rectangle {
+        id: pd
+        property string name: "peer"
+        property color tint: root.peerTint(name)
+        property bool fresh: false
+        property real size: 20
+        width: size; height: size; radius: size / 2
+        color: tint
+        border.width: 2; border.color: root.th.header
+        Text { anchors.centerIn: parent; text: pd.name.charAt(0).toUpperCase()
+               color: "#ffffff"; font.pixelSize: Math.round(pd.size / 2); font.weight: Font.DemiBold }
+        Ripple { id: hello; tint: pd.tint; from: pd.size - 2; to: pd.size + 14 }
+        NumberAnimation { id: pop; target: pd; property: "scale"; from: 0; to: 1
+                          duration: 280; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+        Component.onCompleted: if (fresh) { pop.start(); hello.ping() }
+    }
+
+    // A crescent moon, cut from whatever colour sits behind it.
+    component Moon: Item {
+        id: moon
+        property color tint: root.th.dimmer
+        property color sky: root.th.header
+        width: 12; height: 12
+        clip: true
+        Rectangle { anchors.fill: parent; radius: 6; color: moon.tint }
+        Rectangle { x: 4; y: -2; width: 10; height: 10; radius: 5; color: moon.sky }
+    }
+
+    // A small sun: a bead with eight short rays.
+    component Sun: Canvas {
+        property color tint: root.th.accent2
+        width: 14; height: 14
+        onTintChanged: requestPaint()
+        onPaint: {
+            var c = getContext("2d"); c.reset()
+            c.fillStyle = tint; c.strokeStyle = tint; c.lineWidth = 1.4; c.lineCap = "round"
+            c.beginPath(); c.arc(7, 7, 3, 0, 2 * Math.PI); c.fill()
+            for (var i = 0; i < 8; i++) {
+                var a = i * Math.PI / 4
+                c.beginPath(); c.moveTo(7 + Math.cos(a) * 5, 7 + Math.sin(a) * 5)
+                c.lineTo(7 + Math.cos(a) * 6.5, 7 + Math.sin(a) * 6.5); c.stroke()
+            }
+        }
+    }
+
+    // A check that draws itself.
+    component CheckMark: Canvas {
+        id: ck
+        property real t: 0
+        property color tint: root.th.accent4
+        property color rest: "transparent"
+        width: 16; height: 16
+        onTChanged: requestPaint()
+        onRestChanged: requestPaint()
+        function draw() { ckAnim.restart() }
+        NumberAnimation { id: ckAnim; target: ck; property: "t"; from: 0; to: 1
+                          duration: 240; easing.type: Easing.OutCubic }
+        onPaint: {
+            var c = getContext("2d"); c.reset()
+            c.lineWidth = 2; c.lineCap = "round"; c.lineJoin = "round"
+            if (t <= 0) {
+                if (rest == "transparent") return
+                c.strokeStyle = rest
+                c.beginPath(); c.moveTo(3.5, 8.5); c.lineTo(6.5, 11.5); c.lineTo(12.5, 4.5); c.stroke()
+                return
+            }
+            c.strokeStyle = tint
+            var a = Math.min(1, t / 0.4), b = Math.max(0, (t - 0.4) / 0.6)
+            c.beginPath(); c.moveTo(3.5, 8.5); c.lineTo(3.5 + 3 * a, 8.5 + 3 * a)
+            if (b > 0) c.lineTo(6.5 + 6 * b, 11.5 - 7 * b)
+            c.stroke()
+        }
+    }
+
+    // A speech bubble, for comments.
+    component Bubble: Canvas {
+        property color tint: root.th.textMid
+        width: 14; height: 14
+        onTintChanged: requestPaint()
+        onPaint: {
+            var c = getContext("2d"); c.reset()
+            c.strokeStyle = tint; c.lineWidth = 1.4; c.lineJoin = "round"
+            c.beginPath()
+            c.moveTo(4, 2); c.lineTo(10, 2); c.quadraticCurveTo(13, 2, 13, 5)
+            c.lineTo(13, 7.5); c.quadraticCurveTo(13, 10.5, 10, 10.5)
+            c.lineTo(6.5, 10.5); c.lineTo(3.5, 13); c.lineTo(4, 10.5)
+            c.quadraticCurveTo(1, 10.5, 1, 7.5); c.lineTo(1, 5); c.quadraticCurveTo(1, 2, 4, 2)
+            c.stroke()
+        }
+    }
+
+    // A rolled die: three pips in the bright colours. roll() spins it once.
+    component Dice: Rectangle {
+        id: dice
+        width: 18; height: 18; radius: 5
+        color: "transparent"; border.color: root.th.dim; border.width: 1.5
+        function roll() { diceSpin.restart() }
+        Repeater {
+            model: [[3.5, 3.5], [7.5, 7.5], [11.5, 11.5]]
+            delegate: Rectangle {
+                required property var modelData
+                required property int index
+                x: modelData[0] - 1.5 + 1; y: modelData[1] - 1.5 + 1; width: 3; height: 3; radius: 1.5
+                color: [root.th.accent, root.th.accent3, root.th.accent2][index]
+            }
+        }
+        RotationAnimation { id: diceSpin; target: dice; from: 0; to: 180; duration: 320
+                            easing.type: Easing.OutBack; direction: RotationAnimation.Clockwise }
     }
 
     // ── code-panel language menu ──────────────────────────────────────────
@@ -472,7 +1480,11 @@ Rectangle {
         id: langMenu
         property var target: null
         padding: 4
-        background: Rectangle { color: root.th.card; radius: 6; border.color: root.th.border }
+        background: Rectangle {
+            color: root.th.bg; radius: 8; border.color: root.th.border
+            Rectangle { anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
+                        radius: 9; z: -1; color: "#000000"; opacity: root.light ? 0.06 : 0.3 }
+        }
         function openFor(leaf, anchor) {
             target = leaf
             parent = anchor
@@ -485,24 +1497,25 @@ Rectangle {
                 model: ["plain", "python", "javascript", "rust", "c"]
                 delegate: Rectangle {
                     required property var modelData
-                    width: 110; height: 22; radius: 4
+                    width: 120; height: 28; radius: 6
                     color: langRowArea.containsMouse ? root.th.hover : "transparent"
                     Label {
-                        x: 8
+                        x: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: parent.modelData
-                        color: root.th.text
+                        color: langMenu.target && (langMenu.target.language || "plain") === parent.modelData
+                               ? root.th.accent : root.th.text
                         font.family: "Menlo"
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                     }
                     MouseArea {
                         id: langRowArea
                         anchors.fill: parent
                         hoverEnabled: true
                         onClicked: {
-                            if (d.backend && langMenu.target)
-                                d.backend.setBlockKind(
-                                    langMenu.target.origin,
+                            if (d.ready && langMenu.target)
+                                hub.setBlockKind(
+                                    langMenu.target.object,
                                     parent.modelData === "plain"
                                         ? "" : "lang:" + parent.modelData)
                             langMenu.close()
@@ -516,26 +1529,35 @@ Rectangle {
     // ── slash menu (kb.js SLASH_ITEMS) ────────────────────────────────────
     Popup {
         id: slashMenu
+        objectName: "slashMenu"
         property var target: null   // the leaf that typed "/"
         property var editor: null
         property string query: ""
         property int active: 0
         readonly property var allItems: [
-            { key: "H",  label: "Heading",       act: "heading" },
-            { key: "<>", label: "Code block",    act: "codeblock" },
-            { key: "∑",  label: "Math equation", act: "eqblock" },
-            { key: "•",  label: "Bulleted list", act: "bullet" },
-            { key: "1.", label: "Numbered list", act: "number" },
-            { key: "#",  label: "Table",         act: "table" },
-            { key: "I",  label: "Image",         act: "image" },
-            { key: "P",  label: "Page link",     act: "pagelink" },
+            { key: "H",  label: "heading",       hint: "#",   tint: "accent",  act: "heading", also: "title h1" },
+            { key: "{}", label: "code",          hint: "```", tint: "accent",  act: "codeblock", also: "code block" },
+            { key: "∑",  label: "equation",      hint: "$$",  tint: "amber",   act: "eqblock", also: "math" },
+            { key: "•",  label: "bullet list",   hint: "-",   tint: "accent3", act: "bullet" },
+            { key: "1.", label: "numbered list", hint: "1.",  tint: "accent4", act: "number" },
+            { key: "▦",  label: "table",         hint: "",    tint: "accent4", act: "table" },
+            { key: "◐",  label: "image",         hint: "",    tint: "accent3", act: "image" },
+            { key: "→",  label: "page link",     hint: "",    tint: "accent",  act: "pagelink", also: "link" },
         ]
         readonly property var filtered: allItems.filter(function(it) {
-            return it.label.toLowerCase().indexOf(query.toLowerCase()) !== -1
+            return (it.label + " " + (it.also || "")).toLowerCase().indexOf(query.toLowerCase()) !== -1
         })
         onFilteredChanged: { active = 0; if (visible && filtered.length === 0) close() }
         padding: 4
-        background: Rectangle { color: root.th.card; radius: 6; border.color: root.th.border }
+        background: Rectangle {
+            color: root.th.bg; radius: 8; border.color: root.th.border
+            Rectangle { anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
+                        radius: 9; z: -1; color: "#000000"; opacity: root.light ? 0.06 : 0.3 }
+        }
+        transformOrigin: Popup.TopLeft
+        enter: Transition { ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: 120; easing.type: Easing.OutCubic } } }
 
         // Where the "/" was typed: the query runs from here to the caret,
         // and inline commands insert at this offset.
@@ -547,27 +1569,37 @@ Rectangle {
             query = ""
             active = 0
             parent = ed
-            y = ed.cursorRectangle.y + ed.cursorRectangle.height + 4
-            x = ed.cursorRectangle.x
+            var cr = ed.cursorRectangle
+            // Below the line if it fits in the window, else above it; the
+            // tiles line up with the text edge.
+            var below = ed.mapToItem(root, 0, cr.y + cr.height).y + 4
+            var h = implicitHeight > 0 ? implicitHeight : allItems.length * 32 + 8
+            caretTop = cr.y
+            caretBottom = cr.y + cr.height
+            above = below + h > root.height - 8
+            x = cr.x - 9
             open()
         }
+        // Above the line, the menu's bottom edge stays on it as filtering
+        // shrinks the list (it was placed once, for the full list's height).
+        property bool above: false
+        property real caretTop: 0
+        property real caretBottom: 0
+        y: above ? caretTop - height - 4 : caretBottom + 4
         function runActive() { if (filtered.length > 0) run(filtered[active]) }
         function run(it) {
             var del = target
             var ed = editor
             var at = startPos
             close()
-            if (!del || !d.backend)
+            if (!del || !d.ready)
                 return
             // Strip the typed "/query" (kb.js runSlash).
             var strip = query.length + 1
-            d.backend.applyBlockEdit(del.object, at, strip, "")
-            del.applyingRemote = true
-            ed.text = ed.text.substring(0, at) + ed.text.substring(at + strip)
-            del.shadow = ed.text
+            hub.applyBlockEdit(del.object, at, strip, "")
+            del.localRemove(at, strip)
             ed.cursorPosition = at
-            del.applyingRemote = false
-            var empty = ed.text.length === 0
+            var empty = del.plainText().length === 0
             switch (it.act) {
             case "heading":
             case "codeblock":
@@ -576,21 +1608,20 @@ Rectangle {
             case "number":
             case "table":
                 if (empty) {
-                    if (it.act === "heading") d.backend.makeHeading(del.object)
-                    else if (it.act === "table") d.backend.insertTable(del.object, 0)
+                    if (it.act === "heading") hub.makeHeading(del.object)
+                    else if (it.act === "table") hub.insertTable(del.object, 0)
                     else if (it.act === "bullet" || it.act === "number")
-                        d.backend.setBlockKind(del.origin, it.act)
-                    else d.backend.makeBlockRegion(del.object, it.act)
+                        hub.setBlockKind(del.object, it.act)
+                    else hub.makeBlockRegion(del.object, it.act)
                 } else {
                     // Block commands from mid-text: a fresh, pre-shaped
                     // sibling right after this block (inline commands
                     // like the page link stay at the slash).
-                    d.backend.insertBlockAfter(del.object, it.act)
+                    hub.insertBlockAfter(del.object, it.act)
                 }
                 break
             case "image":
-                imageDialog.targetBlock = del.object
-                imageDialog.open()
+                hub.insertImage(del.object)
                 break
             case "pagelink":
                 pagePicker.targetBlock = del.object
@@ -604,23 +1635,53 @@ Rectangle {
             spacing: 0
             Repeater {
                 model: slashMenu.filtered
+                // Each kind gets a little colour tile; the active one fills in.
                 Rectangle {
+                    id: slashRow
                     required property var modelData
                     required property int index
-                    width: 200; height: 26; radius: 4
-                    color: index === slashMenu.active ? root.th.hover : "transparent"
-                    Row {
+                    readonly property bool isActive: index === slashMenu.active
+                    readonly property color tint: root.th[modelData.tint]
+                    width: 220; height: 32; radius: 6
+                    color: isActive ? root.th.hover : "transparent"
+                    Rectangle {
+                        x: 5
                         anchors.verticalCenter: parent.verticalCenter
-                        x: 8; spacing: 8
+                        width: 22; height: 22; radius: 6
+                        color: slashRow.isActive ? slashRow.tint
+                                                 : Qt.rgba(slashRow.tint.r, slashRow.tint.g, slashRow.tint.b, 0.14)
+                        scale: slashRow.isActive ? 1.08 : 1
+                        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutBack } }
                         Label {
-                            text: modelData.key
-                            color: root.th.dim; font.family: "Menlo"; font.pixelSize: 10
-                            width: 22
+                            anchors.centerIn: parent
+                            text: slashRow.modelData.key
+                            color: slashRow.isActive ? root.th.onAccent : slashRow.tint
+                            font.family: root.proseFont
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
                         }
-                        Label { text: modelData.label; color: root.th.text; font.pixelSize: 12 }
+                    }
+                    Label {
+                        x: 36
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: slashRow.modelData.label
+                        color: root.th.text
+                        font.family: root.proseFont
+                        font.pixelSize: 13
+                    }
+                    Label {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: slashRow.modelData.hint
+                        color: root.th.dimmer
+                        font.family: "Menlo"
+                        font.pixelSize: 11
                     }
                     MouseArea {
                         anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: slashMenu.active = slashRow.index
                         onClicked: slashMenu.run(parent.modelData)
                     }
                 }
@@ -636,30 +1697,40 @@ Rectangle {
         width: 240; height: Math.min(300, pickerList.contentHeight + 16)
         anchors.centerIn: parent
         modal: true
-        padding: 8
-        background: Rectangle { color: root.th.card; radius: 6; border.color: root.th.border }
+        padding: 6
+        background: Rectangle {
+            color: root.th.bg; radius: 8; border.color: root.th.border
+            Rectangle { anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
+                        radius: 9; z: -1; color: "#000000"; opacity: root.light ? 0.06 : 0.3 }
+        }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.light ? 0.08 : 0.35) }
         contentItem: ListView {
             id: pickerList
             clip: true
-            model: d.pages
+            model: d.pagesView
             delegate: Rectangle {
-                required property string pageObj
-                required property string pageTitle
-                required property int pageDepth
+                required property var modelData
+                readonly property string pageObj: modelData.obj
+                readonly property string pageTitle: modelData.title || "untitled"
+                readonly property int pageDepth: modelData.depth
                 width: ListView.view ? ListView.view.width : 0
-                height: 26
-                color: "transparent"
+                height: 30
+                radius: 6
+                color: pickArea.containsMouse ? root.th.hover : "transparent"
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
-                    x: 6 + pageDepth * 12
+                    x: 10 + pageDepth * 16
                     text: pageTitle
-                    color: root.th.textMid; font.pixelSize: 12
+                    color: root.th.textMid; font.pixelSize: 13
+                    font.family: root.proseFont
                 }
                 MouseArea {
+                    id: pickArea
+                    hoverEnabled: true
                     anchors.fill: parent
                     onClicked: {
-                        if (d.backend && pagePicker.targetBlock !== "")
-                            d.backend.insertPageLink(pagePicker.targetBlock,
+                        if (d.ready && pagePicker.targetBlock !== "")
+                            hub.insertPageLink(pagePicker.targetBlock,
                                                      pagePicker.targetPos, parent.pageObj)
                         pagePicker.close()
                     }
@@ -668,33 +1739,121 @@ Rectangle {
         }
     }
 
+    // Backend events: each handler takes the event's payload map.
     Connections {
         target: d.backend
-        function onError(message) { errorBar.show(message) }
-        function onImageData(artifactId, dataUrl) {
-            if (dataUrl === "")
-                return
-            root.imageCache[artifactId] = dataUrl
-            root.imageCacheRev++
-        }
+        ignoreUnknownSignals: true
+        function onError(ev) { if (ev && ev.message) root.reportError(ev.message) }
         // Per-block content updates with the structure unchanged.
-        function onBlockUpdated(object, text, spans, embeds) {
-            root.blockAuthority[object] = {
-                text: text,
-                spans: JSON.parse(spans || "[]"),
-                embeds: JSON.parse(embeds || "[]"),
+        function onBlockUpdated(ev) {
+            if (!ev || !ev.object)
+                return
+            var t0 = Date.now()
+            // `rev` lets a delegate notice a push whose TEXT did not change
+            // (a forced one after a rejected edit); assign before bumping
+            // authorityRev so re-evaluating bindings see the new record.
+            var rev = root.authorityRev + 1
+            root.blockAuthority[ev.object] = {
+                text: ev.text || "",
+                // Plain JS copies: the signal's lists arrive as sequence wrappers
+                // that re-convert an element (text and all) on every index.
+                spans: root.plainList(ev.spans),
+                embeds: root.plainList(ev.embeds),
+                forced: !!ev.forced,
+                seq: ev.seq || 0,
+                rev: rev,
             }
-            root.authorityRev++
+            root.authorityRev = rev
+            var leaf = root.leafRegistry[ev.object]
+            if (leaf && leaf.node && leaf.node.obj === ev.object)
+                leaf.auth = root.blockAuthority[ev.object]
+            root.timing("update stall", Date.now() - t0, (ev.text || "").length + " chars")
         }
-        function onFocusBlock(object, caret) {
-            focusTimer.targetObject = object
-            focusTimer.targetCaret = caret
+        function onFocusBlock(ev) {
+            if (!ev || !ev.object)
+                return
+            focusTimer.targetObject = ev.object
+            focusTimer.targetCaret = ev.caret || 0
             focusTimer.restart()
         }
-        function onFocusTitle() {
+        function onFocusTitle(ev) {
             titleField.forceActiveFocus()
             titleField.selectAll()
         }
+    }
+
+    // A split or join takes a round trip, and its source block may be gone
+    // by the time the focus lands. Keys pressed meanwhile buffer here
+    // ("\n" Enter, "\b" Backspace, anything else typed text) and replay in
+    // the block the caret lands in: held Backspace walks up through empty
+    // blocks, Enter-Enter makes two, and nothing tears across the boundary.
+    QtObject {
+        id: pendingKeys
+        property string src: ""
+        property string keys: ""
+    }
+    // Backstop only: the hub's answer normally settles the buffer
+    // (root.structural).
+    Timer {
+        id: pendingTimeout
+        interval: 5000
+        onTriggered: root.replayPending(null, true)
+    }
+    // Sends a split/join with `keys` already buffered behind it. A failed
+    // call replays the buffer in place at once; a successful one that moved
+    // no caret (a no-op join) does so shortly after — the focus event
+    // normally lands first and takes the buffer to the new block.
+    // The pending-keys source for Enter in the page title (not a block id).
+    readonly property string titleSrc: "#title"
+    function structural(object, method, args, keys) {
+        pendingKeys.src = object
+        pendingKeys.keys = keys || ""
+        pendingTimeout.interval = 5000
+        pendingTimeout.restart()
+        hub.call(method, args, function() {
+            if (pendingKeys.src === object) {
+                pendingTimeout.interval = 300
+                pendingTimeout.restart()
+            }
+        }, function() {
+            if (pendingKeys.src === object)
+                root.replayPending(null, true)
+        })
+    }
+    // Replays the buffer into `target`; with `inPlace` (no answer came),
+    // into the source block if it still exists, minus the structure.
+    function replayPending(target, inPlace) {
+        var src = pendingKeys.src
+        var keys = pendingKeys.keys
+        pendingKeys.src = ""
+        pendingKeys.keys = ""
+        pendingTimeout.stop()
+        if (!target && src === titleSrc) {
+            // No block opened: what was typed belongs to the title after all.
+            var typed = flattenKeys(keys)
+            if (typed !== "") {
+                titleField.insert(titleField.cursorPosition, typed)
+                titleField.edited = true
+                titleField.commit()
+            }
+            return
+        }
+        if (!target)
+            target = leafRegistry[src]
+        if (target && keys !== "")
+            target.replayKeys(keys, inPlace)
+    }
+    // The buffer as plain text: Backspaces eat what was typed before them.
+    function flattenKeys(keys) {
+        var out = ""
+        for (var i = 0; i < keys.length; i++) {
+            if (keys[i] === "\b") out = KbText.dropLast(out)
+            else if (keys[i] !== "\n") out += keys[i]
+        }
+        return out
+    }
+    function isFirstLeaf(object) {
+        return flatLeaves.length > 0 && flatLeaves[0].obj === object
     }
 
     // Delegates are created asynchronously after a layout change; retry briefly.
@@ -705,29 +1864,15 @@ Rectangle {
         property int tries: 0
         interval: 16
         repeat: true
-        function splitSource() {
-            for (var o in root.leafPool) {
-                var l = root.leafPool[o]
-                if (l && l.splitPending)
-                    return l
-            }
-            return null
-        }
         onTriggered: {
             if (root.focusBlockAt(targetObject, targetCaret)) {
-                var src = splitSource()
-                if (src && src.object !== targetObject) {
-                    var target = root.leafRegistry[targetObject]
-                    var buf = src.takeSplitBuffer()
-                    if (target)
-                        target.acceptSplitPrefix(buf)
-                }
+                if (pendingKeys.src !== "")
+                    root.replayPending(root.leafRegistry[targetObject], false)
                 tries = 0
                 stop()
             } else if (tries > 20) {
-                var stale = splitSource()
-                if (stale)
-                    stale.flushSplitInPlace()
+                if (pendingKeys.src !== "")
+                    root.replayPending(null, true)
                 tries = 0
                 stop()
             } else {
@@ -741,151 +1886,206 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // ── header / status bar ──────────────────────────────────────────
+        // ── header ─────────────────────────────────────────────────────
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: 44
             color: root.th.header
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.th.border }
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 10
+                anchors.rightMargin: 10
+                spacing: 8
 
-                Rectangle {
-                    width: 9; height: 9; radius: 4.5
-                    color: root.statusColor(root.hubStatus)
-                }
-                Label {
-                    text: "HASHWEB"
-                    color: root.th.text
-                    font.family: "Menlo"
-                    font.pixelSize: 12
-                    font.letterSpacing: 3
-                }
-                Label {
-                    text: d.backend ? d.backend.statusMessage : "Waiting for backend..."
-                    color: root.th.dim
-                    font.family: "Menlo"
-                    font.pixelSize: 11
-                }
-                // Live peers: one dot per editor in this space.
-                Row {
-                    spacing: 4
-                    visible: root.presence.length > 0
-                    Repeater {
-                        model: root.presence
-                        delegate: Rectangle {
-                            required property var modelData
-                            width: 9; height: 9; radius: 4.5
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: modelData.color || root.th.green
-                            ToolTip.visible: dotArea.containsMouse
-                            ToolTip.delay: 300
-                            ToolTip.text: modelData.name || "peer"
-                            MouseArea {
-                                id: dotArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                            }
-                        }
+                // The logo's full stop is the status light: sun when online,
+                // grey when not, three soft blinks while connecting.
+                NoolLockup {
+                    id: headerLogo
+                    visible: root.joinedSpace !== ""
+                    size: 20
+                    readonly property string st: root.hubStatus
+                    dotScale: 1.5
+                    dotColor: st === "online" ? root.th.accent3 : root.th.dimmer
+                    Behavior on dotColor { ColorAnimation { duration: 240 } }
+                    Item {
+                        x: headerLogo.word.x + headerLogo.dot.x + headerLogo.dot.width / 2 - 4
+                        y: headerLogo.word.y + headerLogo.dot.y + headerLogo.dot.height / 2 - 4
+                        width: 8; height: 8
+                        Ripple { id: dotPing; tint: root.th.accent3; from: 6; to: 22 }
                     }
+                    onStChanged: {
+                        if (st === "online") { blink.stop(); dot.opacity = 1; dotPing.ping() }
+                        else if (st !== "offline") blink.restart()
+                        else { blink.stop(); dot.opacity = 1 }
+                    }
+                    SequentialAnimation {
+                        id: blink; loops: 3
+                        NumberAnimation { target: headerLogo.dot; property: "opacity"; to: 0.3; duration: 500 }
+                        NumberAnimation { target: headerLogo.dot; property: "opacity"; to: 1; duration: 500 }
+                    }
+                    HoverHandler { id: logoHover }
+                    ToolTip.visible: logoHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: headerLogo.st === "online" ? "online"
+                                : headerLogo.st === "offline" ? "offline — edits are saved here and sync later"
+                                : "connecting…"
                 }
-                Label {
-                    visible: root.presence.length > 0
-                    text: root.presence.length === 1 ? "1 peer editing"
-                                                     : root.presence.length + " peers editing"
-                    color: root.th.dim
-                    font.family: "Menlo"
-                    font.pixelSize: 10
-                }
-                Item { Layout.fillWidth: true }
-                // The space chip doubles as "change space": click to leave
-                // and return to the landing page.
+                // The space chip doubles as "switch space".
                 Rectangle {
                     id: spaceChipHeader
                     visible: root.joinedSpace !== ""
-                    implicitWidth: spaceChipRow.implicitWidth + 18
-                    implicitHeight: 22
-                    radius: 11
-                    color: spaceChipArea.containsMouse ? root.th.hover : "transparent"
-                    border.color: spaceChipArea.containsMouse ? root.th.sel : root.th.border
-                    Row {
-                        id: spaceChipRow
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Label {
-                            text: "␟ " + root.joinedSpace
-                            color: root.th.textMid
-                            font.family: "Menlo"
-                            font.pixelSize: 11
-                        }
-                        Label {
-                            text: "⏏"
-                            visible: spaceChipArea.containsMouse
-                            color: root.th.dim
-                            font.pixelSize: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
+                    Layout.leftMargin: 4
+                    implicitWidth: spaceChipLabel.implicitWidth + 32
+                    implicitHeight: 24
+                    Rectangle { x: 10; width: 6; height: 6; radius: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: root.peerTint(root.joinedSpace) }
+                    radius: 12
+                    color: spaceChipArea.containsMouse ? root.th.hover : root.th.card
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Label {
+                        id: spaceChipLabel
+                        x: 22
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.joinedSpace
+                        color: root.th.textMid
+                        font.family: root.proseFont
+                        font.pixelSize: 12
                     }
                     MouseArea {
                         id: spaceChipArea
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: if (d.backend) d.backend.leaveSpace()
+                        onClicked: { root.lastSpace = ""; hub.leaveSpace() }
                     }
                     ToolTip.visible: spaceChipArea.containsMouse
                     ToolTip.delay: 600
-                    ToolTip.text: "change space"
-                }
-                KbTool {
-                    text: root.cream ? "◑" : "◐"
-                    font.pixelSize: 13
-                    leftPadding: 7; rightPadding: 7
-                    onClicked: root.cream = !root.cream
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: root.cream ? "ink theme" : "cream theme"
-                }
-                Switch {
-                    id: networkSwitch
-                    text: checked ? "NETWORK" : "OFFLINE"
-                    enabled: d.backend && (root.hubStatus === HashwebBackend.Online
-                                           || root.hubStatus === HashwebBackend.Offline)
-                    checked: d.backend ? !d.backend.offline : true
-                    onToggled: if (d.backend) d.backend.toggleOffline(!checked)
-                    indicator: Rectangle {
-                        implicitWidth: 34
-                        implicitHeight: 16
-                        x: networkSwitch.leftPadding
-                        anchors.verticalCenter: parent.verticalCenter
-                        radius: 8
-                        color: networkSwitch.checked ? root.th.greenBg : root.th.off
-                        border.color: networkSwitch.checked ? root.th.green : root.th.faint
-                        Rectangle {
-                            x: networkSwitch.checked ? parent.width - width - 2 : 2
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 12; height: 12; radius: 6
-                            color: networkSwitch.checked ? root.th.green : root.th.dim
-                            Behavior on x { NumberAnimation { duration: 120 } }
+                    ToolTip.text: "switch space"
+                    // A space joined by hand gets a little burst.
+                    Sparkle { id: joinSpark; x: 8; y: parent.height / 2 }
+                    NumberAnimation { id: chipPop; target: spaceChipHeader; property: "scale"
+                                      from: 0.9; to: 1; duration: 220; easing.type: Easing.OutBack }
+                    Connections {
+                        target: root
+                        function onJoinedSpaceChanged() {
+                            if (root.joinedSpace !== "" && root.justJoined) {
+                                root.justJoined = false
+                                chipPop.start()
+                                joinSpark.burst()
+                            }
                         }
                     }
-                    contentItem: Label {
-                        text: networkSwitch.text
-                        color: networkSwitch.checked ? root.th.green : root.th.dim
-                        font.family: "Menlo"
-                        font.pixelSize: 10
-                        font.letterSpacing: 2
-                        leftPadding: networkSwitch.indicator.width + 8
-                        verticalAlignment: Text.AlignVCenter
+                }
+                Item { Layout.fillWidth: true }
+                Row {
+                    visible: root.uploading
+                    spacing: 6
+                    Beads { running: root.uploading; anchors.verticalCenter: parent.verticalCenter }
+                    Label { text: "uploading image…"; color: root.th.dim; font.pixelSize: 12
+                            font.family: root.proseFont; anchors.verticalCenter: parent.verticalCenter }
+                }
+                // Who else is here: overlapping avatar dots; a newcomer pops in.
+                Row {
+                    id: peerStack
+                    spacing: -5
+                    Layout.rightMargin: 4
+                    visible: root.presence.length > 0
+                    Repeater {
+                        model: root.presence
+                        delegate: PeerDot {
+                            required property var modelData
+                            size: 22
+                            name: modelData.name || "peer"
+                            fresh: root.greetPeer(name)
+                            HoverHandler { id: peerHover }
+                            ToolTip.visible: peerHover.hovered
+                            ToolTip.delay: 300
+                            ToolTip.text: name
+                        }
+                    }
+                }
+                // Offline is a nap, not an alarm.
+                Rectangle {
+                    visible: opacity > 0
+                    opacity: root.hubStatus === "offline" ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: 200 } }
+                    implicitWidth: napRow.implicitWidth + 16
+                    implicitHeight: 24
+                    radius: 12
+                    color: root.th.card
+                    Row {
+                        id: napRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Moon { sky: root.th.card; anchors.verticalCenter: parent.verticalCenter }
+                        Label { text: "offline"; color: root.th.dim; font.pixelSize: 12
+                                font.family: root.proseFont }
+                    }
+                    HoverHandler { id: napHover }
+                    ToolTip.visible: napHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "edits are saved here and sync when you're back"
+                }
+                KbTool {
+                    text: "history"
+                    visible: root.joinedSpace !== "" && root.currentPage !== ""
+                    active: root.dagOpen
+                    onClicked: root.dagOpen = !root.dagOpen
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: root.dagOpen ? "back to the page" : "every edit on this page, drawn as a graph"
+                }
+                // Lights on / lights off.
+                KbTool {
+                    id: themeButton
+                    implicitWidth: 28
+                    leftPadding: 0; rightPadding: 0
+                    onClicked: { root.light = !root.light; themeTurn.restart() }
+                    contentItem: Item {
+                        Sun { anchors.centerIn: parent; visible: !root.light; rotation: themeButton.turn }
+                        Moon { anchors.centerIn: parent; visible: root.light; tint: root.th.dim
+                               sky: themeButton.hovered ? root.th.hover : root.th.header
+                               rotation: themeButton.turn }
+                    }
+                    property real turn: 0
+                    NumberAnimation { id: themeTurn; target: themeButton; property: "turn"
+                                      from: -90; to: 0; duration: 200; easing.type: Easing.OutCubic }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: root.light ? "lights off" : "lights on"
+                }
+                KbTool {
+                    id: moreButton
+                    objectName: "moreButton"
+                    text: "⋯"
+                    font.pixelSize: 16
+                    implicitWidth: 28
+                    leftPadding: 0; rightPadding: 0
+                    onClicked: moreMenu.open()
+                    NoolMenu {
+                        id: moreMenu
+                        y: moreButton.height + 4
+                        x: moreButton.width - width
+                        NoolMenuItem {
+                            objectName: "networkToggle"
+                            text: d.backend && d.backend.offline ? "go online" : "go offline"
+                            enabled: d.ready && (root.hubStatus === "online" || root.hubStatus === "offline")
+                            onTriggered: hub.setOffline(!(d.backend && d.backend.offline))
+                        }
+                        NoolMenuItem {
+                            text: "switch space"
+                            enabled: root.joinedSpace !== ""
+                            onTriggered: { root.lastSpace = ""; hub.leaveSpace() }
+                        }
                     }
                 }
             }
         }
 
-        // ── landing: space selection (until a space is joined) ───────────
+        // ── landing: pick a space and a name ─────────────────────────────
         Item {
             id: landingPage
             Layout.fillWidth: true
@@ -893,264 +2093,296 @@ Rectangle {
             visible: root.joinedSpace === ""
 
             readonly property var recentSpaces:
-                JSON.parse((d.backend && d.backend.recentSpacesJson) || "[]")
-            readonly property bool ready: root.hubStatus === HashwebBackend.Online
-                                          || root.hubStatus === HashwebBackend.Offline
-
-            // faint grid, technical-drawing style
-            Canvas {
-                anchors.fill: parent
-                opacity: 0.35
-                // onPaint isn't a binding — repaint explicitly on reskin.
-                property var themeDep: root.th
-                onThemeDepChanged: requestPaint()
-                onPaint: {
-                    var ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = root.th.card
-                    ctx.lineWidth = 1
-                    for (var x = 0; x < width; x += 48) {
-                        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
-                    }
-                    for (var y = 0; y < height; y += 48) {
-                        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
-                    }
-                }
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
+                (d.backend && d.backend.recentSpaces) || []
+            // Online or offline the hub takes edits. While delivery is still
+            // connecting, the slow-start line promises "you can start writing":
+            // past that point joining opens too (the hub is offline-first).
+            readonly property bool ready: root.hubStatus === "online"
+                                          || root.hubStatus === "offline"
+                                          || (wakeTimer.slow && d.ready
+                                              && root.hubStatus === "initialising")
+            readonly property string spaceText: spaceField.text.trim()
+            readonly property bool spaceValid: /^[A-Za-z0-9._-]{1,64}$/.test(spaceText)
+            function join(space) {
+                if (!d.ready) return
+                root.justJoined = true
+                hub.joinSpace(space)
             }
+            // The rings swing into place and the full stop lands each time
+            // the landing appears.
+            onVisibleChanged: if (visible) landingIntro.restart()
 
             ColumnLayout {
                 id: landing
                 anchors.centerIn: parent
-                width: Math.min(460, parent.width - 48)
+                width: Math.min(360, parent.width - 48)
                 spacing: 0
 
-                Label {
+                NoolWord {
+                    id: landingWord
+                    objectName: "landingWord"
                     Layout.alignment: Qt.AlignHCenter
-                    text: "H A S H W E B"
-                    color: root.th.text
-                    font.family: "Menlo"
-                    font.pixelSize: 30
-                    font.letterSpacing: 6
+                    rings: true
+                    unit: 1.4
+                    Component.onCompleted: landingIntro.restart()
+                    SequentialAnimation {
+                        id: landingIntro
+                        ScriptAction { script: { landingWord.ringsItem.spin = -40; landingWord.dotItem.scale = 0 } }
+                        NumberAnimation { target: landingWord.ringsItem; property: "spin"; to: 0
+                                          duration: 650; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+                        NumberAnimation { target: landingWord.dotItem; property: "scale"; to: 1
+                                          duration: 260; easing.type: Easing.OutBack; easing.overshoot: 3 }
+                    }
                 }
                 Label {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 8
-                    text: "FIG. 01 — KNOWLEDGE BASE ON A FLAT STORE OF OBJECTS"
-                    color: root.th.dimmer
-                    font.family: "Menlo"
-                    font.pixelSize: 10
-                    font.letterSpacing: 2
+                    Layout.topMargin: 14
+                    text: "notes you write together."
+                    color: root.th.dim
+                    font.family: root.proseFont
+                    font.pixelSize: 15
                 }
 
-                // ── join card ─────────────────────────────────────────────
-                Rectangle {
+                Label {
+                    Layout.topMargin: 32
+                    text: "space"
+                    color: root.th.dim
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+                NoolField {
+                    id: spaceField
+                    objectName: "spaceField"
                     Layout.fillWidth: true
-                    Layout.topMargin: 36
-                    implicitHeight: joinCard.implicitHeight + 40
-                    radius: 8
-                    color: root.th.panel
-                    border.color: root.th.border
+                    Layout.topMargin: 6
+                    placeholderText: "garden, book-club, anything"
+                    enabled: landingPage.ready
+                    onAccepted: if (joinButton.enabled) joinButton.clicked()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    text: landingPage.spaceText !== "" && !landingPage.spaceValid
+                          ? "letters, numbers, dots and dashes only"
+                          : "anyone who joins the same name shares these notes."
+                    color: landingPage.spaceText !== "" && !landingPage.spaceValid
+                           ? root.th.amber : root.th.dim
+                    wrapMode: Text.Wrap
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                }
 
-                    ColumnLayout {
-                        id: joinCard
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        Label {
-                            text: "SPACE"
-                            color: root.th.dim
-                            font.family: "Menlo"
-                            font.pixelSize: 10
-                            font.letterSpacing: 3
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            TextField {
-                                id: spaceField
-                                Layout.fillWidth: true
-                                placeholderText: "my-notes"
-                                font.family: "Menlo"; font.pixelSize: 15
-                                color: root.th.text
-                                enabled: landingPage.ready
-                                onAccepted: joinButton.clicked()
-                                background: Rectangle {
-                                    color: root.th.bg; radius: 6
-                                    border.color: spaceField.activeFocus ? root.th.sel : root.th.border
-                                }
+                Label {
+                    Layout.topMargin: 20
+                    text: "you'll appear as"
+                    color: root.th.dim
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+                Item {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    implicitHeight: handleField.implicitHeight
+                    NoolField {
+                        id: handleField
+                        width: parent.width
+                        text: root.handle
+                        leftPadding: 38
+                        rightPadding: 40
+                        PeerDot { name: root.handle || "?"; size: 20; border.width: 0
+                                  x: 10; anchors.verticalCenter: parent.verticalCenter }
+                        onTextEdited: root.handle = text.trim()
+                        onAccepted: if (joinButton.enabled) joinButton.clicked()
+                        transform: Translate { id: handleShift }
+                        // Roll a new name: the die spins, the old name slips up
+                        // and the new one rises into place.
+                        Item {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 36; height: 28
+                            Dice { id: die; anchors.centerIn: parent }
+                            MouseArea {
+                                id: dieArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { die.roll(); handleRoll.restart() }
                             }
-                            Button {
-                                id: joinButton
-                                text: "JOIN →"
-                                font.family: "Menlo"; font.pixelSize: 12
-                                enabled: spaceField.enabled && spaceField.text.trim() !== ""
-                                onClicked: if (d.backend) d.backend.joinSpace(spaceField.text)
-                                background: Rectangle {
-                                    radius: 6
-                                    color: joinButton.enabled
-                                           ? (joinButton.down ? root.th.selDown : root.th.sel) : root.th.off
-                                }
-                                contentItem: Label {
-                                    text: joinButton.text
-                                    color: joinButton.enabled ? root.th.text : root.th.dimmer
-                                    font: joinButton.font
-                                    horizontalAlignment: Text.AlignHCenter
-                                    leftPadding: 10; rightPadding: 10
-                                }
+                            ToolTip.visible: dieArea.containsMouse
+                            ToolTip.delay: 600
+                            ToolTip.text: "roll a new name"
+                        }
+                        SequentialAnimation {
+                            id: handleRoll
+                            ParallelAnimation {
+                                NumberAnimation { target: handleField; property: "opacity"; to: 0.2; duration: 90 }
+                                NumberAnimation { target: handleShift; property: "y"; to: -6; duration: 90 }
                             }
-                        }
-
-                        Label {
-                            Layout.fillWidth: true
-                            text: "A space is a shared store: everyone who joins the same id "
-                                  + "converges on the same workspace. [A-Za-z0-9._-], max 64."
-                            wrapMode: Text.Wrap
-                            color: root.th.dimmer
-                            font.pixelSize: 11
-                        }
-
-                        Label {
-                            Layout.topMargin: 6
-                            text: "HANDLE"
-                            color: root.th.dim
-                            font.family: "Menlo"
-                            font.pixelSize: 10
-                            font.letterSpacing: 3
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            TextField {
-                                id: handleField
-                                Layout.fillWidth: true
-                                text: root.handle
-                                onTextEdited: root.handle = text.trim()
-                                font.family: "Menlo"; font.pixelSize: 13
-                                color: root.th.text
-                                background: Rectangle {
-                                    color: root.th.bg; radius: 6
-                                    border.color: handleField.activeFocus ? root.th.sel
-                                                                          : root.th.border
-                                }
-                            }
-                            KbTool {
-                                text: "⟳"
-                                font.pixelSize: 13
-                                onClicked: root.handle = root.rollHandle()
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: "roll a new handle"
+                            ScriptAction { script: root.handle = root.rollHandle() }
+                            PropertyAction { target: handleShift; property: "y"; value: 6 }
+                            ParallelAnimation {
+                                NumberAnimation { target: handleField; property: "opacity"; to: 1; duration: 140 }
+                                NumberAnimation { target: handleShift; property: "y"; to: 0; duration: 140
+                                                  easing.type: Easing.OutBack }
                             }
                         }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    text: "a random name. roll for another."
+                    color: root.th.dim
+                    wrapMode: Text.Wrap
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                }
 
+                Button {
+                    id: joinButton
+                    objectName: "joinButton"
+                    Layout.fillWidth: true
+                    Layout.topMargin: 24
+                    implicitHeight: 36
+                    text: landingPage.recentSpaces.indexOf(landingPage.spaceText) >= 0 ? "open" : "join"
+                    enabled: landingPage.ready && landingPage.spaceValid
+                    onClicked: landingPage.join(landingPage.spaceText)
+                    font.family: root.proseFont
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    opacity: enabled ? 1 : 0.4
+                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                    background: Rectangle {
+                        radius: 8
+                        color: joinButton.down ? Qt.darker(root.th.accent, 1.15)
+                             : joinButton.hovered ? Qt.lighter(root.th.accent, 1.08) : root.th.accent
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                    }
+                    contentItem: Item {
                         Label {
-                            Layout.fillWidth: true
-                            text: "How you appear to other editors. A rolled alias — your "
-                                  + "real name is never used or revealed."
-                            wrapMode: Text.Wrap
-                            color: root.th.dimmer
-                            font.pixelSize: 11
+                            id: joinLabel
+                            anchors.centerIn: parent
+                            text: joinButton.text
+                            color: root.th.onAccent
+                            font: joinButton.font
                         }
+                        // On hover, an arrow slides in: off you go.
+                        Label {
+                            text: "→"
+                            color: root.th.onAccent
+                            font.pixelSize: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            opacity: joinButton.hovered && joinButton.enabled ? 1 : 0
+                            x: joinLabel.x + joinLabel.width + (opacity > 0.5 ? 8 : 4)
+                            Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                        }
+                    }
+                }
 
-                        // recent spaces: one-click rejoin
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            visible: landingPage.recentSpaces.length > 0
-                            spacing: 6
+                // recent spaces: one click opens
+                Label {
+                    Layout.topMargin: 24
+                    visible: landingPage.recentSpaces.length > 0
+                    text: "recent"
+                    color: root.th.dim
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    visible: landingPage.recentSpaces.length > 0
+                    spacing: 6
+                    Repeater {
+                        model: landingPage.recentSpaces
+                        Rectangle {
+                            id: spaceChip
+                            required property string modelData
+                            width: chipLabel.implicitWidth + 36
+                            height: 26
+                            radius: 13
+                            Rectangle { x: 12; width: 6; height: 6; radius: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: root.peerTint(spaceChip.modelData) }
+                            color: chipArea.containsMouse ? root.th.accentSoft : root.th.card
+                            Behavior on color { ColorAnimation { duration: 120 } }
                             Label {
-                                text: "PREVIOUS SPACES"
-                                color: root.th.dim
-                                font.family: "Menlo"
-                                font.pixelSize: 10
-                                font.letterSpacing: 3
+                                id: chipLabel
+                                x: 24
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: spaceChip.modelData
+                                color: chipArea.containsMouse ? root.th.accent : root.th.textMid
+                                font.family: root.proseFont
+                                font.pixelSize: 12
                             }
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                Repeater {
-                                    model: landingPage.recentSpaces
-                                    Rectangle {
-                                        id: spaceChip
-                                        required property string modelData
-                                        width: chipLabel.implicitWidth + 22
-                                        height: 26
-                                        radius: 13
-                                        color: chipArea.containsMouse ? root.th.hover : root.th.card
-                                        border.color: chipArea.containsMouse ? root.th.sel : root.th.border
-                                        Label {
-                                            id: chipLabel
-                                            anchors.centerIn: parent
-                                            text: "␟ " + spaceChip.modelData
-                                            color: root.th.textMid
-                                            font.family: "Menlo"
-                                            font.pixelSize: 11
-                                        }
-                                        MouseArea {
-                                            id: chipArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            enabled: landingPage.ready
-                                            onClicked: if (d.backend)
-                                                           d.backend.joinSpace(spaceChip.modelData)
-                                        }
-                                    }
-                                }
+                            MouseArea {
+                                id: chipArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                enabled: landingPage.ready
+                                onClicked: landingPage.join(spaceChip.modelData)
                             }
                         }
                     }
                 }
 
-                // ── delivery status line ──────────────────────────────────
-                RowLayout {
+                // Only while waking up: beads and a word, nothing once ready.
+                Row {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 20
+                    Layout.topMargin: 28
                     spacing: 8
-                    Rectangle {
-                        width: 8; height: 8; radius: 4
-                        color: root.statusColor(root.hubStatus)
-                        SequentialAnimation on opacity {
-                            running: !landingPage.ready
-                            loops: Animation.Infinite
-                            NumberAnimation { to: 0.3; duration: 700 }
-                            NumberAnimation { to: 1.0; duration: 700 }
-                        }
+                    visible: !landingPage.ready
+                    Beads {
+                        id: wakeBeads
+                        running: !landingPage.ready
+                        anchors.verticalCenter: parent.verticalCenter
                     }
                     Label {
-                        text: d.backend ? d.backend.statusMessage : "Waiting for backend..."
+                        text: wakeTimer.slow ? "still connecting — you can start writing" : "waking up…"
                         color: root.th.dim
-                        font.family: "Menlo"
-                        font.pixelSize: 11
+                        font.family: root.proseFont
+                        font.pixelSize: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Timer {
+                        id: wakeTimer
+                        property bool slow: false
+                        interval: 11000
+                        running: !landingPage.ready
+                        onRunningChanged: if (running) slow = false
+                        onTriggered: slow = true
                     }
                 }
-
                 Label {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 6
-                    text: "syncs peer-to-peer over logos delivery · works offline"
-                    color: root.th.faint
-                    font.family: "Menlo"
-                    font.pixelSize: 10
+                    Layout.topMargin: landingPage.ready ? 32 : 8
+                    text: "works offline. syncs peer to peer."
+                    color: root.th.dimmer
+                    font.family: root.proseFont
+                    font.pixelSize: 12
                 }
             }
         }
 
         // ── workspace: sidebar + document + comments ──────────────────────
         RowLayout {
+            id: workspace
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: root.joinedSpace !== ""
             spacing: 0
+            // Narrow windows (half a laptop screen): the side columns give way
+            // so the text keeps a readable measure; at full size nothing moves.
+            readonly property bool narrow: width < 1000
 
             // ── page tree sidebar ─────────────────────────────────────────
             Rectangle {
-                Layout.preferredWidth: 220
+                Layout.preferredWidth: workspace.narrow ? 170 : 220
                 Layout.fillHeight: true
                 color: root.th.panel
 
@@ -1160,58 +2392,148 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.margins: 10
+                        Layout.preferredHeight: 40
+                        Layout.leftMargin: 20
+                        Layout.rightMargin: 8
                         Label {
-                            text: "PAGES"
+                            text: "pages"
                             color: root.th.dim
-                            font.family: "Menlo"; font.pixelSize: 10
-                            font.letterSpacing: 2
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
                         }
                         Item { Layout.fillWidth: true }
                         KbTool {
-                            text: "+ NEW"
-                            onClicked: if (d.backend) d.backend.newPage()
+                            objectName: "newPageButton"
+                            text: "+"
+                            font.pixelSize: 17
+                            font.weight: Font.Normal
+                            implicitWidth: 24; implicitHeight: 24
+                            leftPadding: 0; rightPadding: 0
+                            onClicked: hub.newPage()
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: "new page"
                         }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 20
+                        Layout.rightMargin: 16
+                        visible: pageList.count === 0
+                        text: "no pages yet"
+                        wrapMode: Text.Wrap
+                        color: root.th.dim
+                        font.family: root.proseFont
+                        font.pixelSize: 12
                     }
 
                     ListView {
                         id: pageList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        model: d.pages
+                        model: d.pagesView
                         clip: true
+                        property Item selectedRow: null
+                        // The thread follows you: an accent pill slides to the open page.
+                        Rectangle {
+                            id: threadPill
+                            parent: pageList.contentItem
+                            readonly property Item row: pageList.selectedRow
+                            visible: row !== null && row.isCurrent === true
+                            x: 10
+                            y: row ? row.y + (row.height - height) / 2 : 0
+                            width: 3; height: 14; radius: 1.5; z: 2
+                            color: root.th.accent
+                            Behavior on y { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                        }
 
                         delegate: Rectangle {
                             id: pageRow
-                            required property string pageObj
-                            required property string pageTitle
-                            required property int pageDepth
-                            required property bool pageOrphan
-                            required property bool pageConflicted
+                            // Roles are the page row's fields; `modelData`
+                            // carries them all (a `parent` role would shadow
+                            // Item.parent).
+                            required property var modelData
+                            readonly property string pageObj: modelData.obj
+                            readonly property string pageTitle: modelData.title || "untitled"
+                            readonly property int pageDepth: modelData.depth
+                            readonly property bool pageOrphan: modelData.orphan
+                            readonly property bool pageConflicted: modelData.conflicted
 
+                            readonly property bool isCurrent: pageObj === root.currentPage
+                            onIsCurrentChanged: if (isCurrent) pageList.selectedRow = pageRow
                             width: ListView.view ? ListView.view.width : 0
-                            height: 28
-                            color: pageObj === root.currentPage ? root.th.hover : "transparent"
+                            height: 30
+                            color: "transparent"
+                            // The selection: a soft rounded rect, inset from the edges.
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8; anchors.rightMargin: 8
+                                anchors.topMargin: 1; anchors.bottomMargin: 1
+                                radius: 8
+                                color: pageRow.isCurrent ? root.th.hover
+                                     : pageRowArea.containsMouse ? Qt.rgba(0, 0, 0, root.light ? 0.025 : 0) : "transparent"
+                            }
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 12 + pageRow.pageDepth * 14
-                                anchors.rightMargin: 8
+                                anchors.leftMargin: 20 + pageRow.pageDepth * 16
+                                anchors.rightMargin: 12
                                 spacing: 6
                                 Label {
-                                    text: pageRow.pageOrphan ? "⚑" : "·"
-                                    color: pageRow.pageOrphan ? root.th.amber : root.th.dimmer
+                                    visible: pageRow.pageOrphan
+                                    text: "⚑"
+                                    color: root.th.amber
                                     font.pixelSize: 11
+                                    ToolTip.visible: orphanHover.hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: "its parent page was deleted"
+                                    HoverHandler { id: orphanHover }
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: pageRow.pageTitle
+                                    text: pageRow.modelData.title || "untitled"
                                     elide: Text.ElideRight
-                                    color: pageRow.pageObj === root.currentPage ? root.th.text : root.th.textSoft
+                                    color: pageRow.isCurrent ? root.th.text
+                                         : pageRow.modelData.title ? root.th.textMid : root.th.dimmer
+                                    font.family: root.proseFont
                                     font.pixelSize: 13
+                                    font.weight: pageRow.isCurrent ? Font.Medium : Font.Normal
+                                }
+                                KbTool {
+                                    text: "⋯"
+                                    visible: pageRowArea.containsMouse || hovered || rowMenu.visible
+                                    implicitWidth: 22; implicitHeight: 22
+                                    leftPadding: 0; rightPadding: 0
+                                    font.pixelSize: 14
+                                    onClicked: rowMenu.open()
+                                    NoolMenu {
+                                        id: rowMenu
+                                        y: parent.height + 2
+                                        NoolMenuItem {
+                                            text: "add sub-page"
+                                            onTriggered: { hub.openPage(pageRow.pageObj); hub.newSubpage() }
+                                        }
+                                        NoolMenuItem {
+                                            text: "delete"
+                                            tint: root.th.red
+                                            onTriggered: deleteConfirm.ask(pageRow.pageObj, pageRow.modelData.title || "untitled")
+                                        }
+                                    }
                                 }
                             }
-                            Component.onCompleted: root.pageRowRegistry[pageObj] = pageRow
+                            // A page born while you watch ties a little knot.
+                            Item {
+                                x: 11; width: 1; height: parent.height
+                                Ripple { id: knot; tint: root.th.accent2; from: 6; to: 18 }
+                            }
+                            Component.onCompleted: {
+                                root.pageRowRegistry[pageObj] = pageRow
+                                if (!root.knownPages[pageObj]) {
+                                    root.knownPages[pageObj] = true
+                                    if (Date.now() - root.joinedAt > 3000) knot.ping()
+                                }
+                            }
                             Component.onDestruction: {
                                 if (root.pageRowRegistry[pageObj] === pageRow)
                                     delete root.pageRowRegistry[pageObj]
@@ -1220,6 +2542,8 @@ Rectangle {
                             MouseArea {
                                 id: pageRowArea
                                 anchors.fill: parent
+                                z: -1
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 preventStealing: true
                                 property point pressPos
@@ -1259,8 +2583,8 @@ Rectangle {
                                     root.hoverDrop = null
                                 }
                                 onClicked: {
-                                    if (!wasDrag && d.backend)
-                                        d.backend.openPage(pageRow.pageObj)
+                                    if (!wasDrag && d.ready)
+                                        hub.openPage(pageRow.pageObj)
                                 }
                             }
 
@@ -1290,95 +2614,163 @@ Rectangle {
                         }
                     }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.margins: 8
-                        visible: root.currentPage !== ""
-                        KbTool {
-                            text: "+ SUBPAGE"
-                            onClicked: if (d.backend) d.backend.newSubpage()
-                        }
-                        Item { Layout.fillWidth: true }
-                        KbTool {
-                            id: deleteButton
-                            property bool armed: false
-                            text: armed ? "REALLY?" : "DELETE"
-                            tint: armed ? root.th.red : root.th.dim
-                            onClicked: {
-                                if (!armed) {
-                                    armed = true
-                                    disarmTimer.restart()
-                                } else {
-                                    armed = false
-                                    if (d.backend) d.backend.deletePage()
-                                }
-                            }
-                            Timer {
-                                id: disarmTimer
-                                interval: 3000
-                                onTriggered: deleteButton.armed = false
-                            }
-                        }
-                    }
                 }
             }
 
-            Rectangle { width: 1; Layout.fillHeight: true; color: root.th.hover }
+            Rectangle { width: 1; Layout.fillHeight: true; color: root.th.border }
 
             // ── document: title + recursive layout tree ──────────────────
+            DagView {
+                id: dagView
+                objectName: "dagView"
+                visible: root.dagOpen
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                th: root.th
+                light: root.light
+                onRefreshRequested: root.refreshDag()
+            }
+
             ScrollView {
                 id: docScroll
+                objectName: "docScroll"
+                // A split/join destroys the block that had focus; until the
+                // caret lands in its successor, keys fall here. They belong
+                // to the pending buffer, not the floor.
+                Keys.onPressed: function(event) {
+                    if (pendingKeys.src === "") return
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        pendingKeys.keys += "\n"
+                    else if (event.key === Qt.Key_Backspace)
+                        pendingKeys.keys += "\b"
+                    else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
+                        pendingKeys.keys += event.text
+                    else return
+                    event.accepted = true
+                }
+                visible: !root.dagOpen
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 ColumnLayout {
-                    width: Math.min(760, docScroll.availableWidth - 48)
-                    x: Math.max(24, (docScroll.availableWidth - width) / 2)
+                    id: docColumn
+                    // The text edge stays put: it is centred as if the comments
+                    // rail were absent, and the width gives way instead.
+                    readonly property real free: docScroll.width + (commentsRail.visible ? commentsRail.width + 1 : 0)
+                    x: Math.max(workspace.narrow ? 24 : 48, (free - 720) / 2)
+                    width: Math.max(200, Math.min(720, docScroll.width - x - (workspace.narrow ? 20 : 32)))
                     spacing: 4
 
-                    Item { implicitHeight: 20 }
+                    Item { implicitHeight: root.parentTrail.length > 0 ? 24 : 40 }
 
-                    // breadcrumb (kb.js crumbs)
-                    Label {
-                        visible: root.currentPage !== ""
-                        text: "WORKSPACE  /  " + (d.backend ? d.backend.pageTitle.toUpperCase() : "")
-                        color: root.th.dimmer
-                        font.family: "Menlo"
-                        font.pixelSize: 10
-                        font.letterSpacing: 2
-                        elide: Text.ElideRight
+                    // Sub-pages show where they live; top-level pages need nothing.
+                    Row {
+                        visible: root.currentPage !== "" && root.parentTrail.length > 0
                         Layout.fillWidth: true
+                        Layout.bottomMargin: 4
+                        spacing: 4
+                        Repeater {
+                            model: root.parentTrail
+                            Label {
+                                required property var modelData
+                                text: (modelData.title || "untitled") + "  ›"
+                                color: crumbArea.containsMouse ? root.th.accent : root.th.dim
+                                font.family: root.proseFont
+                                font.pixelSize: 12
+                                MouseArea { id: crumbArea; anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: hub.openPage(parent.modelData.obj) }
+                            }
+                        }
                     }
 
-                    // The title is line zero of the document.
-                    TextField {
+                    // The title is line zero of the document. It wraps: a
+                    // one-line field scrolls a long title under its first letters.
+                    TextArea {
                         id: titleField
+                        wrapMode: TextEdit.Wrap
+                        topPadding: 0; bottomPadding: 0
                         Layout.fillWidth: true
                         visible: root.currentPage !== ""
-                        font.pixelSize: 28
+                        font.family: root.proseFont
+                        font.pixelSize: 30
                         font.bold: true
+                        font.letterSpacing: -0.4
                         color: root.th.text
+                        placeholderText: "untitled"
+                        placeholderTextColor: root.th.faint
+                        selectionColor: root.th.sel
+                        selectedTextColor: root.th.text
+                        leftPadding: 0; rightPadding: 0
+                        Layout.bottomMargin: 18
                         background: null
                         property string backendTitle: d.backend ? d.backend.pageTitle : ""
-                        onBackendTitleChanged: if (!activeFocus) text = backendTitle
-                        Component.onCompleted: text = backendTitle
-                        onActiveFocusChanged: if (!activeFocus) commit()
+                        // Only typing commits: a focused-but-untouched title
+                        // must not write itself back over a peer's rename.
+                        property bool edited: false
+                        // Writes that come from the hub, not the keyboard.
+                        property bool applying: false
+                        function show(t) { applying = true; text = t; applying = false }
+                        onBackendTitleChanged: if (!activeFocus || !edited) show(backendTitle)
+                        Component.onCompleted: show(backendTitle)
+                        onActiveFocusChanged: if (!activeFocus) {
+                            commit()
+                            show(backendTitle)
+                        }
                         function commit() {
-                            if (d.backend && text !== backendTitle)
-                                d.backend.renamePage(text)
+                            titleDebounce.stop()
+                            var t = root.clipUtf8(text.replace(/\n/g, " "), 1024)  // the contract's cap
+                            if (edited && d.ready && t !== backendTitle)
+                                hub.renamePage(t)
+                            edited = false
                         }
                         Timer {
                             id: titleDebounce
                             interval: 350
                             onTriggered: titleField.commit()
                         }
-                        onTextEdited: titleDebounce.restart()
+                        onTextChanged: if (!applying) {
+                            edited = true
+                            // Return never reaches the text, so a line break is a paste:
+                            // its first line is the title and the rest is the page.
+                            var nl = text.indexOf("\n")
+                            if (nl !== -1) {
+                                var rest = text.slice(nl + 1).replace(/^\s*\n/, "")
+                                show(text.slice(0, nl))
+                                commit()
+                                var first = root.flatLeaves.length > 0 ? root.flatLeaves[0] : null
+                                if (first && rest.trim() !== "")
+                                    hub.pasteMarkdown(first.obj, 0, rest)
+                                return
+                            }
+                            titleDebounce.restart()
+                        }
+                        // Enter goes to the page's first block: an empty one
+                        // takes the caret at once; otherwise a new block opens
+                        // above it, and keys typed before it lands buffer and
+                        // follow the caret there instead of landing in the title.
+                        Keys.onPressed: function(event) {
+                            if (pendingKeys.src !== root.titleSrc) return
+                            event.accepted = true
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                pendingKeys.keys += "\n"
+                            else if (event.key === Qt.Key_Backspace)
+                                pendingKeys.keys += "\b"
+                            else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
+                                pendingKeys.keys += event.text
+                        }
                         Keys.onReturnPressed: function(event) {
                             event.accepted = true
                             commit()
-                            if (d.backend) d.backend.titleEnter()
+                            var first = root.flatLeaves.length > 0 ? root.flatLeaves[0] : null
+                            var leaf = first ? root.leafRegistry[first.obj] : null
+                            if (leaf && leaf.plainText() === "")
+                                root.focusBlockAt(first.obj, 0)
+                            else
+                                root.structural(root.titleSrc, "title_enter", {}, "")
                         }
                         Keys.onDownPressed: function(event) {
                             event.accepted = root.flatLeaves.length > 0
@@ -1387,13 +2779,6 @@ Rectangle {
                         }
                     }
 
-                    Label {
-                        visible: root.currentPage !== ""
-                        text: "select text to format · type / for blocks · drag ⠿ to split the layout"
-                        color: root.th.faint
-                        font.family: "Menlo"
-                        font.pixelSize: 10
-                    }
 
                     // MVR conflict bar: concurrent titles; click one to agree.
                     Flow {
@@ -1401,72 +2786,130 @@ Rectangle {
                         visible: root.currentPage !== "" && root.titleConflicts.length > 1
                         spacing: 6
                         Label {
-                            text: "concurrent titles:"
-                            color: root.th.amber; font.family: "Menlo"; font.pixelSize: 11
+                            text: "two names at once — pick one:"
+                            color: root.th.amber; font.family: root.proseFont; font.pixelSize: 12
+                            height: 24; verticalAlignment: Text.AlignVCenter
                         }
                         Repeater {
                             model: root.titleConflicts
                             Rectangle {
                                 required property string modelData
-                                width: altLabel.implicitWidth + 16; height: 22; radius: 4
-                                color: root.th.amberBg; border.color: root.th.amber
+                                width: altLabel.implicitWidth + 20; height: 24; radius: 12
+                                color: root.th.amberBg
                                 Label {
                                     id: altLabel
                                     anchors.centerIn: parent
                                     text: parent.modelData
-                                    color: root.th.amberText; font.pixelSize: 11
+                                    color: root.th.amberText; font.pixelSize: 12
+                                    font.family: root.proseFont
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: if (d.backend) d.backend.renamePage(parent.modelData)
+                                    onClicked: hub.renamePage(parent.modelData)
                                 }
                             }
                         }
                     }
 
-                    Label {
+                    // No page open: a thread, a line, a button. No editor.
+                    ColumnLayout {
                         visible: root.currentPage === ""
-                        text: "No page selected — create one with + new"
-                        color: root.th.dimmer
-                        font.pixelSize: 14
-                        Layout.margins: 24
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: docColumn.width
+                        Layout.topMargin: 120
+                        spacing: 14
+                        Squiggle { Layout.alignment: Qt.AlignHCenter; scale: 1.5; Layout.bottomMargin: 6 }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: pageList.count > 0 ? "pick a page on the left, or start a new one"
+                                                     : "no pages in this space yet"
+                            color: root.th.dim
+                            font.family: root.proseFont
+                            font.pixelSize: 15
+                        }
+                        Button {
+                            id: emptyNewPage
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.topMargin: 4
+                            implicitHeight: 32
+                            text: "new page"
+                            onClicked: hub.newPage()
+                            font.family: root.proseFont
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            leftPadding: 16; rightPadding: 16
+                            background: Rectangle {
+                                radius: 8
+                                color: emptyNewPage.down ? Qt.darker(root.th.accent, 1.15)
+                                     : emptyNewPage.hovered ? Qt.lighter(root.th.accent, 1.08) : root.th.accent
+                            }
+                            contentItem: Label {
+                                text: emptyNewPage.text; color: root.th.onAccent; font: emptyNewPage.font
+                                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                            }
+                        }
                     }
 
                     // ── the layout tree, top level (vertical) ─────────────
                     ColumnLayout {
                         id: blocksHost
+                        visible: root.currentPage !== ""
                         Layout.fillWidth: true
                         spacing: 2
+                        // Keyed by origin (root.syncKeyed): an Enter inserts one
+                        // slot instead of rebuilding them all.
+                        ListModel { id: topSlots }
                         Repeater {
-                            model: root.layoutTree
+                            model: topSlots
                             delegate: Loader {
-                                required property var modelData
+                                required property string key
+                                readonly property var nodeData: (root.layoutRev, root.nodeByOrigin[key])
                                 Layout.fillWidth: true
-                                sourceComponent: modelData.t === "cont" ? containerComp : leafSlotComp
-                                onLoaded: item.node = modelData
+                                sourceComponent: nodeData && nodeData.t === "cont" ? containerComp : leafSlotComp
+                                onLoaded: if (nodeData) item.node = nodeData
+                                onNodeDataChanged: if (item && nodeData) item.node = nodeData
                             }
                         }
                     }
 
-                    // Add button; drop-below-last-block is hit-tested in
-                    // finishBlockDrag.
-                    Item {
-                        Layout.fillWidth: true
-                        implicitHeight: 48
-                        KbTool {
-                            text: "+ BLOCK"
-                            visible: root.currentPage !== ""
-                            onClicked: if (d.backend) d.backend.addBlockAtEnd()
-                        }
+                    // A blank page: a little thread under the first line, gone
+                    // the moment there's anything written.
+                    Squiggle {
+                        visible: root.currentPage !== "" && root.blankPage
+                        Layout.topMargin: 20
                     }
 
-                    Item { implicitHeight: 40 }
+                    // Below the last block: a click continues the page (the last
+                    // block if it's empty, else a new one). Drop-below-last-block
+                    // is hit-tested in finishBlockDrag.
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: Math.max(160, docScroll.availableHeight - blocksHost.height - 200)
+                        visible: root.currentPage !== ""
+                        MouseArea {
+                            objectName: "pageTail"
+                            anchors.fill: parent
+                            cursorShape: Qt.IBeamCursor
+                            onClicked: {
+                                var leaves = root.flatLeaves
+                                var last = leaves.length > 0 ? leaves[leaves.length - 1] : null
+                                var leaf = last ? root.leafRegistry[last.obj] : null
+                                if (leaf && leaf.plainText() === "" && !leaf.isTableBlock && !leaf.isImageBlock)
+                                    root.focusBlockAt(last.obj, 0)
+                                else
+                                    hub.addBlockAtEnd()
+                            }
+                        }
+                    }
                 }
             }
 
-            // ── comments panel (kb.js right rail) ─────────────────────────
+            // ── comments rail (kb.js right rail; only when there are some) ──
+            Rectangle { width: 1; Layout.fillHeight: true; color: root.th.border
+                        visible: root.comments.length > 0 }
             Rectangle {
-                Layout.preferredWidth: 260
+                id: commentsRail
+                Layout.preferredWidth: workspace.narrow ? 200 : 260
                 Layout.fillHeight: true
                 visible: root.comments.length > 0
                 color: root.th.panel
@@ -1475,12 +2918,21 @@ Rectangle {
                     anchors.fill: parent
                     spacing: 0
 
-                    Label {
-                        Layout.margins: 10
-                        text: "COMMENTS (" + root.comments.length + ")"
-                        color: root.th.dim
-                        font.family: "Menlo"; font.pixelSize: 10
-                        font.letterSpacing: 2
+                    RowLayout {
+                        Layout.preferredHeight: 40
+                        Layout.leftMargin: 22
+                        spacing: 6
+                        Label {
+                            text: "comments"
+                            color: root.th.dim
+                            font.family: root.proseFont; font.pixelSize: 12
+                            font.weight: Font.Medium
+                        }
+                        Label {
+                            text: root.comments.length
+                            color: root.th.dimmer
+                            font.family: root.proseFont; font.pixelSize: 12
+                        }
                     }
 
                     ListView {
@@ -1489,75 +2941,171 @@ Rectangle {
                         model: root.comments
                         clip: true
                         spacing: 8
+                        leftMargin: 10
+                        rightMargin: 10
 
                         delegate: Rectangle {
                             id: commentCard
                             required property var modelData
-                            width: ListView.view ? ListView.view.width - 16 : 0
-                            x: 8
-                            implicitHeight: cardCol.implicitHeight + 16
-                            radius: 6
-                            color: root.th.card
+                            width: ListView.view ? ListView.view.width - 20 : 0
+                            implicitHeight: cardCol.implicitHeight + 24
+                            radius: 8
+                            color: root.th.bg
                             border.color: root.th.border
+                            clip: true
+                            // Resolving is the win: the check draws itself, a
+                            // little burst, the card folds away — then it's sent.
+                            SequentialAnimation {
+                                id: resolveAnim
+                                ScriptAction { script: { resolveCheck.draw(); resolveSpark.burst() } }
+                                PauseAnimation { duration: 380 }
+                                ParallelAnimation {
+                                    NumberAnimation { target: commentCard; property: "opacity"; to: 0; duration: 180 }
+                                    NumberAnimation { target: commentCard; property: "implicitHeight"; to: 0
+                                                      duration: 200; easing.type: Easing.OutCubic }
+                                }
+                                ScriptAction { script: if (d.ready) hub.resolveComment(commentCard.modelData.tag) }
+                            }
 
                             ColumnLayout {
                                 id: cardCol
-                                anchors.fill: parent
-                                anchors.margins: 8
-                                spacing: 4
+                                x: 12; y: 12
+                                width: parent.width - 24
+                                spacing: 6
 
-                                Label {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: commentCard.modelData.fragments.length > 0
-                                          ? commentCard.modelData.fragments[0].quote : ""
-                                    elide: Text.ElideRight
-                                    color: root.th.amber
-                                    font.pixelSize: 11
-                                    font.italic: true
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            var f = commentCard.modelData.fragments[0]
-                                            if (f) root.focusBlockAt(f.obj, f.start)
+                                    spacing: 8
+                                    // The quoted text, as a highlighter stroke.
+                                    Label {
+                                        id: quoteLabel
+                                        Layout.fillWidth: true
+                                        text: commentCard.modelData.fragments.length > 0
+                                              ? commentCard.modelData.fragments[0].quote : ""
+                                        elide: Text.ElideRight
+                                        color: root.th.amberText
+                                        font.family: root.proseFont
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                        leftPadding: 6; rightPadding: 6; topPadding: 1; bottomPadding: 1
+                                        background: Rectangle {
+                                            color: root.th.amberBg; radius: 3
+                                            width: Math.min(parent.width, quoteLabel.implicitWidth)
+                                            Rectangle { anchors.bottom: parent.bottom; width: parent.width
+                                                        height: 2; radius: 1; color: root.th.accent2 }
                                         }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var f = commentCard.modelData.fragments[0]
+                                                if (f) root.focusBlockAt(f.obj, f.start)
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        objectName: "resolveButton"
+                                        implicitWidth: 24; implicitHeight: 24; radius: 12
+                                        color: resolveArea.containsMouse ? root.th.greenBg : "transparent"
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                        CheckMark {
+                                            id: resolveCheck
+                                            anchors.centerIn: parent
+                                            rest: resolveArea.containsMouse ? root.th.green : root.th.faint
+                                        }
+                                        Sparkle { id: resolveSpark; x: 12; y: 12 }
+                                        MouseArea {
+                                            id: resolveArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: if (!resolveAnim.running) resolveAnim.start()
+                                        }
+                                        ToolTip.visible: resolveArea.containsMouse
+                                        ToolTip.delay: 600
+                                        ToolTip.text: "resolve"
                                     }
                                 }
                                 Repeater {
                                     model: commentCard.modelData.messages
-                                    Label {
-                                        required property string modelData
+                                    ColumnLayout {
+                                        id: msg
+                                        required property var modelData
+                                        required property int index
+                                        // The name heads each run of one person's messages;
+                                        // unsigned messages (older threads) show bare.
+                                        readonly property string author: modelData.author || ""
+                                        readonly property bool heads: author !== "" && (index === 0
+                                            || (commentCard.modelData.messages[index - 1].author || "") !== author)
                                         Layout.fillWidth: true
-                                        text: modelData
-                                        wrapMode: Text.Wrap
-                                        color: root.th.textMid
-                                        font.pixelSize: 12
-                                    }
-                                }
-                                TextField {
-                                    Layout.fillWidth: true
-                                    placeholderText: commentCard.modelData.messages.length
-                                                     ? "reply..." : "write a comment..."
-                                    font.pixelSize: 11
-                                    color: root.th.text
-                                    background: Rectangle {
-                                        color: root.th.bg; radius: 4; border.color: root.th.border
-                                    }
-                                    onAccepted: {
-                                        if (d.backend && text.trim() !== "") {
-                                            d.backend.replyComment(commentCard.modelData.tag, text)
-                                            text = ""
+                                        Layout.topMargin: heads && index > 0 ? 4 : 0
+                                        spacing: 1
+                                        Label {
+                                            objectName: "commentAuthor"
+                                            visible: msg.heads
+                                            text: msg.author
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                            color: root.th.dim
+                                            font.family: root.proseFont
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: msg.modelData.text
+                                            wrapMode: Text.Wrap
+                                            color: root.th.text
+                                            font.family: root.proseFont
+                                            font.pixelSize: 13
+                                            lineHeight: 1.25
                                         }
                                     }
                                 }
-                                Label {
-                                    Layout.alignment: Qt.AlignRight
-                                    text: "RESOLVE ✕"
-                                    color: root.th.red
-                                    font.family: "Menlo"; font.pixelSize: 9
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: if (d.backend)
-                                                       d.backend.resolveComment(commentCard.modelData.tag)
+                                TextField {
+                                    id: replyField
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 2
+                                    placeholderText: commentCard.modelData.messages.length
+                                                     ? "reply…" : "comment…"
+                                    placeholderTextColor: root.th.dimmer
+                                    font.family: root.proseFont
+                                    font.pixelSize: 13
+                                    color: root.th.text
+                                    leftPadding: 8; rightPadding: 8; topPadding: 5; bottomPadding: 5
+                                    background: Rectangle {
+                                        radius: 6
+                                        color: replyField.activeFocus ? root.th.bg : root.th.card
+                                        border.color: replyField.activeFocus ? root.th.accent : "transparent"
+                                    }
+                                    onAccepted: {
+                                        if (d.ready && text.trim() !== "") {
+                                            hub.replyComment(commentCard.modelData.tag, text)
+                                            text = ""
+                                        }
+                                    }
+                                    onTextChanged: root.replyDrafts[commentCard.modelData.tag] = text
+                                    objectName: "replyField"
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) root.replyFocusTag = commentCard.modelData.tag
+                                        else Qt.callLater(root.dropReplyFocusIfGone)
+                                    }
+                                    Keys.onEscapePressed: { root.replyFocusTag = ""; focus = false }
+                                    Component.onCompleted: {
+                                        var tag = commentCard.modelData.tag
+                                        text = root.replyDrafts[tag] || ""
+                                        var take = false
+                                        if (root.claimsNewComment(commentCard.modelData)) {
+                                            root.commentArmedAt = 0
+                                            text = root.commentBuffer
+                                            root.commentBuffer = ""
+                                            take = true
+                                        } else if (root.replyFocusTag === tag) {
+                                            take = true
+                                        }
+                                        cursorPosition = text.length
+                                        // Later: the rail may only now be turning visible.
+                                        if (take) Qt.callLater(function() { replyField.forceActiveFocus() })
                                     }
                                 }
                             }
@@ -1581,15 +3129,15 @@ Rectangle {
             y: 18
             width: ghostLabel.implicitWidth + 20
             height: 26
-            radius: 6
-            color: root.th.hover
-            border.color: root.th.sel
+            radius: 13
+            color: root.th.accent
             visible: dragGhost.visible
             Label {
                 id: ghostLabel
                 anchors.centerIn: parent
-                text: root.pageDragObj !== "" ? "▸ moving page" : "⠿ moving block"
-                color: root.th.textMid; font.family: "Menlo"; font.pixelSize: 11
+                text: root.pageDragObj !== "" ? "moving page" : "moving block"
+                color: root.th.onAccent; font.family: root.proseFont; font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
     }
@@ -1625,16 +3173,20 @@ Rectangle {
             readonly property bool horizontal: node ? node.depth % 2 !== 0 : false
             columns: horizontal ? (node ? node.children.length : 1) : 1
             rowSpacing: 2
-            columnSpacing: 10
+            columnSpacing: 32
+            ListModel { id: kidSlots }
+            onNodeChanged: root.syncKeyed(kidSlots, node ? node.children : [])
             Repeater {
-                model: cont.node ? cont.node.children : []
+                model: kidSlots
                 delegate: Loader {
-                    required property var modelData
+                    required property string key
+                    readonly property var nodeData: (root.layoutRev, root.nodeByOrigin[key])
                     Layout.fillWidth: true
                     Layout.preferredWidth: cont.horizontal ? 100 : -1
                     Layout.alignment: Qt.AlignTop
-                    sourceComponent: modelData.t === "cont" ? containerComp : leafSlotComp
-                    onLoaded: item.node = modelData
+                    sourceComponent: nodeData && nodeData.t === "cont" ? containerComp : leafSlotComp
+                    onLoaded: if (nodeData) item.node = nodeData
+                    onNodeDataChanged: if (item && nodeData) item.node = nodeData
                 }
             }
         }
@@ -1647,97 +3199,106 @@ Rectangle {
         FocusScope {
             id: leafRoot
             property var node
-            implicitHeight: leafCol.implicitHeight + 4
+            // Headings start a section: room above, except at the very top.
+            readonly property real topGap: isHeading && root.flatLeaves.length > 0
+                                           && root.flatLeaves[0].obj !== object ? 14 : 0
+            implicitHeight: leafCol.implicitHeight + 4 + topGap
+            readonly property real firstLineH: edFm.height + 6
+            HoverHandler { id: leafHover; margin: 24 }
 
             readonly property string object: node ? node.obj : ""
             readonly property string origin: node ? node.origin : ""
-            readonly property string blockKind: node ? node.kind : ""
+            readonly property string blockKind: node ? (node.kind || "") : ""  // optional: absent = plain
             readonly property bool editorFocused: blockEditor.activeFocus
             function caretPos() { return blockEditor.cursorPosition }
 
             // Content authority: blockUpdated pushes newer text/spans/embeds
             // than the (structure-frozen) tree carries.
-            readonly property var auth: (root.authorityRev, node ? root.blockAuthority[node.obj] : undefined)
-            readonly property string authText: auth ? auth.text : (node ? node.text : "")
-            readonly property var spansParsed: auth ? auth.spans : (node ? node.spans : [])
-            readonly property var embedsParsed: auth ? auth.embeds : (node ? node.embeds : [])
+            // Set by hand (onNodeChanged, root.onBlockUpdated via leafRegistry), not bound
+            // to a page-wide counter: a push then wakes only its own block, so typing
+            // costs the same on a 10-block page as on a 1000-block one.
+            property var auth: undefined
+            readonly property string authText: auth ? auth.text : (node ? node.text || "" : "")
+            readonly property var spansParsed: auth ? auth.spans : (node ? node.spans || [] : [])
+            readonly property var embedsParsed: auth ? auth.embeds : (node ? node.embeds || [] : [])
+            // Bumps on EVERY push for this block, text change or not.
+            readonly property int authRev: auth ? (auth.rev || 0) : 0
 
             // Shadow of the last hub-confirmed text; edits diff against it.
             // Set imperatively so nothing slips past onTextChanged unguarded.
             property string shadow: ""
             property bool applyingRemote: false
-            // Ops sent since the authority last agreed with the editor.
-            // While non-zero, authority can be OLDER than the editor
-            // (echoes in flight) and must not touch a focused editor.
-            property int localEdits: 0
-            property bool droppedEcho: false
+            // The editor shows the authority only once it includes every
+            // edit we sent (root.editCaughtUp); until then a push is older
+            // than the editor and waits for the next one, which the backend
+            // guarantees (it reports each applied seq).
+            property bool seeded: false
+            property int forcedRevSeen: 0
+            // Set on the paste shortcut; the next text change is the paste.
+            property bool pasteArmed: false
+            // Where the paste lands, taken at the shortcut: [start, end) of the
+            // selection it replaces and the text length before it.
+            property var pasteAt: null
             property int pendingCaret: -1
 
-            // Enter's split takes a QtRO round trip; keystrokes typed in
-            // that window BUFFER here and flush into the NEW block when
-            // its focusBlock arrives — otherwise they tear across the
-            // boundary (half in the old block, half in the new).
-            property bool splitPending: false
-            property string splitBuffer: ""
-            Timer {
-                id: splitTimeout
-                interval: 700
-                onTriggered: leafRoot.flushSplitInPlace()
-            }
-            // The split never answered (or focus never landed): type in place.
-            function flushSplitInPlace() {
-                if (!splitPending)
+            // Replays keys buffered during a split/join (root.pendingKeys)
+            // at the caret: text inserts, Backspace deletes or joins, Enter
+            // splits — a structural key re-arms the buffer with the rest.
+            function replayKeys(keys, inPlace) {
+                var run = ""
+                for (var i = 0; i < keys.length; i++) {
+                    var k = keys[i]
+                    if (k !== "\n" && k !== "\b") {
+                        run += k
+                        continue
+                    }
+                    if (k === "\b" && run !== "") {
+                        run = KbText.dropLast(run)
+                        continue
+                    }
+                    insertTyped(run)
+                    run = ""
+                    var c = caretPos()
+                    if (k === "\b" && c > 0) {
+                        deleteBefore(c)
+                        continue
+                    }
+                    if (inPlace || !d.ready || (k === "\b" && root.isFirstLeaf(object)))
+                        continue
+                    if (k === "\n")
+                        root.structural(object, "split_block", { object: object, caret: c }, keys.substring(i + 1))
+                    else
+                        root.structural(object, "join_block", { object: object }, keys.substring(i + 1))
                     return
-                splitPending = false
-                splitTimeout.stop()
-                var buf = splitBuffer
-                splitBuffer = ""
-                if (buf === "" || !d.backend)
+                }
+                insertTyped(run)
+            }
+            function deleteBefore(c) {
+                var t = plainText()
+                var n = c >= 2 && KbText.isLow(t.charCodeAt(c - 1)) && KbText.isHigh(t.charCodeAt(c - 2)) ? 2 : 1
+                localRemove(c - n, n)
+                blockEditor.cursorPosition = c - n
+                hub.applyBlockEdit(object, c - n, n, "")
+            }
+            function insertTyped(buf) {
+                if (buf === "" || !d.ready)
                     return
                 var at = caretPos()
-                applyingRemote = true
-                blockEditor.text = blockEditor.text.substring(0, at) + buf
-                                   + blockEditor.text.substring(at)
-                shadow = blockEditor.text
-                blockEditor.cursorPosition = at + buf.length
-                applyingRemote = false
-                localEdits++
-                d.backend.applyBlockEdit(object, at, 0, buf)
-            }
-            // Called by the focus timer once the NEW editor actually has
-            // focus: everything buffered since Enter becomes the new
-            // block's prefix — ops to the hub, optimistic seed locally so
-            // subsequent diffs compute against the right base.
-            function takeSplitBuffer() {
-                splitPending = false
-                splitTimeout.stop()
-                var buf = splitBuffer
-                splitBuffer = ""
-                return buf
-            }
-            function acceptSplitPrefix(buf) {
-                if (buf === "")
-                    return
-                // Input rules apply to the buffered prefix too: "- " typed
-                // during the split window still makes a list item.
-                if (blockKind === "" && d.backend) {
+                // Input rules apply to buffered text too: "- " typed during
+                // the split window still makes a list item.
+                if (at === 0 && blockKind === "") {
                     var m = buf.match(/^(- |\* )/) ? "bullet"
                           : buf.match(/^\d{1,2}\. /) ? "number" : ""
                     if (m !== "") {
                         buf = buf.replace(/^(- |\* |\d{1,2}\. )/, "")
-                        d.backend.setBlockKind(origin, m)
+                        hub.setBlockKind(object, m)
                         if (buf === "")
                             return
                     }
                 }
-                applyingRemote = true
-                blockEditor.text = buf + blockEditor.text
-                shadow = blockEditor.text
-                blockEditor.cursorPosition = buf.length
-                applyingRemote = false
-                localEdits++
-                if (d.backend)
-                    d.backend.applyBlockEdit(object, 0, 0, buf)
+                localInsert(at, buf)
+                blockEditor.cursorPosition = at + buf.length
+                hub.applyBlockEdit(object, at, 0, buf)
             }
 
             // Heading styling is for BARE text blocks only: a code/equation
@@ -1757,6 +3318,10 @@ Rectangle {
                 return authText.replace(/\uFFFC/g, "").trim() === ""
             }
             readonly property bool hasEqblock: eqTex !== ""
+            // A block that is only a table: the table is its face.
+            readonly property bool isTableBlock: embedsParsed.length === 1
+                                                 && embedsParsed[0].kind === "table"
+                                                 && authText.replace(/\uFFFC/g, "").trim() === ""
 
             // Is [start,end) entirely covered by `kind`? Drives toggling:
             // fully-marked selections unmark, anything else marks.
@@ -1780,12 +3345,12 @@ Rectangle {
             function toggleMark(kind) {
                 var s = blockEditor.selectionStart
                 var e = blockEditor.selectionEnd
-                if (s === e || !d.backend)
+                if (s === e || !d.ready)
                     return
                 if (rangeHasMark(s, e, kind))
-                    d.backend.unmarkBlockRange(object, s, e, kind)
+                    hub.unmarkBlockRange(object, s, e, kind)
                 else
-                    d.backend.markBlockRange(object, s, e, kind, "on")
+                    hub.markBlockRange(object, s, e, kind, "on")
             }
 
             // Inline `math` spans with editor-layout geometry: text offsets,
@@ -1794,8 +3359,8 @@ Rectangle {
             // ghosts on the one being edited). Recomputes when the layout
             // reflows — including highlighter conceal changes (revision).
             readonly property var inlineMathSpans: {
-                var reflowDeps = [blockEditor.text, blockEditor.width,
-                                  spanHl.revision]
+                var reflowDeps = [leafRoot.textRev, blockEditor.width,
+                                  leafRoot.renderRev]
                 var out = []
                 var off = 0
                 for (var i = 0; i < spansParsed.length; i++) {
@@ -1835,49 +3400,92 @@ Rectangle {
                     }
                 return false
             }
-            // The mark spans, shaped for SpanHighlighter: kind list plus the
-            // conceal width for inline math (rendered image + breathing
-            // room). Requests renders as a side effect, so a fresh mark's
-            // image lands and re-binds via mathCacheRev.
-            readonly property string spanFeed: {
+            // The editor's face is rich text built from the spans (KbText.js);
+            // its plain text is the block text exactly, so positions are
+            // document positions.
+            readonly property string language: blockKind.indexOf("lang:") === 0
+                                               ? blockKind.substring(5) : ""
+            function plainText() {
+                return KbText.plain(blockEditor.getText(0, blockEditor.length))
+            }
+            // Whether `pos` sits on the block's last (or first) visual line: Down
+            // (Up) there leaves the block. Waiting for the caret to reach the very
+            // end first cost a press per block, and some platforms never move it there.
+            // Shift/Cmd/Ctrl arrows select or jump within the block; only bare
+            // arrows walk to a neighbour.
+            function modded(event) {
+                return (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier)) !== 0
+            }
+            function onEdgeLine(pos, last) {
+                var r = blockEditor.positionToRectangle(pos)
+                var edge = blockEditor.positionToRectangle(last ? blockEditor.length : 0)
+                return Math.abs(r.y - edge.y) < Math.max(2, r.height / 2)
+            }
+            // Whether a marked span of the authority starts or ends at `pos`.
+            function atMarkEdge(pos) {
+                var off = 0
+                for (var i = 0; i < spansParsed.length; i++) {
+                    var len = spansParsed[i].text.length
+                    if (spansParsed[i].marks.length > 0 && (off === pos || off + len === pos))
+                        return true
+                    off += len
+                }
+                return false
+            }
+            // Optimistic local edits that keep the editor's formatting.
+            function localRemove(at, n) {
+                applyingRemote = true
+                blockEditor.remove(at, at + n)
+                shadow = plainText()
+                applyingRemote = false
+            }
+            function localInsert(at, str) {
+                applyingRemote = true
+                blockEditor.insert(at, KbText.esc(str).replace(/\n/g, "<br>"))
+                shadow = plainText()
+                applyingRemote = false
+            }
+
+            // Inline math the caret is outside of, by span index → the
+            // rendered image's width: the span squeezes to exactly that and
+            // the overlay draws the image over it. Requests renders as a
+            // side effect (deferred), re-binding through mathCacheRev.
+            readonly property var concealMap: {
                 var rev = root.mathCacheRev
-                var arr = []
+                var caret = blockEditor.activeFocus ? blockEditor.cursorPosition : -1
+                var out = {}
+                var off = 0
                 for (var i = 0; i < spansParsed.length; i++) {
                     var sp = spansParsed[i]
-                    var kinds = []
-                    var isMath = false
-                    var isEq = false
+                    var len = sp.text.length
+                    var isMath = false, isEq = false
                     for (var m = 0; m < sp.marks.length; m++) {
-                        kinds.push(sp.marks[m].kind)
                         if (sp.marks[m].kind === "math") isMath = true
                         if (sp.marks[m].kind === "eqblock") isEq = true
                     }
-                    var concealW = 0
                     if (sp.text.trim() !== "") {
                         if (isEq) {
                             root.requestMath(sp.text, true)
                         } else if (isMath) {
-                            // exactly the image width: any spacing around
-                            // the equation is the text's own (the spaces
-                            // outside the span), not manufactured here
                             var hit = root.mathCache[root.mathKey(sp.text, false)]
-                            if (hit) concealW = hit.w
-                            else root.requestMath(sp.text, false)
+                            if (!hit) root.requestMath(sp.text, false)
+                            else if (!(caret >= off && caret <= off + len)) out[i] = hit.w
                         }
                     }
-                    arr.push({ len: sp.text.length, kinds: kinds,
-                               concealW: concealW })
+                    off += len
                 }
-                return JSON.stringify(arr)
+                return out
             }
 
             // Inline page-link chips: every U+FFFC atom pairs with its
-            // embeds entry in document order; page links conceal to chip
-            // width (the highlighter squeezes the atom, the overlay draws
-            // the chip). Other embed kinds keep the strip below the block.
-            function chipLabel(e) { return "§ " + (e.title || "page") }
-            readonly property string embedFeed: {
-                var out = []
+            // embeds entry in document order; page links widen to chip width
+            // (the atom is a sized transparent image, the overlay draws the
+            // chip). Other embed kinds keep the strip below the block.
+            function chipLabel(e) { return e.title || "untitled" }
+            // Page links render inline; the rest sit in the strip below.
+            readonly property var stripEmbeds: embedsParsed.filter(function(e) { return e.kind !== "page" })
+            readonly property var atomWidths: {
+                var out = {}
                 var txt = authText
                 var n = 0
                 for (var i = 0; i < txt.length; i++) {
@@ -1885,16 +3493,127 @@ Rectangle {
                         continue
                     var e = embedsParsed[n]; n++
                     if (e && e.kind === "page")
-                        out.push({ pos: i,
-                                   w: chipFm.advanceWidth(chipLabel(e)) + 16 })
+                        out[i] = chipFm.advanceWidth(chipLabel(e)) + 16
                 }
-                return JSON.stringify(out)
+                return out
             }
+
+            function renderOpts() {
+                return { lang: language, ink: root.th, blank: root.blankImage,
+                         atomW: atomWidths, conceal: concealMap,
+                         dim: isHeading ? 2 : 0,
+                         hideDim: isHeading && !(blockEditor.activeFocus && blockEditor.cursorPosition < 2),
+                         advance: function(t) { return edFm.advanceWidth(t) },
+                         inkKey: root.light ? "light" : "ink" }
+            }
+            readonly property string wantSig: KbText.signature(spansParsed, renderOpts())
+            property string renderedSig: ""
+            // Bumps on every render: geometry readers (chips, math, carets)
+            // re-measure off it.
+            property int renderRev: 0
+            // Bumps on every change to the editor's text. Geometry bindings key
+            // off this, never off `blockEditor.text`: reading that serialises the
+            // whole rich-text document to HTML, ms per change on a long block.
+            property int textRev: 0
+            property bool forceRender: false
+            property bool editorReady: false
+            // Rewrites the editor from the authority (spans for authText),
+            // keeping the caret and selection. Skipped when the face would
+            // not change, so typing keeps the editor's undo and IME state.
+            function renderAuth(force) {
+                // A RichText editor defers setText until it completes; a seed
+                // before then would land later, unguarded, and diff as an
+                // insertion of the whole block.
+                if (!editorReady)
+                    return
+                var sig = wantSig
+                if (!force && sig === renderedSig)
+                    return
+                applyingRemote = true
+                var a = blockEditor.selectionStart
+                var b = blockEditor.selectionEnd
+                var c = blockEditor.cursorPosition
+                var code = isCodePanel ? KbText.codeLines(spansParsed, renderOpts(), codeMemo) : null
+                if (!code)
+                    blockEditor.text = KbText.html(spansParsed, renderOpts())
+                else if (!spliceCode(code.lines))
+                    blockEditor.text = KbText.codeDoc(code.lines)
+                shadow = plainText()
+                codeShown = code ? code.lines : null
+                codeMemo = code ? code.memo : null
+                codeShownPlain = code ? shadow : ""
+                if (a !== b)
+                    blockEditor.select(c === a ? Math.min(b, blockEditor.length) : Math.min(a, blockEditor.length),
+                                       Math.min(c, blockEditor.length))
+                else
+                    blockEditor.cursorPosition = Math.min(c, blockEditor.length)
+                applyingRemote = false
+                renderedSig = sig
+                seeded = true
+                renderRev++
+            }
+            // A code panel's lines as last rendered ({text, key, html}), their
+            // line HTML by key, and the plain text then: the next render
+            // rewrites only the lines whose key moved (KbText.codeLines).
+            property var codeShown: null
+            property var codeMemo: null
+            property string codeShownPlain: ""
+            // Rewrites the changed lines of a code panel in place. Lines the
+            // user typed into since the last render count as changed (the
+            // editor's own text there carries no styling we chose). False when
+            // there is nothing to splice against or the result is off, for the
+            // caller to set the whole text.
+            function spliceCode(lines) {
+                var shown = codeShown
+                if (!shown || !seeded)
+                    return false
+                var cur = plainText()
+                var curLines = cur.split("\n")
+                // Lines before the typed region and after it are as rendered.
+                var d = KbText.diff(codeShownPlain, cur)
+                var headOk = d.removed === 0 && d.inserted === "" ? Infinity
+                           : codeShownPlain.substring(0, d.pos).split("\n").length - 1
+                var tailOk = d.removed === 0 && d.inserted === "" ? Infinity
+                           : codeShownPlain.substring(d.pos + d.removed).split("\n").length - 1
+                var nc = curLines.length, nn = lines.length, ns = shown.length
+                var p = 0
+                while (p < nc && p < nn && p < ns && p < headOk && shown[p].key === lines[p].key)
+                    p++
+                var q = 0
+                while (q < nc - p && q < nn - p && q < ns - p && q < tailOk
+                       && shown[ns - 1 - q].key === lines[nn - 1 - q].key)
+                    q++
+                if (p + q === nc && p + q === nn)
+                    return cur === lines.map(function(l) { return l.text }).join("\n")
+                // Both sides need a line to stand on: widen over a neighbour.
+                if (p + q === nc || p + q === nn) {
+                    if (p > 0) p--
+                    else q--
+                }
+                var start = 0
+                for (var i = 0; i < p; i++) start += curLines[i].length + 1
+                var end = start
+                for (i = p; i < nc - q; i++) end += curLines[i].length + 1
+                blockEditor.remove(start, end - 1)
+                blockEditor.insert(start, KbText.codeDoc(lines, p, nn - q))
+                return plainText() === lines.map(function(l) { return l.text }).join("\n")
+            }
+            // Styling moved (a mark, a conceal flip, the theme) with the text
+            // in agreement: restyle in place. Deferred: rendering moves the
+            // caret, which wantSig itself reads.
+            onWantSigChanged: Qt.callLater(restyle)
+            function restyle() {
+                if (node && plainText() === authText)
+                    renderAuth(false)
+            }
+
             readonly property var pageChipSpots: {
-                var reflowDeps = [blockEditor.text, blockEditor.width,
-                                  spanHl.revision]
+                var reflowDeps = [leafRoot.textRev, blockEditor.width,
+                                  leafRoot.renderRev]
                 var out = []
-                var txt = blockEditor.text
+                if (!embedsParsed || embedsParsed.length === 0)
+                    return out
+                var txt = leafRoot.plainText()
                 var n = 0
                 for (var i = 0; i < txt.length; i++) {
                     if (txt[i] !== "\uFFFC")
@@ -1917,43 +3636,54 @@ Rectangle {
             // found nothing (caught live: title Enter never moved focus
             // into the new block).
             onNodeChanged: {
+                auth = node ? root.blockAuthority[node.obj] : undefined
                 if (!node)
                     return
                 root.leafRegistry[node.obj] = leafRoot
-                applyingRemote = true
-                blockEditor.text = authText
-                shadow = authText
-                applyingRemote = false
+                // A structural change hands every pooled leaf a new node;
+                // only an unseeded editor renders here, the rest sync (a
+                // no-op when the editor already shows this text).
+                if (!seeded)
+                    renderAuth(true)
+                else
+                    syncAuth()
             }
             Component.onDestruction: {
                 if (node && root.leafRegistry[node.obj] === leafRoot)
                     delete root.leafRegistry[node.obj]
             }
 
-            // Follow the authority whenever it lands — guarded so a stale
-            // push never rolls back a focused editor's shadow (re-sending
-            // in-flight chars as duplicates was the typing-corruption bug).
-            onAuthTextChanged: {
-                if (authText === blockEditor.text) {
-                    shadow = authText
-                    localEdits = 0
-                    droppedEcho = false
+            // Every push, text changed or not (a push may only advance the
+            // seq, releasing an earlier one that was waiting).
+            onAuthRevChanged: syncAuth()
+
+            function syncAuth() {
+                if (!editorReady || !node)
+                    return
+                // FORCED: the hub refused one of our edits; its text is the
+                // truth whatever the editor holds.
+                if (auth && auth.forced && auth.rev !== forcedRevSeen) {
+                    forcedRevSeen = auth.rev
+                    applyRemote(authText)
                     return
                 }
-                if (!blockEditor.activeFocus || localEdits === 0) {
+                if (!root.editCaughtUp(object, auth))
+                    return
+                if (plainText() !== authText) {
                     applyRemote(authText)
-                    localEdits = 0
-                    if (pendingCaret >= 0) {
-                        blockEditor.cursorPosition = Math.min(pendingCaret, blockEditor.length)
-                        pendingCaret = -1
-                    }
                 } else {
-                    droppedEcho = true
+                    shadow = authText
+                    renderAuth(forceRender)
                 }
+                forceRender = false
             }
 
             function focusAt(caret) {
                 if (isImageBlock) {
+                    // The scope itself, not its (hidden) editor: a FocusScope hands
+                    // focus on to the child that last had it, and keys typed there
+                    // went into the image block's text unseen.
+                    blockEditor.focus = false
                     leafRoot.forceActiveFocus()
                     return
                 }
@@ -1968,7 +3698,12 @@ Rectangle {
                     return
                 if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
                     event.accepted = true
-                    if (d.backend) d.backend.joinBlock(object)
+                    hub.joinBlock(object)
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    // A fresh paragraph below, as under any block: an image at the
+                    // page's end otherwise had no way to write after it by keyboard.
+                    event.accepted = true
+                    hub.insertBlockAfter(object, "text")  // any act the hub doesn't know is plain; the contract wants one
                 } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
                     event.accepted = root.focusNeighbor(object, -1, 1e9)
                 } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
@@ -1976,25 +3711,33 @@ Rectangle {
                 }
             }
 
+            // `t` is always authText: the editor takes the authority's face.
+            // The caret follows the change (a peer's insert before it pushes
+            // it along), and a focus request past the old end lands now.
             function applyRemote(t) {
-                if (blockEditor.text === t) { shadow = t; return }
-                applyingRemote = true
-                var caret = blockEditor.cursorPosition
-                blockEditor.text = t
-                shadow = t
-                blockEditor.cursorPosition = Math.min(caret, blockEditor.length)
-                applyingRemote = false
-            }
-
-            Timer {
-                id: blurReconcile
-                interval: 250 // > one QtRO round trip
-                onTriggered: {
-                    if (blockEditor.activeFocus || !leafRoot.droppedEcho)
-                        return
-                    leafRoot.droppedEcho = false
-                    leafRoot.applyRemote(leafRoot.authText)
+                var old = plainText()
+                if (old === t) {
+                    renderAuth(false)
+                    return
                 }
+                var c = blockEditor.cursorPosition
+                var p = 0
+                var maxP = Math.min(old.length, t.length)
+                while (p < maxP && old[p] === t[p]) p++
+                var q = 0
+                while (q < maxP - p && old[old.length - 1 - q] === t[t.length - 1 - q]) q++
+                if (c > p)
+                    c = c >= old.length - q ? c + t.length - old.length : t.length - q
+                // Someone else wrote here: a short ink mark in the gutter.
+                if (seeded && Date.now() - root.pageOpenedAt > 1500)
+                    inkBar.flash(root.inkFor(origin))
+                renderAuth(true)
+                if (pendingCaret >= 0) {
+                    c = pendingCaret
+                    pendingCaret = -1
+                }
+                if (blockEditor.selectionStart === blockEditor.selectionEnd)
+                    blockEditor.cursorPosition = Math.max(0, Math.min(c, blockEditor.length))
             }
 
             // drop-edge indicator lines (driven by root.hoverDrop)
@@ -2021,22 +3764,46 @@ Rectangle {
             Column {
                 id: leafCol
                 width: parent.width
+                y: leafRoot.topGap
 
                 RowLayout {
                     id: blockRow
                     width: parent.width
                     spacing: 0
 
-                    // drag handle (kb.js ⠿)
+                    // Landed ink: a peer-coloured bar beside a block that
+                    // just changed under someone else's hands; fades out.
+                    Rectangle {
+                        id: inkBar
+                        parent: leafRoot
+                        x: -6; y: leafRoot.topGap + 2
+                        width: 3; radius: 1.5
+                        height: Math.max(8, leafCol.height - 4)
+                        opacity: 0
+                        visible: inkAnim.running
+                        function flash(c) { color = c; inkAnim.restart() }
+                        NumberAnimation { id: inkAnim; target: inkBar; property: "opacity"; from: 0.9; to: 0
+                                          duration: 900; easing.type: Easing.InQuad }
+                    }
+                    // drag handle (kb.js ⠿): out in the gutter, there when
+                    // the block is hovered.
                     Label {
                         id: handle
                         text: "⠿"
-                        color: handleArea.containsMouse || handleArea.drag.active
+                        parent: leafRoot
+                        x: -20
+                        width: 16
+                        height: 20
+                        y: leafRoot.topGap + Math.max(0, (leafRoot.firstLineH - height) / 2)
+                           + (leafRoot.isCodePanel ? 10 : 0)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        color: handleArea.containsMouse || root.dragOrigin === leafRoot.origin
                                ? root.th.dim : root.th.handle
+                        opacity: leafHover.hovered || handleArea.containsMouse
+                                 || root.dragOrigin === leafRoot.origin ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: 120 } }
                         font.pixelSize: 12
-                        Layout.alignment: Qt.AlignTop
-                        topPadding: 6
-                        rightPadding: 4
                         MouseArea {
                             id: handleArea
                             anchors.fill: parent
@@ -2086,47 +3853,69 @@ Rectangle {
                     }
 
                     // list bullet / number gutter
-                    Label {
+                    Item {
                         visible: !leafRoot.isImageBlock
                                  && (leafRoot.blockKind === "bullet"
                                      || leafRoot.blockKind === "number")
-                        text: leafRoot.blockKind === "bullet"
-                              ? "•" : (leafRoot.node ? leafRoot.node.num : 1) + "."
-                        color: root.th.dim
-                        font.family: "Menlo"
-                        font.pixelSize: 15
                         Layout.alignment: Qt.AlignTop
-                        topPadding: 4
-                        leftPadding: 2
-                        rightPadding: 2
+                        implicitWidth: 24
+                        implicitHeight: leafRoot.firstLineH
+                        Rectangle {
+                            visible: leafRoot.blockKind === "bullet"
+                            x: 6; anchors.verticalCenter: parent.verticalCenter
+                            width: 5; height: 5; radius: 2.5
+                            color: root.th.dimmer
+                        }
+                        Label {
+                            visible: leafRoot.blockKind === "number"
+                            width: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignRight
+                            text: (leafRoot.node && leafRoot.node.num ? leafRoot.node.num : 1) + "."
+                            color: root.th.dim
+                            font.family: root.proseFont
+                            font.pixelSize: 15
+                            font.features: { "tnum": 1 }
+                        }
                     }
 
                     Item {
-                        visible: !leafRoot.isImageBlock
+                        visible: !leafRoot.isImageBlock && !leafRoot.isTableBlock
                         Layout.fillWidth: true
-                        implicitHeight: leafRoot.isImageBlock ? 0
+                        implicitHeight: leafRoot.isImageBlock || leafRoot.isTableBlock ? 0
                                         : Math.max(blockEditor.implicitHeight,
-                                                   eqFace.visible ? eqFace.height + 12 : 0)
-                                          + (leafRoot.isCodePanel ? 8 : 0)
+                                                   eqFace.visible ? eqFace.height + 6 : 0)
+                                          + (leafRoot.isCodePanel ? (leafRoot.hasEqblock ? 8 : 20) : 0)
 
-                        // code / equation regions sit on a panel
+                        // Code sits on a soft card; an equation is bare until
+                        // you reach for it.
                         Rectangle {
                             anchors.fill: parent
                             visible: leafRoot.isCodePanel
-                            color: root.th.panel
-                            radius: 6
-                            border.color: root.th.border
+                            color: root.th.card
+                            radius: 8
+                            opacity: !leafRoot.hasEqblock || leafHover.hovered || blockEditor.activeFocus ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
                         }
 
                         TextArea {
                             id: blockEditor
                             width: parent.width
+                            // Centred on its panel: the panel adds the same
+                            // inset above as below.
+                            y: leafRoot.isCodePanel ? (leafRoot.hasEqblock ? 4 : 10) : 0
+                            textFormat: TextEdit.RichText
+                            Component.onCompleted: {
+                                leafRoot.editorReady = true
+                                if (leafRoot.node)
+                                    leafRoot.renderAuth(true)
+                            }
                             wrapMode: TextArea.Wrap
                             font.family: leafRoot.isCodePanel && !leafRoot.hasEqblock
                                          ? "Menlo" : root.proseFont
                             font.pixelSize: leafRoot.isHeading ? 22
                                             : leafRoot.isCodePanel ? 13 : 15
-                            font.bold: leafRoot.isHeading
+                            font.weight: leafRoot.isHeading ? Font.DemiBold : Font.Normal
                             // The codeblock region mark anchors on ONE seed
                             // character (typed text lands outside the closed
                             // mark), so code styling is block-level, like the
@@ -2134,71 +3923,129 @@ Rectangle {
                             color: leafRoot.isCodePanel && !leafRoot.hasEqblock
                                    ? root.th.codeBlockInk : root.th.text
                             selectionColor: root.th.sel
+                            selectedTextColor: root.th.text
                             selectByMouse: true
                             background: null
-                            leftPadding: 6; rightPadding: 6; topPadding: 3; bottomPadding: 3
+                            leftPadding: leafRoot.isCodePanel ? 14 : 0
+                            // Code keeps clear of the language chip in the corner.
+                            rightPadding: leafRoot.isCodePanel && !leafRoot.hasEqblock ? 64
+                                        : leafRoot.isCodePanel ? 14 : 0
+                            topPadding: 3; bottomPadding: 3
                             // The editor is the block's ONE face: marks are
                             // styled in-place by SpanHighlighter, so nothing
                             // swaps (or reflows) on focus/blur. Only the
                             // display-equation face still replaces it.
                             opacity: eqFace.visible ? 0 : 1
-                            placeholderText: root.flatLeaves.length === 1 ? "Type here…"
+                            placeholderText: root.flatLeaves.length === 1 ? root.blankLine(root.currentPage)
                                              : (activeFocus ? "type / for blocks" : "")
-                            placeholderTextColor: root.th.faint
+                            placeholderTextColor: root.th.dimmer
 
-                            onActiveFocusChanged: {
-                                if (!activeFocus)
-                                    blurReconcile.restart()
-                                else
-                                    root.queueAnnounce(leafRoot.origin, cursorPosition)
-                            }
-                            onCursorPositionChanged: if (activeFocus)
+                            onActiveFocusChanged: if (activeFocus) {
+                                root.replyFocusTag = ""
+                                if (leafRoot.isImageBlock) {  // a click or a peer's edit put us here
+                                    Qt.callLater(leafRoot.focusAt, 0)  // not mid focus change
+                                    return
+                                }
                                 root.queueAnnounce(leafRoot.origin, cursorPosition)
+                                root.revealCaret(blockEditor)
+                            }
+                            onCursorPositionChanged: if (activeFocus) {
+                                root.queueAnnounce(leafRoot.origin, cursorPosition)
+                                root.revealCaret(blockEditor)
+                            }
 
                             onTextChanged: {
-                                if (leafRoot.applyingRemote || text === leafRoot.shadow || !d.backend)
+                                leafRoot.textRev++
+                                if (leafRoot.applyingRemote || !leafRoot.editorReady || !d.ready)
+                                    return
+                                if (root.echoAt === 0) root.echoAt = Date.now()
+                                var newText = leafRoot.plainText()
+                                if (newText === leafRoot.shadow)
                                     return
                                 var oldText = leafRoot.shadow
-                                var newText = text
-                                var prefix = 0
-                                var maxPrefix = Math.min(oldText.length, newText.length)
-                                while (prefix < maxPrefix && oldText[prefix] === newText[prefix])
-                                    prefix++
-                                var suffix = 0
-                                var maxSuffix = Math.min(oldText.length, newText.length) - prefix
-                                while (suffix < maxSuffix
-                                       && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix])
-                                    suffix++
-                                var removed = oldText.length - prefix - suffix
-                                var inserted = newText.substring(prefix, newText.length - suffix)
-                                if (leafRoot.splitPending) {
+                                var dd = KbText.diff(oldText, newText)
+                                var prefix = dd.pos
+                                var removed = dd.removed
+                                var inserted = dd.inserted
+                                // A minimal diff can't tell where a paste went: text
+                                // that repeats its surroundings (a table pasted over
+                                // itself, "ab" pasted after "a") comes back trimmed or
+                                // rotated. The selection at the shortcut anchors it.
+                                var pa = leafRoot.pasteArmed ? leafRoot.pasteAt : null
+                                if (pa && pa.len === oldText.length) {
+                                    var n = newText.length - (pa.len - (pa.end - pa.start))
+                                    if (n >= 0 && newText.substring(0, pa.start) === oldText.substring(0, pa.start)
+                                            && newText.substring(pa.start + n) === oldText.substring(pa.end)) {
+                                        prefix = pa.start
+                                        removed = pa.end - pa.start
+                                        inserted = newText.substr(pa.start, n)
+                                    }
+                                }
+                                leafRoot.pasteAt = null
+                                if (pendingKeys.src !== "") {
                                     if (removed === 0) {
                                         // typed while the split is in flight:
                                         // buffer for the new block, keep the
                                         // editor at its pre-split face.
-                                        leafRoot.splitBuffer += inserted
+                                        pendingKeys.keys += inserted
                                         leafRoot.applyingRemote = true
-                                        var c = cursorPosition - inserted.length
-                                        text = leafRoot.shadow
-                                        cursorPosition = Math.max(0, Math.min(c, length))
+                                        remove(prefix, prefix + inserted.length)
+                                        cursorPosition = Math.max(0, Math.min(prefix, length))
                                         leafRoot.applyingRemote = false
                                         return
                                     }
                                     // deletions can't buffer: flush in place.
-                                    splitTimeout.stop()
-                                    leafRoot.splitPending = false
-                                    inserted = leafRoot.splitBuffer + inserted
-                                    leafRoot.splitBuffer = ""
+                                    var held = root.flattenKeys(pendingKeys.keys)
+                                    pendingKeys.src = ""
+                                    pendingKeys.keys = ""
+                                    pendingTimeout.stop()
+                                    inserted = held + inserted
                                 }
+                                // A paste: rich content can carry formats and
+                                // objects the model doesn't have. Multi-line
+                                // text becomes markdown blocks (hub-side);
+                                // otherwise it lands as plain text.
+                                if (leafRoot.pasteArmed && inserted.length > 0) {
+                                    leafRoot.pasteArmed = false
+                                    var clean = inserted.replace(/\uFFFC/g, "")
+                                    var multi = clean.indexOf("\n") !== -1 && !leafRoot.isCodePanel
+                                    if (multi || clean !== inserted) {
+                                        leafRoot.applyingRemote = true
+                                        remove(prefix, prefix + inserted.length)
+                                        leafRoot.applyingRemote = false
+                                        leafRoot.shadow = leafRoot.plainText()
+                                        if (removed > 0) {
+                                            hub.applyBlockEdit(leafRoot.object, prefix, removed, "")
+                                        }
+                                        if (multi) {
+                                            hub.call("paste_markdown", { object: leafRoot.object, pos: prefix, md: clean })
+                                            return
+                                        }
+                                        leafRoot.localInsert(prefix, clean)
+                                        cursorPosition = prefix + clean.length
+                                        removed = 0
+                                        inserted = clean
+                                        newText = leafRoot.shadow
+                                        if (inserted === "")
+                                            return
+                                    }
+                                    leafRoot.forceRender = true
+                                }
+                                // Typed at a mark's edge, the editor gives the new
+                                // text the neighbour's format (italic, a comment's
+                                // highlight); the hub may not. The signature only
+                                // tracks marked spans, so it can't see that: force
+                                // the authority's face once the edit lands.
+                                if (inserted.length > 0 && leafRoot.atMarkEdge(prefix))
+                                    leafRoot.forceRender = true
                                 leafRoot.shadow = newText
-                                leafRoot.localEdits++
-                                leafRoot.pendingCaret = -1
-                                d.backend.applyBlockEdit(leafRoot.object, prefix, removed, inserted)
+                                hub.applyBlockEdit(leafRoot.object, prefix, removed, inserted)
                                 updateSlash()
                                 maybeInputRule(inserted)
                             }
 
                             function updateSlash() {
+                                var text = leafRoot.plainText()
                                 if (!slashMenu.visible) {
                                     // "/" opens the menu anywhere at a word
                                     // start — not just in an empty block.
@@ -2218,41 +4065,64 @@ Rectangle {
                                 }
                                 var q = text.substring(slashMenu.startPos + 1,
                                                        cursorPosition)
-                                if (q.indexOf(" ") !== -1 || q.indexOf("\n") !== -1) {
+                                // A space may be part of a label ("page link");
+                                // the menu closes on its own once nothing matches.
+                                if (q.indexOf("\n") !== -1 || q.indexOf("  ") !== -1
+                                        || q.charAt(0) === " ") {
                                     slashMenu.close()
                                     return
                                 }
                                 slashMenu.query = q
                             }
 
-                            // kb.js input rules: '- ' / '* ' / 'N. ' at
-                            // block start make a list item; $tex$ makes
-                            // inline math; $$tex$$ makes an equation block.
-                            // The typed delimiters tombstone; the mark
+                            // Input rules: '- ' / '* ' / 'N. ' at block start
+                            // make a list item; **b**, *i*, _i_, `c` and $tex$
+                            // mark their content; $$tex$$ makes an equation
+                            // block. The typed delimiters tombstone; the mark
                             // carries the meaning.
                             function maybeInputRule(inserted) {
-                                if (inserted === "$" && !leafRoot.isCodePanel) {
-                                    mathRule()
+                                var text = leafRoot.plainText()
+                                if (leafRoot.isCodePanel)
+                                    return
+                                if (inserted === "$") {
+                                    var p0 = cursorPosition - 1
+                                    if (p0 >= 1 && text[p0 - 1] === "$") mathRule()
+                                    else delimRule("$", "math")
+                                    return
+                                }
+                                if (inserted === "`") { delimRule("`", "code"); return }
+                                if (inserted === "_") { delimRule("_", "italic"); return }
+                                if (inserted === "*") {
+                                    var p1 = cursorPosition - 1
+                                    if (p1 >= 1 && text[p1 - 1] === "*") delimRule("**", "bold")
+                                    else delimRule("*", "italic")
                                     return
                                 }
                                 if (inserted !== " " || leafRoot.blockKind !== "")
                                     return
                                 var head = text.substring(0, cursorPosition)
+                                // "## " and deeper: one heading level here, as in a
+                                // markdown paste. "# " is already a heading.
+                                if (/^#{2,6} $/.test(head)) {
+                                    hub.applyBlockEdit(leafRoot.object, 0, head.length, "# ")
+                                    leafRoot.localRemove(0, head.length)
+                                    leafRoot.localInsert(0, "# ")
+                                    blockEditor.cursorPosition = 2
+                                    return
+                                }
                                 var kind = ""
                                 if (head === "- " || head === "* ") kind = "bullet"
                                 else if (/^\d{1,2}\. $/.test(head)) kind = "number"
                                 if (kind === "")
                                     return
-                                d.backend.applyBlockEdit(leafRoot.object, 0, head.length, "")
-                                leafRoot.shadow = text.substring(head.length)
-                                leafRoot.applyingRemote = true
-                                blockEditor.text = leafRoot.shadow
+                                hub.applyBlockEdit(leafRoot.object, 0, head.length, "")
+                                leafRoot.localRemove(0, head.length)
                                 blockEditor.cursorPosition = 0
-                                leafRoot.applyingRemote = false
-                                d.backend.setBlockKind(leafRoot.origin, kind)
+                                hub.setBlockKind(leafRoot.object, kind)
                             }
 
                             function mathRule() {
+                                var text = leafRoot.plainText()
                                 var p = cursorPosition - 1 // the typed $
                                 if (p < 1 || text[p] !== "$")
                                     return
@@ -2269,34 +4139,51 @@ Rectangle {
                                     content = text.substring(k + 2, p - 1)
                                     if (bad(content) || content.indexOf("$") !== -1)
                                         return
-                                    d.backend.markBlockRange(leafRoot.object, k + 2, p - 1,
+                                    hub.markBlockRange(leafRoot.object, k + 2, p - 1,
                                                              "eqblock", "on")
-                                    d.backend.applyBlockEdit(leafRoot.object, p - 1, 2, "")
-                                    d.backend.applyBlockEdit(leafRoot.object, k, 2, "")
+                                    hub.applyBlockEdit(leafRoot.object, p - 1, 2, "")
+                                    hub.applyBlockEdit(leafRoot.object, k, 2, "")
+                                    leafRoot.localRemove(p - 1, 2)
+                                    leafRoot.localRemove(k, 2)
                                     start = k
                                     len = 2
                                 } else {
-                                    // $content$ → inline math
-                                    var i2 = text.lastIndexOf("$", p - 1)
-                                    if (i2 === -1 || (i2 > 0 && text[i2 - 1] === "$"))
-                                        return
-                                    content = text.substring(i2 + 1, p)
-                                    if (bad(content))
-                                        return
-                                    d.backend.markBlockRange(leafRoot.object, i2 + 1, p,
-                                                             "math", "on")
-                                    d.backend.applyBlockEdit(leafRoot.object, p, 1, "")
-                                    d.backend.applyBlockEdit(leafRoot.object, i2, 1, "")
-                                    start = i2
-                                    len = 1
+                                    return
                                 }
-                                leafRoot.applyingRemote = true
-                                blockEditor.text = text.substring(0, start) + content
-                                                   + text.substring(p + 1)
-                                leafRoot.shadow = blockEditor.text
                                 blockEditor.cursorPosition = start + content.length
-                                leafRoot.applyingRemote = false
-                                leafRoot.localEdits++
+                            }
+
+                            // `d`content`d` just closed at the caret → `kind`
+                            // over content, delimiters removed. Like markdown:
+                            // no space inside either delimiter, the opener
+                            // not glued to a longer run of its character,
+                            // and `_` only at word boundaries.
+                            function delimRule(d, kind) {
+                                var text = leafRoot.plainText()
+                                var close = cursorPosition - d.length
+                                if (close < 1 || text.substring(close, cursorPosition) !== d)
+                                    return
+                                var ch = d[0]
+                                var open = text.lastIndexOf(d, close - 1)
+                                while (open > 0 && text[open - 1] === ch && d.length === 1)
+                                    open = text.lastIndexOf(d, open - 2)  // part of a ** run
+                                if (open < 0 || open + d.length >= close)
+                                    return
+                                if (text[open + d.length] === ch || text[close - 1] === ch)
+                                    return
+                                var content = text.substring(open + d.length, close)
+                                if (/^\s|\s$/.test(content) || /[\n\uFFFC]/.test(content))
+                                    return
+                                if (kind !== "math" && kind !== "code" && /[`$]/.test(content))
+                                    return  // a code or math span is still open
+                                if (ch === "_" && open > 0 && /\w/.test(text[open - 1]))
+                                    return  // snake_case
+                                hub.markBlockRange(leafRoot.object, open + d.length, close, kind, "on")
+                                hub.applyBlockEdit(leafRoot.object, close, d.length, "")
+                                hub.applyBlockEdit(leafRoot.object, open, d.length, "")
+                                leafRoot.localRemove(close, d.length)
+                                leafRoot.localRemove(open, d.length)
+                                blockEditor.cursorPosition = open + content.length
                             }
 
                             Keys.onReturnPressed: function(event) {
@@ -2319,16 +4206,22 @@ Rectangle {
                                     return
                                 }
                                 event.accepted = true
-                                if (leafRoot.splitPending)
-                                    return // one split at a time; swallow
-                                if (d.backend) {
-                                    leafRoot.splitPending = true
-                                    leafRoot.splitBuffer = ""
-                                    splitTimeout.restart()
-                                    d.backend.splitBlock(leafRoot.object, cursorPosition)
+                                if (pendingKeys.src !== "") {
+                                    pendingKeys.keys += "\n"  // replays after the one in flight
+                                    return
                                 }
+                                if (d.ready)
+                                    root.structural(leafRoot.object, "split_block",
+                                                    { object: leafRoot.object, caret: cursorPosition })
                             }
                             Keys.onPressed: function(event) {
+                                // A code panel's history holds our own restyle splices
+                                // (spliceCode): undoing one would delete text.
+                                if (leafRoot.isCodePanel && (event.matches(StandardKey.Undo)
+                                                             || event.matches(StandardKey.Redo))) {
+                                    event.accepted = true
+                                    return
+                                }
                                 if (slashMenu.visible && slashMenu.target === leafRoot) {
                                     if (event.key === Qt.Key_Down) {
                                         event.accepted = true
@@ -2351,42 +4244,45 @@ Rectangle {
                                 if ((event.modifiers & Qt.AltModifier)
                                         && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
                                     event.accepted = true
-                                    if (d.backend)
-                                        d.backend.moveBlock(leafRoot.object,
+                                    if (d.ready)
+                                        hub.moveBlock(leafRoot.object,
                                                             event.key === Qt.Key_Up ? -1 : 1)
                                     return
                                 }
-                                if (event.key === Qt.Key_Backspace && cursorPosition === 0
+                                if (event.key === Qt.Key_Backspace && pendingKeys.src !== ""
                                         && selectionStart === selectionEnd) {
                                     event.accepted = true
-                                    if (d.backend)
-                                        d.backend.joinBlock(leafRoot.object)
-                                } else if (event.key === Qt.Key_Up && cursorPosition === 0) {
+                                    pendingKeys.keys += "\b"  // replays after the split/join
+                                } else if (event.key === Qt.Key_Backspace && cursorPosition === 0
+                                        && selectionStart === selectionEnd) {
+                                    event.accepted = true
+                                    if (d.ready && !root.isFirstLeaf(leafRoot.object))
+                                        root.structural(leafRoot.object, "join_block", { object: leafRoot.object })
+                                } else if (event.key === Qt.Key_Up && selectionStart === selectionEnd && !leafRoot.modded(event)
+                                           && leafRoot.onEdgeLine(cursorPosition, false)) {
                                     event.accepted = root.focusNeighbor(leafRoot.object, -1, 1e9)
                                     if (!event.accepted && root.flatLeaves.length > 0
                                             && root.flatLeaves[0].obj === leafRoot.object) {
                                         titleField.forceActiveFocus()
                                         event.accepted = true
                                     }
-                                } else if (event.key === Qt.Key_Down && cursorPosition === length) {
+                                } else if (event.key === Qt.Key_Down && selectionStart === selectionEnd && !leafRoot.modded(event)
+                                           && leafRoot.onEdgeLine(cursorPosition, true)) {
                                     event.accepted = root.focusNeighbor(leafRoot.object, +1, 0)
                                 } else if (event.key === Qt.Key_Left && cursorPosition === 0
-                                           && selectionStart === selectionEnd) {
+                                           && selectionStart === selectionEnd && !leafRoot.modded(event)) {
                                     event.accepted = root.focusNeighbor(leafRoot.object, -1, 1e9)
                                 } else if (event.key === Qt.Key_Right && cursorPosition === length
-                                           && selectionStart === selectionEnd) {
+                                           && selectionStart === selectionEnd && !leafRoot.modded(event)) {
                                     event.accepted = root.focusNeighbor(leafRoot.object, +1, 0)
                                 } else if (event.key === Qt.Key_V
                                            && (event.modifiers & Qt.ControlModifier)) {
-                                    // Multi-line clipboard text pastes as
-                                    // parsed markdown blocks; single-line
-                                    // falls through to the plain paste.
-                                    var clip = KbClipboard.text()
-                                    if (clip.indexOf("\n") !== -1 && d.backend) {
-                                        event.accepted = true
-                                        d.backend.pasteMarkdown(leafRoot.object,
-                                                                cursorPosition, clip)
-                                    }
+                                    // The editor pastes; onTextChanged sees the
+                                    // insertion and routes it (QML has no
+                                    // clipboard API of its own).
+                                    leafRoot.pasteArmed = true
+                                    leafRoot.pasteAt = { start: selectionStart, end: selectionEnd,
+                                                         len: leafRoot.shadow.length }
                                 } else if (event.key === Qt.Key_B
                                            && (event.modifiers & Qt.ControlModifier)
                                            && selectionStart !== selectionEnd) {
@@ -2406,9 +4302,11 @@ Rectangle {
                                            && (event.modifiers & Qt.ControlModifier)
                                            && selectionStart !== selectionEnd) {
                                     event.accepted = true
-                                    if (d.backend)
-                                        d.backend.addComment(leafRoot.object,
-                                                             selectionStart, selectionEnd)
+                                    if (d.ready) {
+                                        var cs = selectionStart, ce = selectionEnd  // before focus moves
+                                        root.armCommentFocus()
+                                        hub.addComment(leafRoot.object, cs, ce)
+                                    }
                                 }
                             }
                         }
@@ -2424,10 +4322,16 @@ Rectangle {
                             visible: !blockEditor.activeFocus
                                      && leafRoot.hasEqblock && !!hit
                             anchors.horizontalCenter: parent.horizontalCenter
-                            y: 6
+                            y: 7
                             source: hit ? hit.url : ""
-                            width: hit ? hit.w : 0
-                            height: hit ? hit.h : 0
+                            // Wider than the column: scale down to fit rather
+                            // than spill over the sidebar and off the right.
+                            readonly property real fit: hit && hit.w > parent.width && parent.width > 0
+                                                        ? parent.width / hit.w : 1
+                            width: hit ? hit.w * fit : 0
+                            height: hit ? hit.h * fit : 0
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true; mipmap: true
                             // The editor's raw text is left-aligned while
                             // this face is centered, so clicks on the
                             // RENDERED equation (and only it) would miss
@@ -2448,23 +4352,6 @@ Rectangle {
                         // the block's single face in view AND edit.
                         FontMetrics { id: edFm; font: blockEditor.font }
 
-                        SpanHighlighter {
-                            id: spanHl
-                            document: blockEditor.textDocument
-                            caret: blockEditor.activeFocus
-                                   ? blockEditor.cursorPosition : -1
-                            codeInk: root.th.codeInk
-                            codeBlockInk: root.th.codeBlockInk
-                            mathInk: root.th.math
-                            kwInk: root.th.kw
-                            strInk: root.th.str
-                            cmtInk: root.th.cmt
-                            numInk: root.th.num
-                            language: leafRoot.blockKind.indexOf("lang:") === 0
-                                      ? leafRoot.blockKind.substring(5) : ""
-                            spansJson: leafRoot.spanFeed
-                            embedsJson: leafRoot.embedFeed
-                        }
                         FontMetrics { id: chipFm; font.family: root.proseFont; font.pixelSize: 12 }
 
                         // Inline math: the highlighter conceals a span the
@@ -2532,67 +4419,80 @@ Rectangle {
                                 x: modelData.x + 1
                                 y: modelData.y + modelData.h / 2 - height / 2
                                 width: modelData.w - 2
-                                height: 17
-                                radius: 8.5
-                                color: pageChipArea.containsMouse ? root.th.hover
-                                                                  : root.th.card
-                                border.color: pageChipArea.containsMouse
-                                              ? root.th.sel : root.th.border
+                                height: 20
+                                radius: 4
+                                color: pageChipArea.containsMouse ? Qt.darker(root.th.accentSoft, root.light ? 1.04 : 0.85)
+                                                                  : root.th.accentSoft
                                 Label {
                                     anchors.centerIn: parent
                                     text: parent.modelData.label
-                                    color: root.th.math
+                                    color: root.th.accent
                                     font.family: root.proseFont
                                     font.pixelSize: 12
+                                    font.weight: Font.Medium
                                 }
                                 MouseArea {
                                     id: pageChipArea
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (d.backend)
-                                                   d.backend.openPage(parent.modelData.target)
+                                    onClicked: if (d.ready)
+                                                   hub.openPage(parent.modelData.target)
                                 }
                             }
                         }
 
-                        // Remote carets: where each live peer is editing.
+                        // Remote carets: where each live peer is editing. The name
+                        // pops up when they move, then gets out of the way.
                         Repeater {
                             model: root.presence.filter(function(p) {
                                 return p.block === leafRoot.origin
                                        && p.page === root.currentPage
                             })
                             delegate: Item {
+                                id: pc
                                 required property var modelData
                                 readonly property var r:
-                                    (blockEditor.text, blockEditor.width,
-                                     spanHl.revision,
+                                    (leafRoot.textRev, blockEditor.width,
+                                     leafRoot.renderRev,
                                      blockEditor.positionToRectangle(
                                          Math.min(modelData.caret || 0,
                                                   blockEditor.length)))
+                                readonly property string who: modelData.name || "peer"
+                                readonly property color tint: root.peerCaretTint(who)
+                                x: blockEditor.x + r.x - 1
+                                y: blockEditor.y + r.y
+                                width: 2; height: r.height
+                                z: 6
+                                onXChanged: wake()
+                                onYChanged: wake()
+                                Component.onCompleted: wake()
+                                function wake() { tagAnim.restart() }
+                                Rectangle { width: 2; height: parent.height; radius: 1; color: pc.tint }
+                                Rectangle { x: -2; y: -3; width: 6; height: 6; radius: 3; color: pc.tint }
                                 Rectangle {
-                                    x: parent.r.x
-                                    y: parent.r.y
-                                    width: 2
-                                    height: parent.r.height
-                                    color: parent.modelData.color || root.th.green
-                                    opacity: 0.85
+                                    id: tag
+                                    readonly property bool flip: pc.x + width > blockEditor.width
+                                    x: flip ? -width + 4 : -2
+                                    y: -height - 3
+                                    width: tagText.implicitWidth + 10; height: 16; radius: 4
+                                    color: root.peerTint(pc.who)
+                                    opacity: 0; visible: opacity > 0
+                                    transformOrigin: flip ? Item.BottomRight : Item.BottomLeft
+                                    Text { id: tagText; anchors.centerIn: parent; text: pc.who
+                                           color: "#ffffff"; font.pixelSize: 10; font.weight: Font.Medium }
                                 }
-                                Rectangle {
-                                    x: parent.r.x
-                                    y: parent.r.y - 11
-                                    implicitWidth: peerName.implicitWidth + 6
-                                    implicitHeight: 11
-                                    radius: 2
-                                    color: parent.modelData.color || root.th.green
-                                    Text {
-                                        id: peerName
-                                        anchors.centerIn: parent
-                                        text: parent.parent.modelData.name || "peer"
-                                        font.pixelSize: 8
-                                        color: "#ffffff"
+                                SequentialAnimation {
+                                    id: tagAnim
+                                    ParallelAnimation {
+                                        NumberAnimation { target: tag; property: "opacity"; to: 1; duration: 100 }
+                                        NumberAnimation { target: tag; property: "scale"; from: 0.8; to: 1
+                                                          duration: 180; easing.type: Easing.OutBack }
                                     }
+                                    PauseAnimation { duration: 1600 }
+                                    NumberAnimation { target: tag; property: "opacity"; to: 0; duration: 300 }
                                 }
+                                HoverHandler { margin: 4; onHoveredChanged: if (hovered) pc.wake() }
                             }
                         }
 
@@ -2609,11 +4509,16 @@ Rectangle {
                                                     parent.width - implicitWidth))
                             y: anchorRect.y - implicitHeight - 4
                             z: 10
-                            radius: 5
+                            radius: 8
                             implicitWidth: selRow.implicitWidth + 8
-                            implicitHeight: 24
-                            color: root.th.card
+                            implicitHeight: 34
+                            color: root.th.bg
                             border.color: root.th.border
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
+                                radius: parent.radius + 1; z: -1
+                                color: "#000000"; opacity: root.light ? 0.06 : 0.3
+                            }
                             Row {
                                 id: selRow
                                 anchors.centerIn: parent
@@ -2622,22 +4527,29 @@ Rectangle {
                                     model: [
                                         { t: "B",  kind: "bold" },
                                         { t: "I",  kind: "italic" },
-                                        { t: "<>", kind: "code" },
+                                        { t: "</>", kind: "code" },
                                         { t: "∑",  kind: "math" },
-                                        { t: "✎",  kind: "comment" },
+                                        { t: "", kind: "comment" },
                                     ]
                                     delegate: Rectangle {
                                         required property var modelData
-                                        width: 26; height: 20; radius: 4
+                                        width: 28; height: 26; radius: 6
                                         color: selBtnArea.containsMouse ? root.th.hover
                                                                         : "transparent"
                                         Label {
                                             anchors.centerIn: parent
                                             text: parent.modelData.t
                                             color: root.th.textMid
-                                            font.pixelSize: 11
+                                            font.family: parent.modelData.kind === "code" ? "Menlo" : root.proseFont
+                                            font.pixelSize: parent.modelData.kind === "code" ? 11 : 14
                                             font.bold: parent.modelData.t === "B"
                                             font.italic: parent.modelData.t === "I"
+                                            visible: parent.modelData.kind !== "comment"
+                                        }
+                                        Bubble {
+                                            anchors.centerIn: parent
+                                            visible: parent.modelData.kind === "comment"
+                                            tint: root.th.textMid
                                         }
                                         MouseArea {
                                             id: selBtnArea
@@ -2646,11 +4558,11 @@ Rectangle {
                                             onClicked: {
                                                 var k = parent.modelData.kind
                                                 if (k === "comment") {
-                                                    if (d.backend)
-                                                        d.backend.addComment(
-                                                            leafRoot.object,
-                                                            blockEditor.selectionStart,
-                                                            blockEditor.selectionEnd)
+                                                    if (d.ready) {
+                                                        var cs = blockEditor.selectionStart, ce = blockEditor.selectionEnd
+                                                        root.armCommentFocus()
+                                                        hub.addComment(leafRoot.object, cs, ce)
+                                                    }
                                                 } else {
                                                     leafRoot.toggleMark(k)
                                                 }
@@ -2664,12 +4576,15 @@ Rectangle {
                         // Language selector chip on code panels.
                         Rectangle {
                             visible: leafRoot.isCodePanel && !leafRoot.hasEqblock
+                            opacity: leafHover.hovered || blockEditor.activeFocus || langMenu.visible ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
                             anchors.top: parent.top
                             anchors.right: parent.right
-                            anchors.margins: 4
-                            implicitHeight: 16
+                            anchors.topMargin: 8
+                            anchors.rightMargin: 10
+                            implicitHeight: 18
                             implicitWidth: langLabel.implicitWidth + 12
-                            radius: 8
+                            radius: 4
                             z: 5
                             color: langChipArea.containsMouse ? root.th.hover
                                                               : "transparent"
@@ -2678,10 +4593,10 @@ Rectangle {
                             Label {
                                 id: langLabel
                                 anchors.centerIn: parent
-                                text: spanHl.language !== "" ? spanHl.language : "plain"
-                                color: root.th.dimmer
+                                text: leafRoot.language !== "" ? leafRoot.language : "plain"
+                                color: root.th.dim
                                 font.family: "Menlo"
-                                font.pixelSize: 9
+                                font.pixelSize: 10
                             }
                             MouseArea {
                                 id: langChipArea
@@ -2698,18 +4613,20 @@ Rectangle {
                 // Embedded objects (kb.js renderEmbed).
                 Column {
                     id: embedStrip
-                    x: 22
+                    x: 0
                     width: parent.width - x
                     spacing: 4
 
                     Repeater {
                         // Page links render INLINE (chip over the concealed
                         // atom); everything else keeps the strip.
-                        model: leafRoot.embedsParsed.filter(function(e) {
-                            return e.kind !== "page"
-                        })
+                        // A count, not the array: each push is a fresh array,
+                        // which would recreate every embed (and the table cell
+                        // being edited) on every keystroke's echo.
+                        model: leafRoot.stripEmbeds.length
                         delegate: Loader {
-                            required property var modelData
+                            required property int index
+                            readonly property var modelData: leafRoot.stripEmbeds[index] || ({ kind: "chip", payload: "" })
                             sourceComponent: modelData.kind === "image" ? imageEmbed
                                            : modelData.kind === "pending" ? pendingEmbed
                                            : modelData.kind === "page" ? pageEmbed
@@ -2741,41 +4658,46 @@ Rectangle {
                                 width: Math.min(implicitWidth, embedStrip.width - 8)
                                 asynchronous: true
                                 Component.onCompleted: {
-                                    if (!root.imageCache[payload] && d.backend)
-                                        d.backend.requestImage(payload)
+                                    if (!root.imageCache[payload] && d.ready)
+                                        hub.requestImage(payload)
                                 }
                             }
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: if (leafRoot.isImageBlock) leafRoot.forceActiveFocus()
+                                onClicked: if (leafRoot.isImageBlock) leafRoot.focusAt(0)
                             }
                         }
                     }
                     Component {
                         id: pendingEmbed
                         Rectangle {
-                            width: 180; height: 60; radius: 6
-                            color: root.th.card; border.color: root.th.border
-                            Label {
+                            width: 180; height: 60; radius: 8
+                            color: root.th.card
+                            Row {
                                 anchors.centerIn: parent
-                                text: "⧗ fetching…"
-                                color: root.th.dim; font.family: "Menlo"; font.pixelSize: 11
-                            }
-                            Timer {
-                                interval: 1500; repeat: true; running: true
-                                onTriggered: if (d.backend) d.backend.requestImage(payload)
+                                spacing: 8
+                                Beads { running: true; anchors.verticalCenter: parent.verticalCenter }
+                                Label { text: "fetching…"; color: root.th.dim; font.pixelSize: 12
+                                        font.family: root.proseFont; anchors.verticalCenter: parent.verticalCenter }
                             }
                         }
                     }
                     Component {
                         id: pageEmbed
-                        KbTool {
-                            text: "📄 " + (embedData.title || "page")
-                            tint: root.th.math
-                            font.pixelSize: 12
-                            font.letterSpacing: 0
-                            font.family: "Helvetica"
-                            onClicked: if (d.backend) d.backend.openPage(payload)
+                        Rectangle {
+                            width: pageEmbedLabel.implicitWidth + 16; height: 24; radius: 4
+                            color: pageEmbedArea.containsMouse ? Qt.darker(root.th.accentSoft, root.light ? 1.04 : 0.85)
+                                                               : root.th.accentSoft
+                            Label {
+                                id: pageEmbedLabel
+                                anchors.centerIn: parent
+                                text: (embedData.title || "untitled") + "  →"
+                                color: root.th.accent
+                                font.family: root.proseFont; font.pixelSize: 13; font.weight: Font.Medium
+                            }
+                            MouseArea { id: pageEmbedArea; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: hub.openPage(payload) }
                         }
                     }
                     Component {
@@ -2787,53 +4709,179 @@ Rectangle {
                     }
                     Component {
                         id: tableEmbed
-                        Column {
-                            spacing: 2
-                            Repeater {
-                                model: embedData.rows
-                                Row {
-                                    required property var modelData
-                                    spacing: 2
+                        // One hairline grid: an outer rounded rule, single inner
+                        // lines, the first row as a quiet header. Add row / column
+                        // strips appear on hover.
+                        Item {
+                            id: tbl
+                            readonly property int nRows: embedData.rows ? embedData.rows.length : 0
+                            readonly property int nCols: nRows > 0 && embedData.rows[0] ? embedData.rows[0].length : 0
+                            // Columns share the width by content: each gets at
+                            // least its longest word, then the rest goes where
+                            // the text is longest. Equal columns broke words
+                            // mid-word next to a near-empty "Year".
+                            readonly property var colWs: {
+                                var avail = embedStrip.width - 1, pad = 22
+                                var n = nCols, mins = [], maxs = [], i, r
+                                if (n === 0 || avail <= 0) return []
+                                for (i = 0; i < n; i++) { mins.push(48); maxs.push(48) }
+                                for (r = 0; r < nRows; r++) {
+                                    var row = embedData.rows[r] || []
+                                    for (i = 0; i < n && i < row.length; i++) {
+                                        var t = (row[i] && row[i].text) || ""
+                                        maxs[i] = Math.max(maxs[i], cellFm.advanceWidth(t) + pad)
+                                        var words = t.split(/\s+/)
+                                        for (var w = 0; w < words.length; w++)
+                                            mins[i] = Math.max(mins[i], cellFm.advanceWidth(words[w]) + pad)
+                                    }
+                                }
+                                var sum = function(a) { var s = 0; for (var k = 0; k < a.length; k++) s += a[k]; return s }
+                                var out = []
+                                if (sum(maxs) <= avail) {
+                                    var g = avail / sum(maxs)
+                                    for (i = 0; i < n; i++) out.push(maxs[i] * g)
+                                } else if (sum(mins) >= avail) {
+                                    var sh = avail / sum(mins)
+                                    for (i = 0; i < n; i++) out.push(mins[i] * sh)
+                                } else {
+                                    var spare = avail - sum(mins), want = sum(maxs) - sum(mins)
+                                    for (i = 0; i < n; i++) out.push(mins[i] + spare * (maxs[i] - mins[i]) / want)
+                                }
+                                for (i = 0; i < n; i++) out[i] = Math.floor(out[i])
+                                return out
+                            }
+                            function colW(i) { return colWs[i] || 0 }
+                            readonly property real gridW: { var s = 0; for (var k = 0; k < colWs.length; k++) s += colWs[k]; return s }
+                            FontMetrics { id: cellFm; font.family: root.proseFont; font.pixelSize: 14; font.weight: Font.Medium }
+                            width: gridW + 1
+                            implicitWidth: width
+                            implicitHeight: grid.height + 24
+                            HoverHandler { id: tblHover }
+                            Rectangle {
+                                id: grid
+                                width: tbl.gridW + 1
+                                height: gridCol.height + 1
+                                radius: 4
+                                color: "transparent"
+                                border.color: root.th.border
+                                clip: true
+                                Column {
+                                    id: gridCol
+                                    x: 0; y: 0
                                     Repeater {
-                                        model: modelData
-                                        TextField {
-                                            required property var modelData
-                                            width: 140
-                                            text: modelData.text
-                                            font.pixelSize: 12
-                                            color: root.th.text
-                                            background: Rectangle {
-                                                color: root.th.card; border.color: root.th.border
+                                        model: tbl.nRows
+                                        Row {
+                                            id: tableRow
+                                            required property int index
+                                            readonly property var cells: (embedData.rows && embedData.rows[index]) || []
+                                            // Every cell in a row is as tall as its tallest
+                                            // (wrapped) cell, so the grid lines stay straight.
+                                            property real rowH: 34
+                                            function relayout() {
+                                                var h = 34
+                                                for (var i = 0; i < children.length; i++)
+                                                    if (children[i].naturalH !== undefined)
+                                                        h = Math.max(h, children[i].naturalH)
+                                                rowH = h
                                             }
-                                            onEditingFinished: {
-                                                var oldT = modelData.text
-                                                if (text === oldT || !d.backend)
-                                                    return
-                                                var p = 0
-                                                var maxP = Math.min(oldT.length, text.length)
-                                                while (p < maxP && oldT[p] === text[p]) p++
-                                                var s = 0
-                                                var maxS = Math.min(oldT.length, text.length) - p
-                                                while (s < maxS && oldT[oldT.length-1-s] === text[text.length-1-s]) s++
-                                                d.backend.applyBlockEdit(
-                                                    modelData.obj, p,
-                                                    oldT.length - p - s,
-                                                    text.substring(p, text.length - s))
+                                            Repeater {
+                                                model: tableRow.cells.length
+                                                TextArea {
+                                                    id: cellField
+                                                    required property int index
+                                                    readonly property var cell: tableRow.cells[index] || ({ obj: "", text: "" })
+                                                    // The text this cell's edit diffs from: the
+                                                    // hub's, as of the last commit.
+                                                    property string base: ""
+                                                    readonly property real naturalH: Math.ceil(contentHeight) + topPadding + bottomPadding
+                                                    onNaturalHChanged: tableRow.relayout()
+                                                    width: tbl.colW(index)
+                                                    height: tableRow.rowH
+                                                    wrapMode: TextEdit.Wrap
+                                                    leftPadding: 10; rightPadding: 10; topPadding: 8; bottomPadding: 8
+                                                    verticalAlignment: TextEdit.AlignVCenter
+                                                    font.family: root.proseFont
+                                                    font.pixelSize: 14
+                                                    font.weight: tableRow.index === 0 ? Font.Medium : Font.Normal
+                                                    color: root.th.text
+                                                    selectionColor: root.th.sel
+                                                    selectedTextColor: root.th.text
+                                                    background: Rectangle {
+                                                        color: tableRow.index === 0 ? root.th.panel : "transparent"
+                                                        Rectangle { anchors.right: parent.right; width: 1; height: parent.height
+                                                                    color: root.th.border
+                                                                    visible: cellField.index < tableRow.cells.length - 1 }
+                                                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1
+                                                                    color: root.th.border
+                                                                    visible: tableRow.index < tbl.nRows - 1 }
+                                                        Rectangle { anchors.fill: parent; color: "transparent"
+                                                                    border.color: root.th.accent; border.width: 1.5
+                                                                    visible: cellField.activeFocus }
+                                                    }
+                                                    function sync() {
+                                                        if (activeFocus)
+                                                            return  // never under the typist
+                                                        base = cell.text
+                                                        text = cell.text
+                                                    }
+                                                    // Commits as you type (debounced), on leaving the
+                                                    // cell, and when the cell is torn down — adding a
+                                                    // row rebuilds the grid under a focused cell.
+                                                    function commit() {
+                                                        cellCommit.stop()
+                                                        if (text === base || !d.ready || cell.obj === "")
+                                                            return
+                                                        var dd = KbText.diff(base, text)
+                                                        hub.applyBlockEdit(cell.obj, dd.pos, dd.removed, dd.inserted)
+                                                        base = text
+                                                    }
+                                                    Timer { id: cellCommit; interval: 250; onTriggered: cellField.commit() }
+                                                    onTextChanged: if (activeFocus) cellCommit.restart()
+                                                    onCellChanged: sync()
+                                                    Component.onCompleted: { sync(); tableRow.relayout() }
+                                                    Component.onDestruction: commit()
+                                                    onActiveFocusChanged: if (!activeFocus) { commit(); Qt.callLater(sync) }
+                                                    // A cell is one line of meaning: Enter commits
+                                                    // instead of breaking the line.
+                                                    Keys.onReturnPressed: function(event) { event.accepted = true; commit() }
+                                                    Keys.onEnterPressed: function(event) { event.accepted = true; commit() }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                            Row {
-                                spacing: 6
-                                KbTool {
-                                    text: "+ ROW"
-                                    onClicked: if (d.backend) d.backend.tableAddRow(payload)
-                                }
-                                KbTool {
-                                    text: "+ COL"
-                                    onClicked: if (d.backend) d.backend.tableAddCol(payload)
-                                }
+                            // + row: a strip under the table
+                            Rectangle {
+                                objectName: "tableAddRow"
+                                y: grid.height + 4
+                                width: grid.width; height: 18; radius: 4
+                                color: addRowArea.containsMouse ? root.th.hover : "transparent"
+                                opacity: tblHover.hovered ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 120 } }
+                                Label { anchors.centerIn: parent; text: "+"; color: root.th.dim; font.pixelSize: 14 }
+                                MouseArea { id: addRowArea; anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: hub.tableAddRow(payload) }
+                                ToolTip.visible: addRowArea.containsMouse
+                                ToolTip.delay: 600
+                                ToolTip.text: "add a row"
+                            }
+                            // + column: a strip on the right
+                            Rectangle {
+                                objectName: "tableAddCol"
+                                x: grid.width + 4
+                                width: 18; height: grid.height; radius: 4
+                                color: addColArea.containsMouse ? root.th.hover : "transparent"
+                                opacity: tblHover.hovered ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 120 } }
+                                Label { anchors.centerIn: parent; text: "+"; color: root.th.dim; font.pixelSize: 14 }
+                                MouseArea { id: addColArea; anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: hub.tableAddCol(payload) }
+                                ToolTip.visible: addColArea.containsMouse
+                                ToolTip.delay: 600
+                                ToolTip.text: "add a column"
                             }
                         }
                     }
@@ -2842,20 +4890,137 @@ Rectangle {
         }
     }
 
+    // ── toasts and faults ─────────────────────────────────────────────────
+    // A pill toast bottom-left of the page: peers arriving, connectivity.
+    Rectangle {
+        id: toast
+        objectName: "toast"
+        x: 236
+        y: parent.height - height - 16
+        z: 900
+        property color tint: root.th.accent
+        property string message: ""
+        function show(msg, c) { message = msg; tint = c || root.th.accent; toastAnim.restart() }
+        width: toastRow.implicitWidth + 24; height: 32; radius: 16
+        color: root.th.card; border.color: root.th.border
+        opacity: 0; visible: opacity > 0
+        transform: Translate { id: toastLift; y: 6 }
+        Row {
+            id: toastRow
+            anchors.centerIn: parent; spacing: 8
+            Rectangle { width: 8; height: 8; radius: 4; color: toast.tint
+                        anchors.verticalCenter: parent.verticalCenter }
+            Text { text: toast.message; color: root.th.textMid; font.pixelSize: 12
+                   font.family: root.proseFont }
+        }
+        SequentialAnimation {
+            id: toastAnim
+            ParallelAnimation {
+                NumberAnimation { target: toast; property: "opacity"; to: 1; duration: 160 }
+                NumberAnimation { target: toastLift; property: "y"; from: 6; to: 0
+                                  duration: 220; easing.type: Easing.OutBack }
+            }
+            PauseAnimation { duration: 2400 }
+            NumberAnimation { target: toast; property: "opacity"; to: 0; duration: 260 }
+        }
+    }
+    // Connectivity comes and goes and the app is fine with it: say so once
+    // per outage, and say when it's back.
+    property string lastHubStatus: ""
+    property bool toldUnreachable: false
+    onHubStatusChanged: {
+        if (hubStatus === "online" && lastHubStatus === "offline" && joinedSpace !== "")
+            toast.show("back online — all caught up", th.accent4)
+        if (hubStatus === "online") toldUnreachable = false
+        lastHubStatus = hubStatus
+    }
+    function reportError(message) {
+        if (/reach|deliver|connect|route|network|timed? ?out/i.test(message)) {
+            // Offline by choice: the pill already says so.
+            if (d.backend && d.backend.offline) return
+            if (!toldUnreachable) {
+                toldUnreachable = true
+                toast.show("can't reach peers — retrying", th.amber)
+            }
+            return
+        }
+        errorBar.show(message)
+    }
+
+    // Real faults: a soft red pill you can dismiss.
     Rectangle {
         id: errorBar
+        objectName: "errorBar"
         visible: false
+        z: 901
         anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: errorLabel.implicitHeight + 16
+        anchors.bottomMargin: 16
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 48, errorRow.implicitWidth + 28)
+        height: Math.max(34, errorLabel.implicitHeight + 14)
+        radius: 17
         color: root.th.redBg
         function show(message) { errorLabel.text = message; visible = true; errorTimer.restart() }
-        Label {
-            id: errorLabel
-            anchors.centerIn: parent
-            color: root.th.redText; font.family: "Menlo"; font.pixelSize: 12
+        Row {
+            id: errorRow
+            anchors.verticalCenter: parent.verticalCenter
+            x: 16
+            spacing: 10
+            Label {
+                id: errorLabel
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, errorBar.parent.width - 120)
+                wrapMode: Text.Wrap
+                color: root.th.redText; font.family: root.proseFont; font.pixelSize: 13
+            }
+            Label {
+                text: "×"
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.th.redText; font.pixelSize: 16
+                MouseArea { anchors.fill: parent; anchors.margins: -6
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: errorBar.visible = false }
+            }
         }
         Timer { id: errorTimer; interval: 6000; onTriggered: errorBar.visible = false }
+    }
+
+    // Deleting a page asks first, by name.
+    Popup {
+        id: deleteConfirm
+        objectName: "deleteConfirm"
+        property string obj: ""
+        property string title: ""
+        function ask(o, t) { obj = o; title = t; open() }
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        padding: 20
+        background: Rectangle { color: root.th.bg; radius: 8; border.color: root.th.border }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.light ? 0.12 : 0.4) }
+        contentItem: ColumnLayout {
+            spacing: 16
+            Label {
+                text: "delete “" + deleteConfirm.title + "”? its sub-pages go too."
+                color: root.th.text
+                font.family: root.proseFont
+                font.pixelSize: 14
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                KbTool { text: "keep"; onClicked: deleteConfirm.close() }
+                KbTool {
+                    objectName: "confirmDelete"
+                    text: "delete"
+                    tint: root.th.red
+                    onClicked: {
+                        deleteConfirm.close()
+                        hub.openPage(deleteConfirm.obj)
+                        hub.deletePage()
+                    }
+                }
+            }
+        }
     }
 }
