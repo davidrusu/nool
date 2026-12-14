@@ -24,8 +24,8 @@ extern gvplugin_library_t gvplugin_core_LTX_library;
 namespace hwui {
 namespace {
 
-namespace hw = ::hashweb;
-namespace ui = ::hashweb_ui;
+namespace hw = ::nool;
+namespace ui = ::nool_view;
 
 lt_symlist_t kBuiltins[] = {
     {"gvplugin_dot_layout_LTX_library", &gvplugin_dot_layout_LTX_library},

@@ -1,6 +1,6 @@
 #include "hub.hpp"
 
-#include "hashweb_module_schema.hpp"
+#include "nool_module_schema.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -59,7 +59,7 @@ void HubLink::close() noexcept {
 
 ::logos::sdk::Result<HubClient> HubLink::client() {
     std::lock_guard<std::mutex> lock(mu_);
-    if (closed_) return unexpected(Failure(ErrorCode::NotReady, "hashweb_ui_backend is stopping"));
+    if (closed_) return unexpected(Failure(ErrorCode::NotReady, "nool_backend is stopping"));
     if (route_ && alive_ && alive_->load(std::memory_order_acquire)) return HubClient(*route_);
     return open_locked(true);
 }
@@ -69,7 +69,7 @@ void HubLink::refresh_if_due() {
     if (closed_ || !route_ || !refresh_at_ || std::chrono::steady_clock::now() < *refresh_at_) return;
     if (!alive_ || !alive_->load(std::memory_order_acquire)) return;  // lost: the worker reopens
     if (auto c = open_locked(false); !c) {
-        std::fprintf(stderr, "hashweb_ui_backend: refreshing the route to hashweb_module: %s\n",
+        std::fprintf(stderr, "nool_backend: refreshing the route to nool_module: %s\n",
                      c.error().message.value_or("failed").c_str());
         refresh_at_ = std::chrono::steady_clock::now() + kRefreshRetry;
     }
@@ -84,9 +84,9 @@ std::optional<HubClient> HubLink::client_if_open() {
 ::logos::sdk::Result<HubClient> HubLink::open_locked(bool announce) {
     ::logos::sdk::RouteRequest req;
     req.cardinality = ::logos::sdk::RouteCardinality::Single;
-    req.contract_root = ::logos::sdk::gen::doc_hashweb::document.root;
-    req.schema_cbor.assign(hashweb_ui_schemas::kHashwebModuleSchemaCbor.begin(),
-                           hashweb_ui_schemas::kHashwebModuleSchemaCbor.end());
+    req.contract_root = ::logos::sdk::gen::doc_nool::document.root;
+    req.schema_cbor.assign(nool_schemas::kNoolModuleSchemaCbor.begin(),
+                           nool_schemas::kNoolModuleSchemaCbor.end());
     auto alive = std::make_shared<std::atomic<bool>>(true);
     const std::uint64_t gen = current_->load(std::memory_order_acquire) + 1;
     auto opened = set_.open_route(req, [alive, gen, current = current_, lost = sink_.on_lost](ErrorCode) {
@@ -106,19 +106,19 @@ std::optional<HubClient> HubLink::client_if_open() {
             o.route->release();
         }
     }
-    if (!chosen) return unexpected(Failure(ErrorCode::NotReady, "no hashweb_module provider available"));
+    if (!chosen) return unexpected(Failure(ErrorCode::NotReady, "no nool_module provider available"));
 
     // Subscriptions end with the route; a failed one leaves the session to its periodic
     // refresh rather than refusing the route.
     HubClient c(*chosen);
     std::vector<::logos::sdk::Subscription> subs;
-    if (auto s = c.subscribe_frame_event([sink = sink_.on_frame](const ::hashweb::Frame_event& ev) {
+    if (auto s = c.subscribe_frame_event([sink = sink_.on_frame](const ::nool::Frame_event& ev) {
             if (sink) sink(ev);
         })) {
         subs.push_back(std::move(*s));
     }
     if (auto s = c.subscribe_network_state_changed_event(
-            [sink = sink_.on_network](const ::hashweb::Network_state_changed_event& ev) {
+            [sink = sink_.on_network](const ::nool::Network_state_changed_event& ev) {
                 if (sink) sink(ev);
             })) {
         subs.push_back(std::move(*s));

@@ -101,7 +101,7 @@ Item {
     }
     property var dagSample: null
 
-    Loader { id: view; anchors.fill: parent; source: "../../src/qml/HashwebView.qml" }
+    Loader { id: view; anchors.fill: parent; source: "../../src/qml/NoolView.qml" }
 
     TestCase {
         name: "shots"

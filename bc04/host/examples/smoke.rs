@@ -1,6 +1,6 @@
 //! Drives the real hub + backend through nool-host, with no Qt: delivery is a loopback.
 //!
-//! cargo run --example smoke -- <libhashweb_module.dylib> <libhashweb_ui_backend.dylib> <state dir>
+//! cargo run --example smoke -- <libnool_module.dylib> <libnool_backend.dylib> <state dir>
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};

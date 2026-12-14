@@ -1,6 +1,6 @@
-// hashweb_ui_backend: the backend of Nool, the HashWeb notes app for Basecamp (contracts/hashweb_ui_backend.cddl).
+// nool_backend: the backend of Nool, the HashWeb notes app for Basecamp (contracts/nool_backend.cddl).
 //
-// The hub (hashweb_module) owns the documents and every kb gesture; this module holds the view's
+// The hub (nool_module) owns the documents and every kb gesture; this module holds the view's
 // session: the open space and page, the view state and its change events, the page list
 // (snapshot + deltas), presence, and image uploads. Gestures forward to the hub's kb family,
 // then re-read the page so the view's state and the caret move together.
@@ -14,7 +14,7 @@
 //   worker thread, which also runs the presence heartbeat.
 
 #include "dag_layout.hpp"
-#include "hashweb_ui_backend.hpp"
+#include "nool_backend.hpp"
 #include "hub.hpp"
 #include "util.hpp"
 
@@ -77,8 +77,8 @@ std::string type_name() {
 }
 }  // namespace
 
-namespace hw = ::hashweb;
-namespace ui = ::hashweb_ui;
+namespace hw = ::nool;
+namespace ui = ::nool_view;
 using ::logos::sdk::Invocation;
 using ::logos::sdk::Result;
 
@@ -144,7 +144,7 @@ std::string code_name(hw::Failure_code c) {
 template <class Resp>
 std::optional<OkOf<Resp>> ok_of(Result<Resp> r, Err& e) {
     if (!r) {
-        e = {"hub-unavailable", r.error().message.value_or("the hashweb_module call failed")};
+        e = {"hub-unavailable", r.error().message.value_or("the nool_module call failed")};
         return std::nullopt;
     }
     auto& arms = r.value().arm;
@@ -317,7 +317,7 @@ ui::Hub_status status_of(hw::Network_state s, const std::optional<std::string>& 
 
 // --- the module ------------------------------------------------------------------------------------
 
-class Backend final : public ::logos::module::HashwebUiBackendBase {
+class Backend final : public ::logos::module::NoolBackendBase {
 public:
     explicit Backend(const ::logos::sdk::ModuleInit& init) : svc_(init.services), sid_(random_hex(6)) {
         view_.hub_status = ui::Hub_status::Initialising;
@@ -1063,7 +1063,7 @@ private:
         auto c = hub_->client();
         if (!c) {
             const std::string why = c.error().message.value_or("no route");
-            fail(e, "hub-unavailable", "hashweb_module is unavailable: " + why);
+            fail(e, "hub-unavailable", "nool_module is unavailable: " + why);
             set(view_.hub_status, patch_.hub_status, ui::Hub_status::Error);
             set(view_.status_message, patch_.status_message, e.detail);
             return std::nullopt;
@@ -1082,7 +1082,7 @@ private:
     template <class Ev>
     void emit(Ev ev) {
         std::lock_guard<std::mutex> l(omu_);
-        outq_.push_back([this, ev = std::move(ev)] { (void)HashwebUiBackendBase::publish(svc_, ev); });
+        outq_.push_back([this, ev = std::move(ev)] { (void)NoolBackendBase::publish(svc_, ev); });
         ocv_.notify_all();
     }
 
@@ -1470,7 +1470,7 @@ private:
                 // Route gone after `start` (the hub restarted): say so and reopen. Never before
                 // `start`: opening at load is the view's call to make.
                 set(view_.hub_status, patch_.hub_status, ui::Hub_status::Initialising);
-                set(view_.status_message, patch_.status_message, std::string("Reconnecting to hashweb_module..."));
+                set(view_.status_message, patch_.status_message, std::string("Reconnecting to nool_module..."));
                 next_reconnect = now + kReconnectInterval;
                 if (auto opened = hub_->client(); opened) {
                     c = std::move(opened.value());
@@ -1569,8 +1569,8 @@ private:
 
 namespace logos::module {
 
-::logos::sdk::Result<std::unique_ptr<HashwebUiBackendBase>> create_hashweb_ui_backend(const ::logos::sdk::ModuleInit& init) {
-    return std::unique_ptr<HashwebUiBackendBase>(std::make_unique<::hwui::Backend>(init));
+::logos::sdk::Result<std::unique_ptr<NoolBackendBase>> create_nool_backend(const ::logos::sdk::ModuleInit& init) {
+    return std::unique_ptr<NoolBackendBase>(std::make_unique<::hwui::Backend>(init));
 }
 
 }  // namespace logos::module

@@ -9,7 +9,7 @@ Writes, for light / dark / onteal:
   lockup-*.svg        mark + "nool." for small sizes
 and icon.svg (the app icon), plus ../../src/qml/Brand.js (the paths the app
 draws with QtQuick.Shapes). Run ./render.sh to regenerate everything.
-Geometry matches NoolMark / NoolWord / NoolLockup in HashwebView.qml.
+Geometry matches NoolMark / NoolWord / NoolLockup in NoolView.qml.
 """
 import re, os
 HERE = os.path.dirname(os.path.abspath(__file__))

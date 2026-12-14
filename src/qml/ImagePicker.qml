@@ -8,7 +8,7 @@ FileDialog {
     title: "Insert image"
     nameFilters: ["Images (*.png *.jpg *.jpeg)"]
     fileMode: FileDialog.OpenFile
-    // Created with no parent object (see HashwebView's imagePicker), so it has no
+    // Created with no parent object (see NoolView's imagePicker), so it has no
     // window to parent to and shows free-standing.
     onAccepted: picked(selectedFile.toString())
 }

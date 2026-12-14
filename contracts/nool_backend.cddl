@@ -1,8 +1,8 @@
 ; -- metadata --
-_module = "hashweb_ui_backend"
+_module = "nool_backend"
 
-; hashweb_ui_backend: the Basecamp backend of Nool, the HashWeb notes app (Qt-free C++20, logos-sdk-cpp, placement
-; "sandbox"). It is the view's only route: it consumes hashweb_module (the hub replica, which owns
+; nool_backend: the Basecamp backend of Nool, the HashWeb notes app (Qt-free C++20, logos-sdk-cpp, placement
+; "sandbox"). It is the view's only route: it consumes nool_module (the hub replica, which owns
 ; the documents, their sync, and the kb editing gestures themselves) and holds the session: the
 ; open space and page, the view state, the page list, presence, and image uploads.
 ;
@@ -15,70 +15,70 @@ _module = "hashweb_ui_backend"
 
 ; -- common types --
 
-hashweb_ui.failure = {
+nool_view.failure = {
   code: tstr .size (1..64),
   ? detail: tstr .size (1..512),
 }
 
 
-hashweb_ui.hex = tstr .size (64)
+nool_view.hex = tstr .size (64)
 ; An object id, or "" for none.
-hashweb_ui.ref = tstr .size (0..64)
+nool_view.ref = tstr .size (0..64)
 
-hashweb_ui.hub_status = "stopped" / "initialising" / "online" / "error" / "offline"
+nool_view.hub_status = "stopped" / "initialising" / "online" / "error" / "offline"
 
 ; -- what the view renders --
 
-hashweb_ui.mark = {
+nool_view.mark = {
   kind: tstr .size (0..1024),
   values: [* tstr .size (0..1024)],
 }
 
 ; A run of text under one set of marks; `start`/`end` are UTF-16 offsets into the block's text.
-hashweb_ui.span = {
+nool_view.span = {
   text: tstr,
   start: uint32,
   end: uint32,
-  marks: [* hashweb_ui.mark],
+  marks: [* nool_view.mark],
 }
 
-hashweb_ui.cell = {
-  obj: hashweb_ui.hex,
+nool_view.cell = {
+  obj: nool_view.hex,
   text: tstr,
 }
 
 ; An embedded atom: a page link (`title`), a table (`rows`), an image, an inert chip, or pending
 ; (its artifact has not arrived). `idx` is the atom's UTF-16 offset in the block's text.
-hashweb_ui.embed = {
+nool_view.embed = {
   idx: uint32,
-  payload: hashweb_ui.hex,
+  payload: nool_view.hex,
   kind: "page" / "table" / "image" / "chip" / "pending",
   ? title: tstr,
-  ? rows: [* [* hashweb_ui.cell]],
+  ? rows: [* [* nool_view.cell]],
 }
 
 ; A layout node: a text block (`t: "leaf"`), or a container (`t: "cont"`) of nodes that arrange
 ; across its parent's axis. A leaf's text, spans and embeds are as of the last structural change;
 ; block_updated_event carries them after.
-hashweb_ui.node = {
+nool_view.node = {
   t: "leaf" / "cont",
-  origin: hashweb_ui.hex,
-  obj: hashweb_ui.hex,
-  atom: hashweb_ui.hex,
-  parent_origin: hashweb_ui.hex,
-  parent_obj: hashweb_ui.hex,
+  origin: nool_view.hex,
+  obj: nool_view.hex,
+  atom: nool_view.hex,
+  parent_origin: nool_view.hex,
+  parent_obj: nool_view.hex,
   depth: uint32,
   conflicted: bool,
   ? kind: tstr .size (0..256),
   ? num: uint32,
   ? text: tstr,
-  ? spans: [* hashweb_ui.span],
-  ? embeds: [* hashweb_ui.embed],
-  ? children: [* hashweb_ui.node],
+  ? spans: [* nool_view.span],
+  ? embeds: [* nool_view.embed],
+  ? children: [* nool_view.node],
 }
 
-hashweb_ui.fragment = {
-  obj: hashweb_ui.hex,
+nool_view.fragment = {
+  obj: nool_view.hex,
   start: uint32,
   end: uint32,
   quote: tstr,
@@ -86,150 +86,150 @@ hashweb_ui.fragment = {
 
 ; A thread message and who wrote it: the writer's chosen handle ("" when unsigned), an alias
 ; like presence's, never an identity.
-hashweb_ui.message = {
+nool_view.message = {
   author: tstr,
   text: tstr,
 }
 
-hashweb_ui.thread = {
-  tag: hashweb_ui.hex,
-  thread_obj: hashweb_ui.hex,
-  fragments: [* hashweb_ui.fragment],
-  messages: [* hashweb_ui.message],
+nool_view.thread = {
+  tag: nool_view.hex,
+  thread_obj: nool_view.hex,
+  fragments: [* nool_view.fragment],
+  messages: [* nool_view.message],
 }
 
 ; A live peer in the space (presence is ephemeral and unauthenticated: an alias, never an
 ; identity).
-hashweb_ui.peer = {
+nool_view.peer = {
   sid: tstr .size (1..64),
   name: tstr .size (0..64),
   color: tstr .size (0..32),
-  page: hashweb_ui.ref,
-  block: hashweb_ui.ref,
+  page: nool_view.ref,
+  block: nool_view.ref,
   caret: uint32,
 }
 
 ; -- view state --
 
-hashweb_ui.get_view_state_request = {}
+nool_view.get_view_state_request = {}
 
-hashweb_ui.get_view_state_response = {
-  hub_status: hashweb_ui.hub_status,
+nool_view.get_view_state_response = {
+  hub_status: nool_view.hub_status,
   status_message: tstr .size (0..512),
   space_id: tstr .size (0..64),
   offline: bool,
-  current_page: hashweb_ui.ref,
+  current_page: nool_view.ref,
   page_title: tstr,
   ; Concurrent titles while the title register is conflicted; empty otherwise.
   title_conflict: [* tstr],
   ; The open page's layout, replaced only on a structural change.
-  layout: [* hashweb_ui.node],
-  comments: [* hashweb_ui.thread],
+  layout: [* nool_view.node],
+  comments: [* nool_view.thread],
   ; Every space this hub has joined: the landing page's rejoin list.
   recent_spaces: [* tstr .size (1..64)],
-  presence: [* hashweb_ui.peer],
+  presence: [* nool_view.peer],
 }
 
-hashweb_ui.view_state_changed_event = {
-  ? hub_status: hashweb_ui.hub_status,
+nool_view.view_state_changed_event = {
+  ? hub_status: nool_view.hub_status,
   ? status_message: tstr .size (0..512),
   ? space_id: tstr .size (0..64),
   ? offline: bool,
-  ? current_page: hashweb_ui.ref,
+  ? current_page: nool_view.ref,
   ? page_title: tstr,
   ? title_conflict: [* tstr],
-  ? layout: [* hashweb_ui.node],
-  ? comments: [* hashweb_ui.thread],
+  ? layout: [* nool_view.node],
+  ? comments: [* nool_view.thread],
   ? recent_spaces: [* tstr .size (1..64)],
-  ? presence: [* hashweb_ui.peer],
+  ? presence: [* nool_view.peer],
 }
 
 ; -- the page list (sidebar) --
 
-hashweb_ui.page_row = {
-  obj: hashweb_ui.hex,
-  origin: hashweb_ui.hex,
+nool_view.page_row = {
+  obj: nool_view.hex,
+  origin: nool_view.hex,
   title: tstr,
-  parent: hashweb_ui.ref,
+  parent: nool_view.ref,
   depth: uint32,
   orphan: bool,
   conflicted: bool,
 }
 
-hashweb_ui.pages_snapshot_request = {
+nool_view.pages_snapshot_request = {
   ? offset: uint32,
   ? limit: uint32,
 }
 
-hashweb_ui.pages_snapshot_response = {
+nool_view.pages_snapshot_response = {
   revision: uint64,
   total: uint32,
-  rows: [* hashweb_ui.page_row],
+  rows: [* nool_view.page_row],
 }
 
-hashweb_ui.pages_delta_op =
-  { op: "reset", rows: [* hashweb_ui.page_row], total: uint32 } /
-  { op: "insert", index: uint32, rows: [* hashweb_ui.page_row] } /
-  { op: "update", index: uint32, rows: [* hashweb_ui.page_row], ? changed_fields: [* lcn_ui.field_name] } /
+nool_view.pages_delta_op =
+  { op: "reset", rows: [* nool_view.page_row], total: uint32 } /
+  { op: "insert", index: uint32, rows: [* nool_view.page_row] } /
+  { op: "update", index: uint32, rows: [* nool_view.page_row], ? changed_fields: [* lcn_ui.field_name] } /
   lcn_ui.remove_op
 
-hashweb_ui.pages_delta_event = {
+nool_view.pages_delta_event = {
   prev_revision: uint64,
   new_revision: uint64,
-  ops: [* hashweb_ui.pages_delta_op],
+  ops: [* nool_view.pages_delta_op],
 }
 
 ; -- spaces --
 
-; The view calls this once it is up: the backend opens its route to hashweb_module and reads the
+; The view calls this once it is up: the backend opens its route to nool_module and reads the
 ; hub's state (network status, known spaces). Until then the view state says "initialising".
 ; Calling it again is harmless, and rejoins the open space if the hub restarted.
-hashweb_ui.start_request = {}
-hashweb_ui.start_response = {} / { failure: hashweb_ui.failure }
+nool_view.start_request = {}
+nool_view.start_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.join_space_request = { space: tstr .size (1..64) }
-hashweb_ui.join_space_response = {} / { failure: hashweb_ui.failure }
+nool_view.join_space_request = { space: tstr .size (1..64) }
+nool_view.join_space_response = {} / { failure: nool_view.failure }
 
 ; Leave the open space (the hub persists it and stops syncing) and return to the landing page.
-hashweb_ui.leave_space_request = {}
-hashweb_ui.leave_space_response = {} / { failure: hashweb_ui.failure }
+nool_view.leave_space_request = {}
+nool_view.leave_space_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.set_offline_request = { offline: bool }
-hashweb_ui.set_offline_response = {} / { failure: hashweb_ui.failure }
+nool_view.set_offline_request = { offline: bool }
+nool_view.set_offline_response = {} / { failure: nool_view.failure }
 
 ; -- pages (kb.js page graph: the workspace kv and containment registers) --
 
-hashweb_ui.open_page_request = { page: hashweb_ui.ref }
-hashweb_ui.open_page_response = {} / { failure: hashweb_ui.failure }
+nool_view.open_page_request = { page: nool_view.ref }
+nool_view.open_page_response = {} / { failure: nool_view.failure }
 
 ; A page under the workspace root.
-hashweb_ui.new_page_request = {}
-hashweb_ui.new_page_response = {} / { failure: hashweb_ui.failure }
+nool_view.new_page_request = {}
+nool_view.new_page_response = {} / { failure: nool_view.failure }
 
 ; A page under the open page.
-hashweb_ui.new_subpage_request = {}
-hashweb_ui.new_subpage_response = {} / { failure: hashweb_ui.failure }
+nool_view.new_subpage_request = {}
+nool_view.new_subpage_response = {} / { failure: nool_view.failure }
 
 ; Delete the open page (the view arms the confirmation).
-hashweb_ui.delete_page_request = {}
-hashweb_ui.delete_page_response = {} / { failure: hashweb_ui.failure }
+nool_view.delete_page_request = {}
+nool_view.delete_page_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.rename_page_request = { title: tstr .size (0..1024) }
-hashweb_ui.rename_page_response = {} / { failure: hashweb_ui.failure }
+nool_view.rename_page_request = { title: tstr .size (0..1024) }
+nool_view.rename_page_response = {} / { failure: nool_view.failure }
 
 ; Sidebar drag (kb.js renderTree). Same-list reorders are one move op; a reparent is a fresh link
 ; and a claim (the old atom goes dead by the membership rule, never removed); "into" makes `src`
 ; a subpage of `target`. Dropping a page into its own subtree is refused.
-hashweb_ui.drop_page_request = {
-  src: hashweb_ui.hex,
-  target: hashweb_ui.hex,
+nool_view.drop_page_request = {
+  src: nool_view.hex,
+  target: nool_view.hex,
   zone: "above" / "below" / "into",
 }
-hashweb_ui.drop_page_response = {} / { failure: hashweb_ui.failure }
+nool_view.drop_page_response = {} / { failure: nool_view.failure }
 
 ; Enter in the title: a fresh first block (kb.js title keydown).
-hashweb_ui.title_enter_request = {}
-hashweb_ui.title_enter_response = {} / { failure: hashweb_ui.failure }
+nool_view.title_enter_request = {}
+nool_view.title_enter_response = {} / { failure: nool_view.failure }
 
 ; -- blocks --
 
@@ -237,44 +237,44 @@ hashweb_ui.title_enter_response = {} / { failure: hashweb_ui.failure }
 ; `seq` numbers this view's edits, increasing; block_updated_event reports the last one applied
 ; to the block, so the view knows which pushes already include its typing. The view sends edits
 ; one at a time, in order.
-hashweb_ui.apply_block_edit_request = {
-  object: hashweb_ui.hex,
+nool_view.apply_block_edit_request = {
+  object: nool_view.hex,
   pos: uint32,
   removed: uint32,
   inserted: tstr,
   seq: uint64,
 }
-hashweb_ui.apply_block_edit_response = {} / { failure: hashweb_ui.failure }
+nool_view.apply_block_edit_response = {} / { failure: nool_view.failure }
 
 ; Enter: split the block at `caret` into a new sibling below (an empty list item leaves the list).
-hashweb_ui.split_block_request = { object: hashweb_ui.hex, caret: uint32 }
-hashweb_ui.split_block_response = {} / { failure: hashweb_ui.failure }
+nool_view.split_block_request = { object: nool_view.hex, caret: uint32 }
+nool_view.split_block_response = {} / { failure: nool_view.failure }
 
 ; Backspace at offset 0: unwrap a list item, else merge into the previous leaf; an empty block is
 ; deleted.
-hashweb_ui.join_block_request = { object: hashweb_ui.hex }
-hashweb_ui.join_block_response = {} / { failure: hashweb_ui.failure }
+nool_view.join_block_request = { object: nool_view.hex }
+nool_view.join_block_response = {} / { failure: nool_view.failure }
 
 ; The blockKind register on the page kv: "" / "bullet" / "number" / "lang:<name>" ...
-hashweb_ui.set_block_kind_request = { object: hashweb_ui.hex, kind: tstr .size (0..256) }
-hashweb_ui.set_block_kind_response = {} / { failure: hashweb_ui.failure }
+nool_view.set_block_kind_request = { object: nool_view.hex, kind: tstr .size (0..256) }
+nool_view.set_block_kind_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.mark_block_range_request = {
-  object: hashweb_ui.hex,
+nool_view.mark_block_range_request = {
+  object: nool_view.hex,
   start: uint32,
   end: uint32,
   kind: tstr .size (1..1024),
   value: tstr .size (1..1024),
 }
-hashweb_ui.mark_block_range_response = {} / { failure: hashweb_ui.failure }
+nool_view.mark_block_range_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.unmark_block_range_request = {
-  object: hashweb_ui.hex,
+nool_view.unmark_block_range_request = {
+  object: nool_view.hex,
   start: uint32,
   end: uint32,
   kind: tstr .size (1..1024),
 }
-hashweb_ui.unmark_block_range_response = {} / { failure: hashweb_ui.failure }
+nool_view.unmark_block_range_response = {} / { failure: nool_view.failure }
 
 ; -- images (content-addressed artifacts) --
 
@@ -284,37 +284,37 @@ hashweb_ui.unmark_block_range_response = {} / { failure: hashweb_ui.failure }
 ; in order; `upload_finalize` stores the bytes as an artifact and gives it an image block: `object`
 ; itself when empty, else a fresh leaf right below it. PNG and JPEG only; bytes past the network's
 ; frame cap are refused ("too-large").
-hashweb_ui.upload_init_request = {
+nool_view.upload_init_request = {
   filename: tstr .size (1..1024),
-  object: hashweb_ui.hex,
+  object: nool_view.hex,
 }
-hashweb_ui.upload_init_response = { session: tstr .size (1..64) } / { failure: hashweb_ui.failure }
+nool_view.upload_init_response = { session: tstr .size (1..64) } / { failure: nool_view.failure }
 
-hashweb_ui.upload_chunk_request = {
+nool_view.upload_chunk_request = {
   session: tstr .size (1..64),
   data: bstr .size (0..4194304),
 }
-hashweb_ui.upload_chunk_response = {} / { failure: hashweb_ui.failure }
+nool_view.upload_chunk_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.upload_finalize_request = { session: tstr .size (1..64) }
-hashweb_ui.upload_finalize_response = {} / { failure: hashweb_ui.failure }
+nool_view.upload_finalize_request = { session: tstr .size (1..64) }
+nool_view.upload_finalize_response = {} / { failure: nool_view.failure }
 
 ; An artifact's bytes for display, as a `data:image/png|jpeg;base64,` URL for the view's
 ; SandboxImages.sourceFor(); "" while unresolved, or for a format the view cannot show.
-hashweb_ui.request_image_request = { artifact: hashweb_ui.hex }
-hashweb_ui.request_image_response =
-  { artifact: hashweb_ui.hex, data_url: tstr } /
-  { failure: hashweb_ui.failure }
+nool_view.request_image_request = { artifact: nool_view.hex }
+nool_view.request_image_response =
+  { artifact: nool_view.hex, data_url: tstr } /
+  { failure: nool_view.failure }
 
 ; -- the op DAG (the visualizer) --
 
 ; The open page's op DAG, laid out by graphviz dot (the backend's dag_layout.cpp): every
 ; applied node of the objects the page is made of, with the semantic layer the kb reads it
-; as (hashweb_module kb_page_dag: "title", "page", "kind", "layout", "placement", "text",
+; as (nool_module kb_page_dag: "title", "page", "kind", "layout", "placement", "text",
 ; "embed", "format", "comment", "table"), boxed by object. Geometry is in points, origin
 ; top left, y down; time runs left to right.
-hashweb_ui.dag_object = {
-  obj: hashweb_ui.hex,
+nool_view.dag_object = {
+  obj: nool_view.hex,
   layer: tstr .size (1..16),
   label: tstr .size (0..256),
   ; The object's box and the centre of its label.
@@ -322,8 +322,8 @@ hashweb_ui.dag_object = {
   label_x: uint32, label_y: uint32,
 }
 
-hashweb_ui.dag_node = {
-  id: hashweb_ui.hex,
+nool_view.dag_node = {
+  id: nool_view.hex,
   obj: uint32,
   layer: tstr .size (1..16),
   op: tstr .size (1..16),
@@ -340,17 +340,17 @@ hashweb_ui.dag_node = {
 ; target, overwrites), "places" a place op's layout slot (all three to a node index), and
 ; "opens" the object a layout slot, embed or comment mark leads to (an object index).
 ; `path` is a cubic bezier from `from` to `to`: x0 y0, then three points per segment.
-hashweb_ui.dag_edge = {
+nool_view.dag_edge = {
   from: uint32,
   to: uint32,
   kind: "pin" / "ref" / "places" / "opens",
   path: [* uint32],
 }
 
-hashweb_ui.dag = {
-  objects: [* hashweb_ui.dag_object],
-  nodes: [* hashweb_ui.dag_node],
-  edges: [* hashweb_ui.dag_edge],
+nool_view.dag = {
+  objects: [* nool_view.dag_object],
+  nodes: [* nool_view.dag_node],
+  edges: [* nool_view.dag_edge],
   width: uint32,
   height: uint32,
   total: uint32,
@@ -358,109 +358,109 @@ hashweb_ui.dag = {
 }
 
 ; Dot is superlinear: the default draws the first 1500 nodes (a typing run is one node).
-hashweb_ui.page_dag_request = { ? max_nodes: uint32 }
-hashweb_ui.page_dag_response =
-  { dag: hashweb_ui.dag } /
-  { failure: hashweb_ui.failure }
+nool_view.page_dag_request = { ? max_nodes: uint32 }
+nool_view.page_dag_response =
+  { dag: nool_view.dag } /
+  { failure: nool_view.failure }
 
 ; -- comments (comment:<tag> marks; the tag is the thread's origin) --
 
-hashweb_ui.add_comment_request = { object: hashweb_ui.hex, start: uint32, end: uint32 }
-hashweb_ui.add_comment_response = {} / { failure: hashweb_ui.failure }
+nool_view.add_comment_request = { object: nool_view.hex, start: uint32, end: uint32 }
+nool_view.add_comment_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.reply_comment_request = { tag: hashweb_ui.hex, text: tstr .size (1..65536) }
-hashweb_ui.reply_comment_response = {} / { failure: hashweb_ui.failure }
+nool_view.reply_comment_request = { tag: nool_view.hex, text: tstr .size (1..65536) }
+nool_view.reply_comment_response = {} / { failure: nool_view.failure }
 
 ; Unmark every fragment of the thread (kb.js RESOLVE).
-hashweb_ui.resolve_comment_request = { tag: hashweb_ui.hex }
-hashweb_ui.resolve_comment_response = {} / { failure: hashweb_ui.failure }
+nool_view.resolve_comment_request = { tag: nool_view.hex }
+nool_view.resolve_comment_response = {} / { failure: nool_view.failure }
 
 ; -- tables (a seq of row refs; rows of cell refs; cells are text seqs) --
 
-hashweb_ui.insert_table_request = { object: hashweb_ui.hex, pos: uint32 }
-hashweb_ui.insert_table_response = {} / { failure: hashweb_ui.failure }
+nool_view.insert_table_request = { object: nool_view.hex, pos: uint32 }
+nool_view.insert_table_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.table_add_row_request = { table: hashweb_ui.hex }
-hashweb_ui.table_add_row_response = {} / { failure: hashweb_ui.failure }
+nool_view.table_add_row_request = { table: nool_view.hex }
+nool_view.table_add_row_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.table_add_col_request = { table: hashweb_ui.hex }
-hashweb_ui.table_add_col_response = {} / { failure: hashweb_ui.failure }
+nool_view.table_add_col_request = { table: nool_view.hex }
+nool_view.table_add_col_response = {} / { failure: nool_view.failure }
 
 ; -- structure --
 
 ; Embed a link to `page` at `pos`.
-hashweb_ui.insert_page_link_request = { object: hashweb_ui.hex, pos: uint32, page: hashweb_ui.hex }
-hashweb_ui.insert_page_link_response = {} / { failure: hashweb_ui.failure }
+nool_view.insert_page_link_request = { object: nool_view.hex, pos: uint32, page: nool_view.hex }
+nool_view.insert_page_link_response = {} / { failure: nool_view.failure }
 
 ; Move a block one slot up (-1) or down (+1) among its parent's live children: a fresh link and
 ; a claim (kb.js insertChildAt), never a delete.
-hashweb_ui.move_block_request = { object: hashweb_ui.hex, delta: int32 }
-hashweb_ui.move_block_response = {} / { failure: hashweb_ui.failure }
+nool_view.move_block_request = { object: nool_view.hex, delta: int32 }
+nool_view.move_block_response = {} / { failure: nool_view.failure }
 
 ; Drop the dragged leaf beside the target (kb.js dropOnLeaf). Along the target's parent axis it
 ; is a sibling insert; across it, both are wrapped in a new container. Normalizes after.
-hashweb_ui.drop_block_request = {
-  src: hashweb_ui.hex,
-  target: hashweb_ui.hex,
+nool_view.drop_block_request = {
+  src: nool_view.hex,
+  target: nool_view.hex,
   dir: "left" / "right" / "top" / "bottom",
 }
-hashweb_ui.drop_block_response = {} / { failure: hashweb_ui.failure }
+nool_view.drop_block_response = {} / { failure: nool_view.failure }
 
 ; Drop onto empty space: the leaf becomes the body's last child.
-hashweb_ui.drop_to_end_request = { src: hashweb_ui.hex }
-hashweb_ui.drop_to_end_response = {} / { failure: hashweb_ui.failure }
+nool_view.drop_to_end_request = { src: nool_view.hex }
+nool_view.drop_to_end_response = {} / { failure: nool_view.failure }
 
 ; kb.js addBlockAtEnd.
-hashweb_ui.add_block_at_end_request = {}
-hashweb_ui.add_block_at_end_response = {} / { failure: hashweb_ui.failure }
+nool_view.add_block_at_end_request = {}
+nool_view.add_block_at_end_response = {} / { failure: nool_view.failure }
 
 ; Slash-menu conversions (kb.js makeHeading / makeBlockKind).
-hashweb_ui.make_heading_request = { object: hashweb_ui.hex }
-hashweb_ui.make_heading_response = {} / { failure: hashweb_ui.failure }
+nool_view.make_heading_request = { object: nool_view.hex }
+nool_view.make_heading_response = {} / { failure: nool_view.failure }
 
-hashweb_ui.make_block_region_request = { object: hashweb_ui.hex, kind: tstr .size (1..256) }
-hashweb_ui.make_block_region_response = {} / { failure: hashweb_ui.failure }
+nool_view.make_block_region_request = { object: nool_view.hex, kind: tstr .size (1..256) }
+nool_view.make_block_region_response = {} / { failure: nool_view.failure }
 
 ; Slash from a non-empty block: a fresh sibling after `object`, shaped as `act` (heading /
 ; codeblock / eqblock / bullet / number / table), focused.
-hashweb_ui.insert_block_after_request = { object: hashweb_ui.hex, act: tstr .size (1..64) }
-hashweb_ui.insert_block_after_response = {} / { failure: hashweb_ui.failure }
+nool_view.insert_block_after_request = { object: nool_view.hex, act: tstr .size (1..64) }
+nool_view.insert_block_after_response = {} / { failure: nool_view.failure }
 
 ; Multi-line clipboard text as markdown: paragraphs, headings, lists, fenced code (with language),
 ; display math, and inline **bold** / *italic* / `code` / $math$ become blocks and marks.
-hashweb_ui.paste_markdown_request = { object: hashweb_ui.hex, pos: uint32, md: tstr .size (1..1048576) }
-hashweb_ui.paste_markdown_response = {} / { failure: hashweb_ui.failure }
+nool_view.paste_markdown_request = { object: nool_view.hex, pos: uint32, md: tstr .size (1..1048576) }
+nool_view.paste_markdown_response = {} / { failure: nool_view.failure }
 
 ; -- presence --
 
 ; Announce this editor's position; the backend repeats it as the heartbeat.
-hashweb_ui.announce_presence_request = { page: hashweb_ui.ref, block: hashweb_ui.ref, caret: uint32 }
-hashweb_ui.announce_presence_response = {} / { failure: hashweb_ui.failure }
+nool_view.announce_presence_request = { page: nool_view.ref, block: nool_view.ref, caret: uint32 }
+nool_view.announce_presence_response = {} / { failure: nool_view.failure }
 
 ; The alias peers see.
-hashweb_ui.set_handle_request = { handle: tstr .size (0..64) }
-hashweb_ui.set_handle_response = {} / { failure: hashweb_ui.failure }
+nool_view.set_handle_request = { handle: tstr .size (0..64) }
+nool_view.set_handle_response = {} / { failure: nool_view.failure }
 
 ; -- events --
 
-hashweb_ui.error_event = { message: tstr .size (1..1024) }
+nool_view.error_event = { message: tstr .size (1..1024) }
 
 ; A block's content, re-read. `seq` is the last of this view's edits the hub had applied to the
 ; block when it was read (0: none): the view shows the push once it covers every edit it sent.
 ; Emitted whenever the content or `seq` moved, and always before a layout patch from the same
 ; read. `forced`: the hub refused an edit, so this text is authoritative whatever the editor
 ; holds.
-hashweb_ui.block_updated_event = {
-  object: hashweb_ui.hex,
+nool_view.block_updated_event = {
+  object: nool_view.hex,
   text: tstr,
-  spans: [* hashweb_ui.span],
-  embeds: [* hashweb_ui.embed],
+  spans: [* nool_view.span],
+  embeds: [* nool_view.embed],
   forced: bool,
   seq: uint64,
 }
 
 ; Put the caret in this block after a structural change.
-hashweb_ui.focus_block_event = { object: hashweb_ui.hex, caret: uint32 }
+nool_view.focus_block_event = { object: nool_view.hex, caret: uint32 }
 
 ; Focus the title field (after a new page).
-hashweb_ui.focus_title_event = { focus: bool }
+nool_view.focus_title_event = { focus: bool }

@@ -1,8 +1,8 @@
-// The route to hashweb_module: opened on first use, replaced halfway to its expiry, reopened
+// The route to nool_module: opened on first use, replaced halfway to its expiry, reopened
 // after it ends, with the subscriptions the session needs armed on every route.
 #pragma once
 
-#include "hashweb_module_client.hpp"
+#include "nool_module_client.hpp"
 
 #include <logos/sdk/consumer.hpp>
 
@@ -17,15 +17,15 @@
 
 namespace hwui {
 
-using HubClient = ::logos::client::HashwebModuleClient;
+using HubClient = ::logos::client::NoolModuleClient;
 
 class HubLink {
 public:
     // Called on the SDK's delivery threads. They must not call the hub (a route cannot be
     // called from its own event handler) nor block: hand the work to another thread.
     struct Sink {
-        std::function<void(const ::hashweb::Frame_event&)> on_frame;
-        std::function<void(const ::hashweb::Network_state_changed_event&)> on_network;
+        std::function<void(const ::nool::Frame_event&)> on_frame;
+        std::function<void(const ::nool::Network_state_changed_event&)> on_network;
         std::function<void()> on_reopened;  // a fresh route: re-read state the events cover
         std::function<void()> on_lost;      // the route ended (provider gone or restarting)
     };

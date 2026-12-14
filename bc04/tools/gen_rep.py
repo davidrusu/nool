@@ -2,16 +2,16 @@
 """Renders Nool's Basecamp 0.4.x view contract from the backend's CDDL.
 
 The view (src/qml) is written against logos-core-nim's projection of
-contracts/hashweb_ui_backend.cddl: each method `<m>_request` is a callable
+contracts/nool_backend.cddl: each method `<m>_request` is a callable
 `<m>(args)`, each field of `get_view_state_response` a property in camelCase
 (kept current by `view_state_changed_event`), every other event `<e>_event` a
 signal `<eCamel>(payload)`, and `pages_*` the `pages` model. This renders the
 same surface as a QtRO .rep, plus the C++ glue the backend needs to forward
 it all to nool-host:
 
-  bc04/src/hashweb_ui.rep          the view contract
-  bc04/src/hashweb_ui_glue.inc     slot declarations (inside the class)
-  bc04/src/hashweb_ui_glue.cpp.inc slot definitions, the view-state setter
+  bc04/src/nool.rep          the view contract
+  bc04/src/nool_glue.inc     slot declarations (inside the class)
+  bc04/src/nool_glue.cpp.inc slot definitions, the view-state setter
                                    table and the event-signal table
 
 Usage: gen_rep.py <contract.cddl> <out dir>   (or --check to compare)
@@ -20,7 +20,7 @@ import re
 import sys
 from pathlib import Path
 
-NS = "hashweb_ui"
+NS = "nool_view"
 
 
 def camel(s):
@@ -51,9 +51,9 @@ def render(cddl):
     # Served by the shim from the pages model, not forwarded.
     forwarded = [m for m in methods if m != "pages_snapshot"]
 
-    rep = ["// Rendered by bc04/tools/gen_rep.py from contracts/hashweb_ui_backend.cddl. Do not edit.",
+    rep = ["// Rendered by bc04/tools/gen_rep.py from contracts/nool_backend.cddl. Do not edit.",
            "#include <QVariant>", "#include <QVariantMap>", "",
-           "class HashwebUi", "{"]
+           "class Nool", "{"]
     rep.append("    // The view state (get_view_state_response), kept current by view_state_changed_event.")
     for f in state:
         rep.append(f"    PROP(QVariant {camel(f)} READONLY)")
@@ -79,10 +79,10 @@ def render(cddl):
 
     defs = ["// Rendered by bc04/tools/gen_rep.py. Do not edit.", ""]
     for m in forwarded:
-        defs.append(f'QVariant HashwebUiBackend::{m}(QVariantMap args) {{ return forward("{m}", args); }}')
+        defs.append(f'QVariant NoolBackend::{m}(QVariantMap args) {{ return forward("{m}", args); }}')
     defs.append("")
     defs.append("// A view-state field (snake_case, as the contract names it) onto its PROP.")
-    defs.append("void HashwebUiBackend::setStateField(const QString& field, const QVariant& value)")
+    defs.append("void NoolBackend::setStateField(const QString& field, const QVariant& value)")
     defs.append("{")
     for f in state:
         c = camel(f)
@@ -90,23 +90,23 @@ def render(cddl):
     defs.append("}")
     defs.append("")
     defs.append("// A backend event (its qualified id) onto its signal; false for one the view does not take.")
-    defs.append("bool HashwebUiBackend::emitEvent(const QString& id, const QVariantMap& payload)")
+    defs.append("bool NoolBackend::emitEvent(const QString& id, const QVariantMap& payload)")
     defs.append("{")
     for e in events:
         defs.append(f'    if (id == QLatin1String("{NS}.{e}_event")) {{ Q_EMIT {camel(e)}(payload); return true; }}')
     defs.append("    return false;")
     defs.append("}")
     defs.append("")
-    defs.append("const QStringList& HashwebUiBackend::pageRoles()")
+    defs.append("const QStringList& NoolBackend::pageRoles()")
     defs.append("{")
     defs.append("    static const QStringList roles{" + ", ".join(f'QStringLiteral("{r}")' for r in rows) + "};")
     defs.append("    return roles;")
     defs.append("}")
 
     return {
-        "hashweb_ui.rep": "\n".join(rep) + "\n",
-        "hashweb_ui_glue.inc": "\n".join(decl) + "\n",
-        "hashweb_ui_glue.cpp.inc": "\n".join(defs) + "\n",
+        "nool.rep": "\n".join(rep) + "\n",
+        "nool_glue.inc": "\n".join(decl) + "\n",
+        "nool_glue.cpp.inc": "\n".join(defs) + "\n",
     }
 
 

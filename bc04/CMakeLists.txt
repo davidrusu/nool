@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(HashwebUiPlugin LANGUAGES CXX)
+project(NoolPlugin LANGUAGES CXX)
 
 if(DEFINED ENV{LOGOS_MODULE_BUILDER_ROOT})
     include($ENV{LOGOS_MODULE_BUILDER_ROOT}/cmake/LogosModule.cmake)
@@ -19,10 +19,10 @@ set(NOOL_HOST_DIR $ENV{NOOL_HOST_DIR})
 
 logos_module(
     NAME ${MODULE_NAME}
-    REP_FILE src/hashweb_ui.rep
+    REP_FILE src/nool.rep
     SOURCES
-        src/hashweb_ui_backend.h
-        src/hashweb_ui_backend.cpp
+        src/nool_backend.h
+        src/nool_backend.cpp
     LINK_LIBRARIES
         ${NOOL_HOST_DIR}/lib/libnool_host.a
         ${CMAKE_DL_LIBS}

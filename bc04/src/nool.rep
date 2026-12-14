@@ -1,8 +1,8 @@
-// Rendered by bc04/tools/gen_rep.py from contracts/hashweb_ui_backend.cddl. Do not edit.
+// Rendered by bc04/tools/gen_rep.py from contracts/nool_backend.cddl. Do not edit.
 #include <QVariant>
 #include <QVariantMap>
 
-class HashwebUi
+class Nool
 {
     // The view state (get_view_state_response), kept current by view_state_changed_event.
     PROP(QVariant hubStatus READONLY)

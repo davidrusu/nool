@@ -1,4 +1,4 @@
-#include "hashweb_ui_backend.h"
+#include "nool_backend.h"
 
 #include "logos_sdk.h"
 #include "nool_host.h"
@@ -160,7 +160,7 @@ QVariant decode(const QByteArray& cbor)
 
 void onViewEvent(void* ud, const char* id, const uint8_t* cbor, size_t len)
 {
-    static_cast<HashwebUiBackend*>(ud)->postEvent(
+    static_cast<NoolBackend*>(ud)->postEvent(
         QString::fromUtf8(id), QByteArray(reinterpret_cast<const char*>(cbor), qsizetype(len)));
 }
 
@@ -168,7 +168,7 @@ int onDelivery(void* ud, const char* op, const char* topic, const uint8_t* paylo
                char* err, size_t cap)
 {
     QString e;
-    const int rc = static_cast<HashwebUiBackend*>(ud)->delivery(
+    const int rc = static_cast<NoolBackend*>(ud)->delivery(
         QString::fromUtf8(op), QString::fromUtf8(topic),
         QByteArray(reinterpret_cast<const char*>(payload), qsizetype(len)), e);
     if (rc != 0 && err && cap) {
@@ -181,7 +181,7 @@ int onDelivery(void* ud, const char* op, const char* topic, const uint8_t* paylo
 
 void onLog(void* ud, const char* line)
 {
-    static_cast<HashwebUiBackend*>(ud)->log(QString::fromUtf8(line));
+    static_cast<NoolBackend*>(ud)->log(QString::fromUtf8(line));
 }
 
 // A file beside this plugin.
@@ -279,28 +279,28 @@ void PagesModel::apply(const QVariantList& ops)
 
 // -- the backend ----------------------------------------------------------------------------------
 
-HashwebUiBackend::HashwebUiBackend(QObject* parent)
-    : HashwebUiSimpleSource(parent), pages_(new nool::PagesModel(pageRoles(), this))
+NoolBackend::NoolBackend(QObject* parent)
+    : NoolSimpleSource(parent), pages_(new nool::PagesModel(pageRoles(), this))
 {
 }
 
-HashwebUiBackend::~HashwebUiBackend()
+NoolBackend::~NoolBackend()
 {
     stopping_ = true;
     if (NoolHost* h = host_.exchange(nullptr)) nool_host_stop(h);
 }
 
-QAbstractItemModel* HashwebUiBackend::pages() const
+QAbstractItemModel* NoolBackend::pages() const
 {
     return pages_;
 }
 
-void HashwebUiBackend::log(const QString& line) const
+void NoolBackend::log(const QString& line) const
 {
-    qInfo().noquote() << "hashweb_ui:" << line;
+    qInfo().noquote() << "nool:" << line;
 }
 
-void HashwebUiBackend::onContextReady()
+void NoolBackend::onContextReady()
 {
     const QString hub = besidePlugin(modulePath(), "nool_lcn_hub.dylib");
     const QString ui = besidePlugin(modulePath(), "nool_lcn_ui.dylib");
@@ -329,7 +329,7 @@ void HashwebUiBackend::onContextReady()
     setHostReady(true);
 }
 
-LogosShutdown HashwebUiBackend::aboutToUnload()
+LogosShutdown NoolBackend::aboutToUnload()
 {
     stopping_ = true;
     setHostReady(false);
@@ -340,7 +340,7 @@ LogosShutdown HashwebUiBackend::aboutToUnload()
 }
 
 // The view state and the page list as they stand; events keep them current from here.
-void HashwebUiBackend::hydrate()
+void NoolBackend::hydrate()
 {
     const QVariantMap vs = call("get_view_state", {}).toMap();
     for (auto it = vs.cbegin(); it != vs.cend(); ++it) setStateField(it.key(), it.value());
@@ -352,7 +352,7 @@ void HashwebUiBackend::hydrate()
     setPageRows(pages_->rows());
 }
 
-QVariant HashwebUiBackend::call(const char* method, const QVariantMap& args, QString* errOut)
+QVariant NoolBackend::call(const char* method, const QVariantMap& args, QString* errOut)
 {
     NoolHost* h = host_.load();
     if (!h) {
@@ -379,7 +379,7 @@ QVariant HashwebUiBackend::call(const char* method, const QVariantMap& args, QSt
 
 // A view call: the response map, a failure arm as it came, or { failure } for a call that
 // never reached the backend (so the view's error path sees one shape).
-QVariant HashwebUiBackend::forward(const char* method, const QVariantMap& args)
+QVariant NoolBackend::forward(const char* method, const QVariantMap& args)
 {
     QString err;
     QVariant r = call(method, args, &err);
@@ -391,7 +391,7 @@ QVariant HashwebUiBackend::forward(const char* method, const QVariantMap& args)
     return r;
 }
 
-QVariant HashwebUiBackend::upload_image(QVariantMap args)
+QVariant NoolBackend::upload_image(QVariantMap args)
 {
     auto fail = [](const QString& code, const QString& detail) {
         return QVariant(QVariantMap{{QStringLiteral("failure"),
@@ -420,21 +420,21 @@ QVariant HashwebUiBackend::upload_image(QVariantMap args)
     return forward("upload_finalize", {{QStringLiteral("session"), session}});
 }
 
-void HashwebUiBackend::postEvent(QString id, QByteArray cbor)
+void NoolBackend::postEvent(QString id, QByteArray cbor)
 {
     if (stopping_) return;
-    QPointer<HashwebUiBackend> self(this);
+    QPointer<NoolBackend> self(this);
     QMetaObject::invokeMethod(this, [self, id = std::move(id), cbor = std::move(cbor)] {
         if (self) self->handleEvent(id, cbor);
     }, Qt::QueuedConnection);
 }
 
-void HashwebUiBackend::handleEvent(const QString& id, const QByteArray& cbor)
+void NoolBackend::handleEvent(const QString& id, const QByteArray& cbor)
 {
     const QVariantMap ev = decode(cbor).toMap();
-    if (id == QLatin1String("hashweb_ui.view_state_changed_event")) {
+    if (id == QLatin1String("nool_view.view_state_changed_event")) {
         for (auto it = ev.cbegin(); it != ev.cend(); ++it) setStateField(it.key(), it.value());
-    } else if (id == QLatin1String("hashweb_ui.pages_delta_event")) {
+    } else if (id == QLatin1String("nool_view.pages_delta_event")) {
         const QVariantList ops = ev.value(QStringLiteral("ops")).toList();
         QStringList kinds;
         for (const QVariant& op : ops) kinds << op.toMap().value(QStringLiteral("op")).toString();
@@ -450,7 +450,7 @@ void HashwebUiBackend::handleEvent(const QString& id, const QByteArray& cbor)
 
 // From nool-host's threads: run on the main thread, where the module's client lives, and wait
 // (bounded: a stuck call must not hold the hub's network thread forever).
-int HashwebUiBackend::delivery(const QString& op, const QString& topic, const QByteArray& payload, QString& err)
+int NoolBackend::delivery(const QString& op, const QString& topic, const QByteArray& payload, QString& err)
 {
     if (stopping_) {
         err = QStringLiteral("stopping");
@@ -462,7 +462,7 @@ int HashwebUiBackend::delivery(const QString& op, const QString& topic, const QB
         if (!once->exchange(true)) done->set_value({rc, std::move(e)});
     };
     auto result = done->get_future();
-    QPointer<HashwebUiBackend> self(this);
+    QPointer<NoolBackend> self(this);
     QMetaObject::invokeMethod(this, [self, finish, op, topic, payload] {
         if (!self) return finish(1, QStringLiteral("gone"));
         self->deliveryOnMain(op, topic, payload, finish);
@@ -510,7 +510,7 @@ bool saysAlready(const QString& e)
 
 }  // namespace
 
-void HashwebUiBackend::deliveryOnMain(const QString& op, const QString& topic, const QByteArray& payload,
+void NoolBackend::deliveryOnMain(const QString& op, const QString& topic, const QByteArray& payload,
                                       std::function<void(int, QString)> done)
 {
     auto& d = modules().delivery_module;
@@ -535,7 +535,7 @@ void HashwebUiBackend::deliveryOnMain(const QString& op, const QString& topic, c
         // Ephemeral ports (no bare kernel fields), so two Basecamps on one machine coexist.
         const QString cfg = QStringLiteral(R"({"mode":"Core","preset":"logos.dev"})");
         log(QStringLiteral("delivery createNode %1").arg(cfg));
-        QPointer<HashwebUiBackend> self(this);
+        QPointer<NoolBackend> self(this);
         d.createNodeAsync(cfg, [self, done](LogosResult created) {
             if (!self) return done(1, QStringLiteral("gone"));
             if (!created.success && !saysAlready(created.getError())) {
@@ -563,10 +563,10 @@ void HashwebUiBackend::deliveryOnMain(const QString& op, const QString& topic, c
 // and it answers "send queue full". That is backpressure, not a lost message: wait and send the
 // same message again, so the hub's sender slows to the network's pace instead of dropping
 // messages for the next sync exchange to repair. Bounded inside delivery()'s 15 s wait.
-void HashwebUiBackend::sendPaced(const QString& topic, const QByteArray& payload,
+void NoolBackend::sendPaced(const QString& topic, const QByteArray& payload,
                                  std::function<void(int, QString)> done, int delayMs, int waitedMs)
 {
-    QPointer<HashwebUiBackend> self(this);
+    QPointer<NoolBackend> self(this);
     modules().delivery_module.sendAsync(topic, payload, [self, topic, payload, done, delayMs, waitedMs](
                                                             const LogosResult& r) {
         if (r.success) return done(0, {});
@@ -584,7 +584,7 @@ void HashwebUiBackend::sendPaced(const QString& topic, const QByteArray& payload
 }
 
 // Answers every start waiting on the node.
-void HashwebUiBackend::finishStarts(bool ok, const QString& message)
+void NoolBackend::finishStarts(bool ok, const QString& message)
 {
     log(ok ? QStringLiteral("delivery node started") : QStringLiteral("delivery node failed: %1").arg(message));
     auto waiting = std::move(pendingStarts_);
@@ -592,7 +592,7 @@ void HashwebUiBackend::finishStarts(bool ok, const QString& message)
     for (auto& done : waiting) done(ok ? 0 : 1, ok ? QString() : message);
 }
 
-void HashwebUiBackend::armDeliveryEvents()
+void NoolBackend::armDeliveryEvents()
 {
     if (deliveryEventsArmed_) return;
     deliveryEventsArmed_ = true;
@@ -620,4 +620,4 @@ void HashwebUiBackend::armDeliveryEvents()
 }
 
 // The contract-generated slot forwarders, setStateField, emitEvent and pageRoles.
-#include "hashweb_ui_glue.cpp.inc"
+#include "nool_glue.cpp.inc"

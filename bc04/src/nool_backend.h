@@ -1,9 +1,9 @@
 #pragma once
 
-// Nool's backend on Basecamp 0.4.x: the core module hashweb_ui_backend that the view reaches as
-// logos.module("hashweb_ui").
+// Nool's backend on Basecamp 0.4.x: the core module nool_backend that the view reaches as
+// logos.module("nool").
 //
-// It holds no Nool logic. Nool's modules (the hashweb_module hub and the hashweb_ui_backend
+// It holds no Nool logic. Nool's modules (the nool_module hub and the nool_backend
 // session, built for logos-core-nim) ship beside this plugin and run inside nool-host
 // (bc04/host), which plays logosd for them; this class only translates:
 //   - each .rep SLOT -> the backend method of the same name (QVariantMap <-> CBOR);
@@ -11,7 +11,7 @@
 //   - the hub's delivery_module v1 calls -> Basecamp 0.4.x's delivery_module, and its events back.
 
 #include "logos_module_context.h"
-#include "rep_hashweb_ui_source.h"
+#include "rep_nool_source.h"
 
 #include <QAbstractListModel>
 #include <QByteArray>
@@ -48,17 +48,17 @@ private:
 
 }  // namespace nool
 
-class HashwebUiBackend : public HashwebUiSimpleSource, public LogosModuleContext {
+class NoolBackend : public NoolSimpleSource, public LogosModuleContext {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel* pages READ pages CONSTANT)
 
 public:
-    explicit HashwebUiBackend(QObject* parent = nullptr);
-    ~HashwebUiBackend() override;
+    explicit NoolBackend(QObject* parent = nullptr);
+    ~NoolBackend() override;
 
     QAbstractItemModel* pages() const;
 
-#include "hashweb_ui_glue.inc"
+#include "nool_glue.inc"
 
     // nool-host's callbacks land here (on any thread).
     void postEvent(QString id, QByteArray cbor);

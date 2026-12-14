@@ -180,7 +180,7 @@ Item {
             })
         }
     }
-    Loader { id: view; anchors.fill: parent; source: "../src/qml/HashwebView.qml" }
+    Loader { id: view; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
     function findBy(it, pred) {
         if (!it) return null
         if (pred(it)) return it

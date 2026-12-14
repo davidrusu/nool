@@ -9,8 +9,8 @@ import "Brand.js" as Brand
 
 // Nool: notes you write together (the kb.js editor, Qt-native), a Basecamp app
 // over HashWeb.
-// hashweb_module (the hub) owns the documents and every editing gesture;
-// hashweb_ui_backend holds this view's session (open space and page, page
+// nool_module (the hub) owns the documents and every editing gesture;
+// nool_backend holds this view's session (open space and page, page
 // list, presence, uploads) and is reached as logos.module(...). The model
 // is kb.js's: a workspace kv, pages on containment registers, per-page
 // layout TREES of leaf blocks (containers alternate orientation by depth:
@@ -125,7 +125,7 @@ Rectangle {
     }
 
     Settings {
-        category: "hashweb-ui"
+        category: "nool"
         property alias lightTheme: root.light
         property alias handle: root.handle
         property alias lastSpace: root.lastSpace
@@ -210,10 +210,10 @@ Rectangle {
         id: d
         readonly property bool bridged: typeof logos !== "undefined" && !!logos
         // Basecamp 0.4.x (bc04/): no logosd. Its bridge has no streamUpload; the backend is
-        // the app's own module, `hashweb_ui`, which hosts Nool's modules and says when they
+        // the app's own module, `nool`, which hosts Nool's modules and says when they
         // are up (hostReady). The surface is otherwise the same.
         readonly property bool bc04: bridged && typeof logos.streamUpload !== "function"
-        readonly property string moduleName: bc04 ? "hashweb_ui" : "hashweb_ui_backend"
+        readonly property string moduleName: bc04 ? "nool" : "nool_backend"
         readonly property var backend: bridged ? logos.module(moduleName) : null
         readonly property var pages: bridged ? logos.model(moduleName, "pages", true) : null
         // What the views show. Basecamp 0.4.x's model replica drops rows that land while it
@@ -239,7 +239,7 @@ Rectangle {
         target: d.bridged ? logos : null
         ignoreUnknownSignals: true
         function onViewModuleReadyChanged(mod, isReady) {
-            if (mod !== d.moduleName && mod !== "hashweb_ui")
+            if (mod !== d.moduleName && mod !== "nool")
                 return
             d.ready = isReady && d.backend !== null && (!d.bc04 || d.backend.hostReady === true)
             hub.reset()
@@ -248,7 +248,7 @@ Rectangle {
                 d.hydrate()
         }
         function onViewModuleCrashed(mod) {
-            if (mod !== d.moduleName && mod !== "hashweb_ui")
+            if (mod !== d.moduleName && mod !== "nool")
                 return
             d.ready = false
             d.hydrated = false

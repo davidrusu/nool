@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless view tests: the real HashwebView.qml against mock backends.
+# Headless view tests: the real NoolView.qml against mock backends.
 #   tst_flows  keyboard flows against a mock hub that really edits
 #   tst_view   peer edits during drags/typing, re-render cost, surrogates
 set -euo pipefail

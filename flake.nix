@@ -1,5 +1,5 @@
 {
-  description = "hashweb_ui: Nool, the collaborative notes app over HashWeb, for Logos Basecamp (logos-core-nim): QML view + Qt-free C++20 hashweb_ui_backend over hashweb_module";
+  description = "Nool: the collaborative notes app over HashWeb, for Logos Basecamp (logos-core-nim): QML view + Qt-free C++20 nool_backend over nool_module";
 
   inputs = {
     # In step with module-builder's logos-core-nim branch (and the ported reference apps).
@@ -61,10 +61,10 @@
           graphvizStatic = pkgs.callPackage ./nix/graphviz-static.nix { };
           lcnUiModelCddl = "${logos-view-module}/contracts/lcn_ui_model.cddl";
 
-          # The consumer side of hashweb_module: its types and client, rendered from the vendored
+          # The consumer side of nool_module: its types and client, rendered from the vendored
           # contract (contracts/external/, a byte copy of the module's own).
           # Plus the hub's deterministic `logos.schema_response` CBOR, which `open_route` presents.
-          hubClient = pkgs.runCommand "hashweb-ui-hub-client"
+          hubClient = pkgs.runCommand "nool-hub-client"
             {
               nativeBuildInputs = [
                 lcnCommon
@@ -74,25 +74,25 @@
             }
             ''
               mkdir -p $out
-              lcn-common describe --out:$out ${./contracts/external/hashweb_module.cddl}
-              logos-cpp-gen render $out/hashweb_module.lcnbd --out:$out
-              logos-cpp-gen client $out/hashweb_module.lcnbd --out:$out
+              lcn-common describe --out:$out ${./contracts/external/nool_module.cddl}
+              logos-cpp-gen render $out/nool_module.lcnbd --out:$out
+              logos-cpp-gen client $out/nool_module.lcnbd --out:$out
               python3 ${./tools/embed_schema_cbor.py} \
-                ${./contracts/external/hashweb_module.cddl} \
-                $out/hashweb_module_schema.hpp \
-                --namespace hashweb_ui_schemas \
-                --symbol kHashwebModuleSchemaCbor \
-                --guard HASHWEB_UI_HASHWEB_MODULE_SCHEMA_HPP
-              test -s $out/hashweb_module_client.hpp
-              test -s $out/hashweb_module_schema.hpp
+                ${./contracts/external/nool_module.cddl} \
+                $out/nool_module_schema.hpp \
+                --namespace nool_schemas \
+                --symbol kNoolModuleSchemaCbor \
+                --guard NOOL_MODULE_SCHEMA_HPP
+              test -s $out/nool_module_client.hpp
+              test -s $out/nool_module_schema.hpp
             '';
 
           lgx = mkLogosUiLgxPackage {
-            packageName = "hashweb-ui";
+            packageName = "nool";
             inherit version;
             src = ./.;
-            moduleName = "hashweb_ui_backend";
-            contractFile = ./contracts/hashweb_ui_backend.cddl;
+            moduleName = "nool_backend";
+            contractFile = ./contracts/nool_backend.cddl;
             supportFiles = [ lcnUiModelCddl ];
             qmlDir = ./src/qml;
             iconsDir = ./src/icons;
@@ -100,9 +100,9 @@
               display_name = "Nool";
               description = "Notes you write together, peer to peer and offline-first";
               category = "documents";
-              main_qml = "HashwebView.qml";
+              main_qml = "NoolView.qml";
               icon = "nool.png";
-              backend_module = "hashweb_ui_backend";
+              backend_module = "nool_backend";
               intent_actions = [ ];
               min_basecamp_version = "2.0.0";
             };
@@ -114,7 +114,7 @@
         {
           packages = {
             default = lgx;
-            hashweb-ui = lgx;
+            nool = lgx;
             inherit hubClient graphvizStatic;
             generated = lgx.generated;
           };

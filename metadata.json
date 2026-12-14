@@ -1,15 +1,15 @@
 {
-  "name": "hashweb_ui",
+  "name": "nool",
   "display_name": "Nool",
   "version": "0.2.0",
   "type": "ui_qml",
   "backend": "module",
-  "backend_module": "hashweb_ui_backend",
+  "backend_module": "nool_backend",
   "placement": "sandbox",
   "permissions": [],
   "category": "documents",
   "description": "Notes you write together, peer to peer and offline-first (HashWeb over Logos Delivery)",
   "icon": "src/icons/nool.png",
-  "view": "src/qml/HashwebView.qml",
-  "dependencies": ["hashweb_module"]
+  "view": "src/qml/NoolView.qml",
+  "dependencies": ["nool_module"]
 }

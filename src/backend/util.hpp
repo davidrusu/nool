@@ -1,4 +1,4 @@
-// Id, text and encoding helpers for hashweb_ui_backend. Header-only, Qt-free.
+// Id, text and encoding helpers for nool_backend. Header-only, Qt-free.
 #pragma once
 
 #include <array>

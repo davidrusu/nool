@@ -7,11 +7,12 @@
     # The delivery_module Basecamp 0.4.2's catalogue ships (Logos-signed; installed as a dependency).
     delivery_module.url = "github:logos-co/logos-delivery-module/v0.4.2";
 
-    # Nool itself: the view (src/qml, src/icons) and the logos-core-nim hashweb_ui_backend.
-    # Local pins for the dev tree; a release swaps them for the published repos.
-    nool.url = "git+file:///Users/davidrusu/src/hashweb-ui";
-    # The hub (hashweb_module), logos-core-nim build.
-    hub.url = "path:/Users/davidrusu/src/hashseq/basecamp";
+    # Nool itself: the view (src/qml, src/icons) and the logos-core-nim nool_backend, from
+    # this same repository (always the commit being built).
+    nool.url = "path:..";
+    # The hub (nool_module), logos-core-nim build. For the dev loop, build with
+    # `--override-input hub path:$HOME/src/hashseq/basecamp`.
+    hub.url = "github:davidrusu/nool-module";
 
     # nool-host is Rust 2024; the builder's nixpkgs may predate it.
     nixpkgs-rust.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -63,7 +64,7 @@
           cp -R --no-preserve=mode,ownership ${nool}/src/qml/. $out/src/qml/
           cp -R --no-preserve=mode,ownership ${nool}/src/icons/. $out/src/icons/
           python3=${(pkgsFor system).python3}/bin/python3
-          $python3 ${./tools/gen_rep.py} ${nool}/contracts/hashweb_ui_backend.cddl $out/src --check
+          $python3 ${./tools/gen_rep.py} ${nool}/contracts/nool_backend.cddl $out/src --check
         '';
 
       moduleFor =
@@ -89,12 +90,12 @@
             if [ -n "$(find $out/lib -maxdepth 1 -name '*_plugin.dylib' 2>/dev/null)" ]; then
             # The plugin links with undefined symbols allowed, so a missing definition of
             # ours only shows up at dlopen. Catch it here.
-            undef=$(nm -u $out/lib/*_plugin.dylib | c++filt | grep -E 'HashwebUiBackend|nool::' || true)
+            undef=$(nm -u $out/lib/*_plugin.dylib | c++filt | grep -E 'NoolBackend|nool::' || true)
             if [ -n "$undef" ]; then
               echo "undefined symbols of our own in the plugin:"; echo "$undef"; exit 1
             fi
-            install -m 0644 ${hubLib}/lib/libhashweb_module.dylib $out/lib/nool_lcn_hub.dylib
-            install -m 0644 ${uiLib}/lib/libhashweb_ui_backend.dylib $out/lib/nool_lcn_ui.dylib
+            install -m 0644 ${hubLib}/lib/libnool_module.dylib $out/lib/nool_lcn_hub.dylib
+            install -m 0644 ${uiLib}/lib/libnool_backend.dylib $out/lib/nool_lcn_ui.dylib
             for f in $out/lib/nool_lcn_hub.dylib $out/lib/nool_lcn_ui.dylib; do
               chmod u+w "$f"
               install_name_tool -id "@rpath/$(basename "$f")" "$f"

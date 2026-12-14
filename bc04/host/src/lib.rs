@@ -1,12 +1,12 @@
 //! nool-host: runs Nool's logos-core-nim modules inside a Basecamp 0.4.x backend.
 //!
 //! Basecamp 0.4.x has no logosd: a UI app's backend is a Qt core module on liblogos. Nool's
-//! modules are logos-core-nim modules (`hashweb_module`, the hub, in Rust; `hashweb_ui_backend`,
+//! modules are logos-core-nim modules (`nool_module`, the hub, in Rust; `nool_backend`,
 //! the view's session, in C++), which speak the module ABI of the SDKs: `_MODULE_init` with a
 //! Runtime Control binding and a publish callback, `_MODULE_dispatch` with CBOR, and routes to
 //! other modules. This crate is the Runtime for exactly those two, in one process:
 //!
-//! - the backend's route to `hashweb_module` is a direct call into the hub;
+//! - the backend's route to `nool_module` is a direct call into the hub;
 //! - the hub's route to `delivery_module` v1 is translated, here, onto Basecamp 0.4.x's
 //!   `delivery_module` (createNode/start/subscribe/send and its messageReceived events), which
 //!   the Qt shim calls for us through [`Hooks::delivery`];
@@ -280,8 +280,8 @@ impl Host {
             },
         };
         let (name, slot) = match who {
-            Who::Hub => ("hashweb_module", &self.inner.hub),
-            Who::Backend => ("hashweb_ui_backend", &self.inner.backend),
+            Who::Hub => ("nool_module", &self.inner.hub),
+            Who::Backend => ("nool_backend", &self.inner.backend),
         };
         // SAFETY: `input` and what it points to are valid; bindings outlive the module.
         let module = unsafe { Module::load(lib, name, &input) }?;
@@ -390,7 +390,7 @@ fn pump(inner: &Inner, rx: Receiver<Event>) {
     }
 }
 
-/// Event ids are qualified (`hashweb.frame_event`); a subscription may name it bare.
+/// Event ids are qualified (`nool.frame_event`); a subscription may name it bare.
 fn event_matches(subscribed: &str, published: &str) -> bool {
     subscribed == published || published.rsplit('.').next() == Some(subscribed)
 }
@@ -485,12 +485,12 @@ fn bt<const MIN: u64, const MAX: u64>(s: &str) -> BoundedText<MIN, MAX> {
 
 fn record(target: Target, consumer: Who, route_id: &str) -> rc::RouteRecord {
     let module = match target {
-        Target::Hub => "hashweb_module",
+        Target::Hub => "nool_module",
         Target::Delivery => "delivery_module",
     };
     let consumer = match consumer {
-        Who::Hub => "hashweb_module",
-        Who::Backend => "hashweb_ui_backend",
+        Who::Hub => "nool_module",
+        Who::Backend => "nool_backend",
     };
     rc::RouteRecord {
         access: rc::RouteAccess { methods: None, publish_events: None, subscribe_events: None },

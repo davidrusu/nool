@@ -14,7 +14,7 @@ typedef struct NoolHost NoolHost;
 // thread that called into nool-host (the delivery callbacks are made from nool-host's threads).
 typedef struct NoolHostHooks {
     void* user_data;
-    // A backend event for the view: its qualified id (hashweb_ui.<name>_event) and CBOR payload.
+    // A backend event for the view: its qualified id (nool_view.<name>_event) and CBOR payload.
     void (*view_event)(void* user_data, const char* id, const uint8_t* cbor, size_t len);
     // A delivery_module call. `op`: "start" (createNode + start; succeed if already running),
     // "subscribe", "unsubscribe" (topic) or "send" (topic, payload). 0, or nonzero with `err`.
