@@ -120,7 +120,16 @@
             let
               m = moduleFor system;
             in
-            (m.packages.${system} or { })
+            # Names spelled out, values lazy: `src` is a derivation the builder reads at
+            # evaluation time, so forcing `m` builds it. The catalog CI asks which systems
+            # expose `lgx-portable` from a Linux runner; listing the names here answers that
+            # without building a darwin derivation there.
+            builtins.listToAttrs (
+              map (n: { name = n; value = m.packages.${system}.${n}; }) [
+                "default" "generate" "install" "install-portable" "lgx" "lgx-portable"
+                "lib" "nool-generate" "nool-lib" "ui-dev" "ui-dev-portable"
+              ]
+            )
             // {
               nool-host = noolHostFor system;
               src = moduleSrcFor system;
