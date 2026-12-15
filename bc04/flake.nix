@@ -27,7 +27,7 @@
       ...
     }:
     let
-      systems = [ "aarch64-darwin" ];
+      systems = [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ];
       pkgsFor = system: import logos-module-builder.inputs.nixpkgs { inherit system; };
 
       noolHostFor =
@@ -74,40 +74,61 @@
           noolHost = noolHostFor system;
           hubLib = hub.packages.${system}.default;
           uiLib = nool.packages.${system}.default;
+          ext = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
         in
         logos-module-builder.lib.mkLogosQmlModule {
           src = moduleSrcFor system;
           configFile = ./metadata.json;
           flakeInputs = inputs;
-          extraNativeBuildInputs = [ pkgs.darwin.sigtool pkgs.darwin.cctools ];
+          extraNativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.isDarwin [
+            pkgs.darwin.sigtool
+            pkgs.darwin.cctools
+          ];
           preConfigure = ''
             export NOOL_HOST_DIR=${noolHost}
           '';
-          # Nool's two logos-core-nim modules, beside the plugin; nool-host dlopens them. They
-          # may name nothing from the Nix store (a portable package has no store).
+          # Nool's two logos-core-nim modules, beside the plugin; nool-host dlopens them as
+          # nool_lcn_{hub,ui}${ext} (nool_backend.cpp, NOOL_LIB_SUFFIX).
           postInstall = ''
             # The backend's lib output only (the builder runs this hook for its other outputs too).
-            if [ -n "$(find $out/lib -maxdepth 1 -name '*_plugin.dylib' 2>/dev/null)" ]; then
+            if [ -n "$(find $out/lib -maxdepth 1 -name '*_plugin${ext}' 2>/dev/null)" ]; then
             # The plugin links with undefined symbols allowed, so a missing definition of
             # ours only shows up at dlopen. Catch it here.
-            undef=$(nm -u $out/lib/*_plugin.dylib | c++filt | grep -E 'NoolBackend|nool::' || true)
+            undef=$(nm -u $out/lib/*_plugin${ext} | c++filt | grep -E 'NoolBackend|nool::' || true)
             if [ -n "$undef" ]; then
               echo "undefined symbols of our own in the plugin:"; echo "$undef"; exit 1
             fi
-            install -m 0644 ${hubLib}/lib/libnool_module.dylib $out/lib/nool_lcn_hub.dylib
-            install -m 0644 ${uiLib}/lib/libnool_backend.dylib $out/lib/nool_lcn_ui.dylib
-            for f in $out/lib/nool_lcn_hub.dylib $out/lib/nool_lcn_ui.dylib; do
-              chmod u+w "$f"
-              install_name_tool -id "@rpath/$(basename "$f")" "$f"
-              for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/' || true); do
-                case "$dep" in
-                  */libiconv.2.dylib) install_name_tool -change "$dep" /usr/lib/libiconv.2.dylib "$f" ;;
-                  */libc++.1.dylib) install_name_tool -change "$dep" /usr/lib/libc++.1.dylib "$f" ;;
-                  *) echo "nool: $f links $dep, which a portable package cannot carry" >&2; exit 1 ;;
-                esac
-              done
-              codesign -f -s - "$f"
-            done
+            install -m 0644 ${hubLib}/lib/libnool_module${ext} $out/lib/nool_lcn_hub${ext}
+            install -m 0644 ${uiLib}/lib/libnool_backend${ext} $out/lib/nool_lcn_ui${ext}
+          ''
+          + (
+            if pkgs.stdenv.isDarwin then
+              # They may name nothing from the Nix store (a portable package has no store).
+              ''
+                for f in $out/lib/nool_lcn_hub.dylib $out/lib/nool_lcn_ui.dylib; do
+                  chmod u+w "$f"
+                  install_name_tool -id "@rpath/$(basename "$f")" "$f"
+                  for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/' || true); do
+                    case "$dep" in
+                      */libiconv.2.dylib) install_name_tool -change "$dep" /usr/lib/libiconv.2.dylib "$f" ;;
+                      */libc++.1.dylib) install_name_tool -change "$dep" /usr/lib/libc++.1.dylib "$f" ;;
+                      *) echo "nool: $f links $dep, which a portable package cannot carry" >&2; exit 1 ;;
+                    esac
+                  done
+                  codesign -f -s - "$f"
+                done
+              ''
+            else
+              # On Linux the lgx bundler (nix-bundle-dir) rewrites every payload library's
+              # rpath and copies in what it needs, as it does for the plugin.
+              ''
+                for f in $out/lib/nool_lcn_hub.so $out/lib/nool_lcn_ui.so; do
+                  chmod u+w "$f"
+                  patchelf --set-soname "$(basename "$f")" "$f"
+                done
+              ''
+          )
+          + ''
             fi
           '';
         };

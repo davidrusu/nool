@@ -300,10 +300,19 @@ void NoolBackend::log(const QString& line) const
     qInfo().noquote() << "nool:" << line;
 }
 
+// The suffix the flake gives nool_lcn_{hub,ui} on this platform (bc04/flake.nix, postInstall).
+#if defined(_WIN32)
+#define NOOL_LIB_SUFFIX ".dll"
+#elif defined(__APPLE__)
+#define NOOL_LIB_SUFFIX ".dylib"
+#else
+#define NOOL_LIB_SUFFIX ".so"
+#endif
+
 void NoolBackend::onContextReady()
 {
-    const QString hub = besidePlugin(modulePath(), "nool_lcn_hub.dylib");
-    const QString ui = besidePlugin(modulePath(), "nool_lcn_ui.dylib");
+    const QString hub = besidePlugin(modulePath(), "nool_lcn_hub" NOOL_LIB_SUFFIX);
+    const QString ui = besidePlugin(modulePath(), "nool_lcn_ui" NOOL_LIB_SUFFIX);
     QString state = QString::fromStdString(instancePersistencePath());
     if (state.isEmpty())
         state = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/nool");
