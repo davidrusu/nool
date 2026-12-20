@@ -10,6 +10,17 @@
     QVariant delete_page(QVariantMap args) override;
     QVariant rename_page(QVariantMap args) override;
     QVariant drop_page(QVariantMap args) override;
+    QVariant read_canvas(QVariantMap args) override;
+    QVariant canvas_create_board(QVariantMap args) override;
+    QVariant canvas_create_doc(QVariantMap args) override;
+    QVariant canvas_set_pos(QVariantMap args) override;
+    QVariant canvas_reparent(QVariantMap args) override;
+    QVariant canvas_add_ref(QVariantMap args) override;
+    QVariant canvas_remove_ref(QVariantMap args) override;
+    QVariant canvas_rename(QVariantMap args) override;
+    QVariant canvas_tidy(QVariantMap args) override;
+    QVariant canvas_delete(QVariantMap args) override;
+    QVariant board_log(QVariantMap args) override;
     QVariant title_enter(QVariantMap args) override;
     QVariant apply_block_edit(QVariantMap args) override;
     QVariant split_block(QVariantMap args) override;

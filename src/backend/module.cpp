@@ -488,6 +488,7 @@ public:
             hw::Kb_delete_page_request q;
             q.space = space_;
             q.page = *page_;
+            if (!handle_.empty()) q.author = handle_;
             if (!ok_of(c->kb_delete_page(q), e)) return false;
             close_page_locked();
             rebuild_pages_locked(*c);
@@ -505,6 +506,7 @@ public:
             q.space = space_;
             q.page = *page_;
             q.title = r.title;
+            if (!handle_.empty()) q.author = handle_;
             if (!ok_of(c->kb_set_title(q), e)) return false;
             set(view_.page_title, patch_.page_title, r.title.empty() ? std::string("Untitled") : r.title);
             rebuild_pages_locked(*c);
@@ -530,6 +532,215 @@ public:
             }
             if (!ok_of(c->kb_move_page(q), e)) return false;
             rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    // -- the canvas (nool_module's kb_canvas family; thin forwards, signed with the handle) --
+
+    Result<ui::Read_canvas_response> read_canvas(Invocation&, const ui::Read_canvas_request&) override {
+        return answer<ui::Read_canvas_response>([&](Err& e, OkOf<ui::Read_canvas_response>& out) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_canvas_request q;
+            q.space = space_;
+            auto ok = ok_of(c->kb_canvas(q), e);
+            if (!ok) return false;
+            out.canvas.root = hex(ok->root);
+            out.canvas.nodes.reserve(ok->nodes.size());
+            for (const auto& n : ok->nodes) out.canvas.nodes.push_back(canvas_node_of(n));
+            return true;
+        });
+    }
+
+    Result<ui::Canvas_create_board_response> canvas_create_board(Invocation&, const ui::Canvas_create_board_request& r) override {
+        return answer<ui::Canvas_create_board_response>([&](Err& e, auto& out) {
+            std::optional<Id> parent;
+            if (!ref_arg(r.parent, parent, e) || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_create_board_request q;
+            q.space = space_;
+            q.parent = parent;
+            q.x = r.x;  // both or neither: the hub refuses one alone
+            q.y = r.y;
+            sign(q);
+            auto ok = ok_of(c->kb_create_board(q), e);
+            if (!ok) return false;
+            out.node = hex(ok->board);
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Canvas_create_doc_response> canvas_create_doc(Invocation&, const ui::Canvas_create_doc_request& r) override {
+        return answer<ui::Canvas_create_doc_response>([&](Err& e, auto& out) {
+            std::optional<Id> parent;
+            if (!ref_arg(r.parent, parent, e) || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_create_doc_request q;
+            q.space = space_;
+            q.parent = parent;
+            q.x = r.x;  // both or neither: the hub refuses one alone
+            q.y = r.y;
+            sign(q);
+            auto ok = ok_of(c->kb_create_doc(q), e);
+            if (!ok) return false;
+            out.node = hex(ok->page);
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Canvas_set_pos_response> canvas_set_pos(Invocation&, const ui::Canvas_set_pos_request& r) override {
+        return run<ui::Canvas_set_pos_response>([&](Err& e) {
+            auto board = id_arg(r.board, e);
+            auto child = board ? id_arg(r.child, e) : std::nullopt;
+            if (!child || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_set_pos_request q;
+            q.space = space_;
+            q.board = *board;
+            q.child = *child;
+            q.x = r.x;
+            q.y = r.y;
+            sign(q);
+            return ok_of(c->kb_set_pos(q), e).has_value();
+        });
+    }
+
+    Result<ui::Canvas_reparent_response> canvas_reparent(Invocation&, const ui::Canvas_reparent_request& r) override {
+        // Quiet on failure: the view explains a refusal ("loop") where the card was dropped.
+        return answer<ui::Canvas_reparent_response>([&](Err& e, auto&) {
+            auto node = id_arg(r.node, e);
+            auto board = node ? id_arg(r.board, e) : std::nullopt;
+            if (!board || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_reparent_request q;
+            q.space = space_;
+            q.node = *node;
+            q.board = *board;
+            q.x = r.x;
+            q.y = r.y;
+            sign(q);
+            if (!ok_of(c->kb_reparent(q), e)) return false;
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Canvas_add_ref_response> canvas_add_ref(Invocation&, const ui::Canvas_add_ref_request& r) override {
+        return run<ui::Canvas_add_ref_response>([&](Err& e) {
+            auto board = id_arg(r.board, e);
+            auto doc = board ? id_arg(r.doc, e) : std::nullopt;
+            if (!doc || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_add_ref_request q;
+            q.space = space_;
+            q.board = *board;
+            q.doc = *doc;
+            q.x = r.x;
+            q.y = r.y;
+            sign(q);
+            return ok_of(c->kb_add_ref(q), e).has_value();
+        });
+    }
+
+    Result<ui::Canvas_tidy_response> canvas_tidy(Invocation&, const ui::Canvas_tidy_request& r) override {
+        return run<ui::Canvas_tidy_response>([&](Err& e) {
+            std::optional<Id> board;
+            if (!ref_arg(r.board, board, e) || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_tidy_request q;
+            q.space = space_;
+            q.board = board;
+            sign(q);
+            return ok_of(c->kb_tidy(q), e).has_value();
+        });
+    }
+
+    Result<ui::Canvas_remove_ref_response> canvas_remove_ref(Invocation&, const ui::Canvas_remove_ref_request& r) override {
+        return run<ui::Canvas_remove_ref_response>([&](Err& e) {
+            auto board = id_arg(r.board, e);
+            auto doc = board ? id_arg(r.doc, e) : std::nullopt;
+            if (!doc || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_remove_ref_request q;
+            q.space = space_;
+            q.board = *board;
+            q.doc = *doc;
+            sign(q);
+            return ok_of(c->kb_remove_ref(q), e).has_value();
+        });
+    }
+
+    Result<ui::Canvas_rename_response> canvas_rename(Invocation&, const ui::Canvas_rename_request& r) override {
+        return run<ui::Canvas_rename_response>([&](Err& e) {
+            auto node = id_arg(r.node, e);
+            if (!node || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_set_title_request q;
+            q.space = space_;
+            q.page = *node;
+            q.title = r.title;
+            sign(q);
+            if (!ok_of(c->kb_set_title(q), e)) return false;
+            if (page_ == *node)
+                set(view_.page_title, patch_.page_title, r.title.empty() ? std::string("Untitled") : r.title);
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Canvas_delete_response> canvas_delete(Invocation&, const ui::Canvas_delete_request& r) override {
+        return run<ui::Canvas_delete_response>([&](Err& e) {
+            auto node = id_arg(r.node, e);
+            if (!node || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_delete_page_request q;
+            q.space = space_;
+            q.page = *node;
+            sign(q);
+            if (!ok_of(c->kb_delete_page(q), e)) return false;
+            rebuild_pages_locked(*c);  // closes the open page if it was this one
+            return true;
+        });
+    }
+
+    Result<ui::Board_log_response> board_log(Invocation&, const ui::Board_log_request& r) override {
+        return answer<ui::Board_log_response>([&](Err& e, auto& out) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_board_log_request q;
+            q.space = space_;
+            q.limit = r.limit;
+            auto ok = ok_of(c->kb_board_log(q), e);
+            if (!ok) return false;
+            out.entries.reserve(ok->entries.size());
+            for (const auto& h : ok->entries) {
+                ui::Board_log_entry u;
+                u.author = clip(h.author, 64);
+                u.at_ms = h.at_ms;
+                u.op = clip(h.op.empty() ? std::string("change") : h.op, 16);
+                u.node = hex(h.node);
+                u.title = h.title;
+                u.kind = clip(h.kind.value_or(""), 16);
+                u.from = hex(h.from);
+                u.to = hex(h.to);
+                u.x = h.x;
+                u.y = h.y;
+                out.entries.push_back(std::move(u));
+            }
             return true;
         });
     }
@@ -1050,6 +1261,92 @@ private:
         });
     }
 
+    // `run` for a query or a gesture that answers something: `f` fills the success arm.
+    template <class Resp, class F>
+    Result<Resp> answer(F&& f) {
+        Timer t("gesture", timing_on() ? type_name<Resp>() : std::string());
+        Err e;
+        OkOf<Resp> out{};
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            ok = f(e, out);
+            flush_locked();
+        }
+        // Queries fail quietly: the view decides what to say (an older hub has no canvas).
+        if (ok) return ui_ok<Resp>(std::move(out));
+        return ui_fail<Resp>(e);
+    }
+
+    // "" is none; anything else must be an id.
+    bool ref_arg(const std::string& ref, std::optional<Id>& out, Err& e) {
+        out.reset();
+        if (ref.empty()) return true;
+        out = id_arg(ref, e);
+        return out.has_value();
+    }
+
+    // Signed with the handle presence shows (clipped to 64 at set_handle).
+    template <class Q>
+    void sign(Q& q) const {
+        if (!handle_.empty()) q.author = handle_;
+    }
+
+    static ui::Canvas_line canvas_line_of(const hw::Kb_outline_line& l) {
+        ui::Canvas_line u;
+        switch (l.kind) {
+            case hw::Kb_outline_line_Kind::H1: u.kind = ui::Canvas_line_Kind::H1; break;
+            case hw::Kb_outline_line_Kind::H2: u.kind = ui::Canvas_line_Kind::H2; break;
+            case hw::Kb_outline_line_Kind::Li: u.kind = ui::Canvas_line_Kind::Li; break;
+            case hw::Kb_outline_line_Kind::Code: u.kind = ui::Canvas_line_Kind::Code; break;
+            case hw::Kb_outline_line_Kind::P: u.kind = ui::Canvas_line_Kind::P; break;
+            case hw::Kb_outline_line_Kind::Img: u.kind = ui::Canvas_line_Kind::Img; break;
+            case hw::Kb_outline_line_Kind::Row: u.kind = ui::Canvas_line_Kind::Row; break;
+            case hw::Kb_outline_line_Kind::Col: u.kind = ui::Canvas_line_Kind::Col; break;
+        }
+        u.text = clip(l.text, 512);
+        if (l.artifact) u.artifact = hex(*l.artifact);
+        if (l.children) {
+            std::vector<ui::Canvas_line> kids;
+            kids.reserve(l.children->size());
+            for (const auto& c : *l.children) kids.push_back(canvas_line_of(c));
+            u.children = std::move(kids);
+        }
+        return u;
+    }
+
+    static ui::Canvas_node canvas_node_of(const hw::Kb_canvas_node& n) {
+        ui::Canvas_node u;
+        u.obj = hex(n.obj);
+        u.origin = hex(n.origin);
+        u.title = n.title;
+        u.kind = n.kind == hw::Kb_canvas_node_Kind::Board ? ui::Canvas_node_Kind::Board : ui::Canvas_node_Kind::Doc;
+        u.parent = hex(n.parent);
+        u.depth = n.depth;
+        u.x = n.x;
+        u.y = n.y;
+        u.placed = n.placed;
+        u.pos_conflict = n.pos_conflict;
+        u.conflicted = n.conflicted;
+        u.orphan = n.orphan;
+        u.looped = n.looped;
+        u.body = n.body;
+        u.refs.reserve(n.refs.size());
+        for (const auto& r : n.refs) {
+            ui::Canvas_ref ur;
+            ur.board = hex(r.board);
+            ur.x = r.x;
+            ur.y = r.y;
+            ur.pos_conflict = r.pos_conflict;
+            u.refs.push_back(ur);
+        }
+        u.outline.reserve(n.outline.size());
+        for (const auto& l : n.outline) u.outline.push_back(canvas_line_of(l));
+        u.blocks = n.blocks;
+        u.comments = n.comments;
+        return u;
+    }
+
     std::optional<Id> id_arg(const std::string& hex_id, Err& e) {
         auto id = parse_id(hex_id);
         if (!id) fail(e, "invalid-argument", "not a 64-digit hex id: \"" + clip(hex_id, 80) + "\"");
@@ -1482,7 +1779,14 @@ private:
             if (c) {
                 if (reopened) reopened_locked(*c);
                 if (net) apply_network_locked(net->network, net->detail);
-                if (dirty || reopened) rebuild_locked(*c);
+                if (dirty || reopened) {
+                    rebuild_locked(*c);
+                    if (!space_.empty()) {
+                        ui::Canvas_changed_event ev;
+                        ev.space = space_;
+                        emit(std::move(ev));
+                    }
+                }
                 if (tick) presence_tick_locked(*c);
             }
             flush_locked();

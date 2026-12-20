@@ -4,7 +4,8 @@
 #   tst_view   peer edits during drags/typing, re-render cost, surrogates
 set -euo pipefail
 cd "$(dirname "$0")"
-qt=$(nix build --no-link --print-out-paths nixpkgs#qt6.qtdeclarative)
+# Qt 6.9: what Basecamp 0.4.x ships. Newer ones deliver some presses differently.
+qt=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/nixos-25.05#qt6.qtdeclarative)
 export QML_IMPORT_PATH=$qt/lib/qt-6/qml QT_QPA_PLATFORM=offscreen
 status=0
 for t in tst_*.qml; do

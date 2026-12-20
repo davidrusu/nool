@@ -1,0 +1,23 @@
+// Lookup tables NoolView fills key by key. They live here, in a library module, not in
+// `property var`s: Qt 6.9's incremental garbage collector can free an object held only by a
+// QML var property while keys are still being added to it, and the next write crashes
+// (QV4::Object::insertMember on a freed object, seen as a SIGSEGV when many pages change at
+// once). A library module's variables are always reachable. And never `delete` a key: a
+// removed key reshapes the object, and adding a key after that is what crashed. Write
+// `undefined` instead (readers treat it as absent), or use a Map (pageRowRegistry).
+.pragma library
+
+var m = {
+    lastEditSeq: {},
+    imagePending: {},
+    imageCache: {},
+    mathCache: {},
+    blockAuthority: {},
+    pageRowRegistry: new Map(),
+    knownPages: {},
+    replyDrafts: {},
+    leafRegistry: {},
+    seenPeers: {},
+    leafPool: {},
+    mathPending: {}
+}

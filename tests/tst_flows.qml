@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import "../src/qml/Maps.js" as Maps
 // The real view against a mock hub that really edits: blocks of text, with
 // splits / joins / kinds, answered after `lat` ms, events in the backend's
 // order (layout, then focus).
@@ -187,10 +188,10 @@ Item {
         for (var i = 0; i < it.children.length; i++) { var r = findBy(it.children[i], pred); if (r) return r }
         return null
     }
-    function editor(n) { var l = view.item.leafRegistry[oid(n)]; return l ? findBy(l, function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) : null }
+    function editor(n) { var l = Maps.m.leafRegistry[oid(n)]; return l ? findBy(l, function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) : null }
     function title() { return findBy(view.item, function(it) { return it.backendTitle !== undefined }) }
     function focused() {
-        for (var o in view.item.leafRegistry) { var e = editor(num(o)); if (e && e.activeFocus) return { n: num(o), caret: e.cursorPosition } }
+        for (var o in Maps.m.leafRegistry) { var e = editor(num(o)); if (e && e.activeFocus) return { n: num(o), caret: e.cursorPosition } }
         return null
     }
 
@@ -425,8 +426,8 @@ Item {
         // Held Down walks the whole page, long wrapped blocks included: every press
         // lands, none is lost while focus crosses a block boundary.
         function test_held_down_walks_every_block() {
-            var long = "word ".repeat(60)
-            startAt(["a", long, "b", long, "c"], "1", 0)
+            var longText = "word ".repeat(60)
+            startAt(["a", longText, "b", longText, "c"], "1", 0)
             function walk(key, stop) {
                 var seen = []
                 for (var i = 0; i < 40 && !stop(); i++) {
@@ -459,7 +460,7 @@ Item {
         // diff: text that repeats its surroundings would come back trimmed.
         function test_a_paste_over_itself_sends_all_of_it() {
             startAt(["| A | B | | - | - |"], "1", 0)
-            var ed = top.editor("1"), leaf = view.item.leafRegistry[top.oid("1")]
+            var ed = top.editor("1"), leaf = Maps.m.leafRegistry[top.oid("1")]
             ed.select(0, ed.length)
             leaf.pasteArmed = true
             leaf.pasteAt = { start: 0, end: ed.length, len: ed.length }
@@ -498,7 +499,7 @@ Item {
         // Return on a selected image opens a paragraph below it.
         function test_return_on_an_image_writes_below_it() {
             top.setDoc(["intro", "\uFFFC"]); top.blocks[1].img = true; top.publish(); top.push(top.blocks[1], 0, true); wait(150)
-            var leaf = view.item.leafRegistry[top.oid("2")]
+            var leaf = Maps.m.leafRegistry[top.oid("2")]
             verify(leaf.isImageBlock)
             // Focus arriving the generic way (the scope's remembered child is the
             // hidden editor) still ends on the image itself.
@@ -567,7 +568,7 @@ Item {
             typeStr("- item"); settle()
             compare(top.blocks[0].kind, "bullet")
             compare(top.texts(), ["item"])
-            var leaf = view.item.leafRegistry[top.oid("1")]
+            var leaf = Maps.m.leafRegistry[top.oid("1")]
             compare(leaf.blockKind, "bullet")
             top.blocks[0].kind = ""; top.publish(); wait(100)
             compare(leaf.blockKind, "")  // an absent kind is plain, not stale

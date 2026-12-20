@@ -11,6 +11,17 @@ QVariant NoolBackend::new_subpage(QVariantMap args) { return forward("new_subpag
 QVariant NoolBackend::delete_page(QVariantMap args) { return forward("delete_page", args); }
 QVariant NoolBackend::rename_page(QVariantMap args) { return forward("rename_page", args); }
 QVariant NoolBackend::drop_page(QVariantMap args) { return forward("drop_page", args); }
+QVariant NoolBackend::read_canvas(QVariantMap args) { return forward("read_canvas", args); }
+QVariant NoolBackend::canvas_create_board(QVariantMap args) { return forward("canvas_create_board", args); }
+QVariant NoolBackend::canvas_create_doc(QVariantMap args) { return forward("canvas_create_doc", args); }
+QVariant NoolBackend::canvas_set_pos(QVariantMap args) { return forward("canvas_set_pos", args); }
+QVariant NoolBackend::canvas_reparent(QVariantMap args) { return forward("canvas_reparent", args); }
+QVariant NoolBackend::canvas_add_ref(QVariantMap args) { return forward("canvas_add_ref", args); }
+QVariant NoolBackend::canvas_remove_ref(QVariantMap args) { return forward("canvas_remove_ref", args); }
+QVariant NoolBackend::canvas_rename(QVariantMap args) { return forward("canvas_rename", args); }
+QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward("canvas_tidy", args); }
+QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward("canvas_delete", args); }
+QVariant NoolBackend::board_log(QVariantMap args) { return forward("board_log", args); }
 QVariant NoolBackend::title_enter(QVariantMap args) { return forward("title_enter", args); }
 QVariant NoolBackend::apply_block_edit(QVariantMap args) { return forward("apply_block_edit", args); }
 QVariant NoolBackend::split_block(QVariantMap args) { return forward("split_block", args); }
@@ -62,6 +73,7 @@ bool NoolBackend::emitEvent(const QString& id, const QVariantMap& payload)
 {
     if (id == QLatin1String("nool_view.error_event")) { Q_EMIT error(payload); return true; }
     if (id == QLatin1String("nool_view.block_updated_event")) { Q_EMIT blockUpdated(payload); return true; }
+    if (id == QLatin1String("nool_view.canvas_changed_event")) { Q_EMIT canvasChanged(payload); return true; }
     if (id == QLatin1String("nool_view.focus_block_event")) { Q_EMIT focusBlock(payload); return true; }
     if (id == QLatin1String("nool_view.focus_title_event")) { Q_EMIT focusTitle(payload); return true; }
     return false;

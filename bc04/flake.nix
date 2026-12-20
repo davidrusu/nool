@@ -11,7 +11,9 @@
     # this same repository (always the commit being built).
     nool.url = "path:..";
     # The hub (nool_module), logos-core-nim build. For the dev loop, build with
-    # `--override-input hub path:$HOME/src/hashseq/basecamp`.
+    # `--override-input hub "git+file://$HOME/src/hashseq?dir=basecamp"`. Not `path:`: that copies
+    # the whole directory, rust-lib/target included, into the store on every build. git+file
+    # takes tracked files only (uncommitted edits included; `git add` new files).
     hub.url = "github:davidrusu/nool-module";
 
     # nool-host is Rust 2024; the builder's nixpkgs may predate it.

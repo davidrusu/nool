@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import "MathRender.js" as MathJS
 import "KbText.js" as KbText
 import "Brand.js" as Brand
+import "Maps.js" as Maps
 
 // Nool: notes you write together (the kb.js editor, Qt-native), a Basecamp app
 // over HashWeb.
@@ -41,6 +42,37 @@ Rectangle {
         for (var i = 0; i < keys.length; i++) out[keys[i]] = over[keys[i]]
         return out
     }
+    // ── the canvas (CanvasView.qml) ───────────────────────────────────────
+    // Back in the editor: keys go to the page (Esc works at once; a click places the caret,
+    // and the page may still be loading).
+    function focusEditor() {
+        if (!canvasOpen) docScroll.forceActiveFocus()
+    }
+    // Zooming out of the editor (Esc, Cmd+minus, pinch, Ctrl+scroll) shows the space as
+    // boards of cards; zooming into a card clicks back into the editor. The app still opens
+    // in the last document. The old page list is a toggle.
+    property bool canvasOpen: false
+    property bool sidebarOpen: false
+    function zoomOutToCanvas() {
+        if (canvasOpen || joinedSpace === "")
+            return
+        dagOpen = false
+        canvasOpen = true
+        canvasView.arrive(currentPage)
+    }
+    // A peer's page: the canvas zooms to it; the editor just opens it.
+    function followPeer(peer) {
+        if (!peer || !peer.page) return
+        if (canvasOpen) canvasView.follow(peer)
+        else hub.openPage(peer.page)
+    }
+    Connections {
+        target: d.backend
+        ignoreUnknownSignals: true
+        // Read later, never inside the event.
+        function onCanvasChanged(ev) { if (root.canvasOpen) canvasView.requestRefresh() }
+    }
+
     // The op-DAG visualizer replaces the document while open (DagView.qml).
     property bool dagOpen: false
     // One read in flight at most: a big page takes a second or two to lay out, so
@@ -137,8 +169,9 @@ Rectangle {
     property string lastPage: ""
     property bool restorePage: false
     onJoinedSpaceChanged: {
-        seenPeers = ({})
-        knownPages = ({})
+        if (joinedSpace === "") canvasOpen = false
+        Maps.m.seenPeers = ({})
+        Maps.m.knownPages = ({})
         joinedAt = Date.now()
         if (joinedSpace !== "") {
             if (joinedSpace !== lastSpace) lastPage = ""
@@ -148,13 +181,27 @@ Rectangle {
         }
     }
     function maybeRestorePage() {
-        if (!restorePage || joinedSpace === "" || currentPage !== "" || pageProbe.count === 0)
+        if (!restorePage || joinedSpace === "" || pageProbe.count === 0)
             return
+        // The backend reopened a board (a page with pages under it): show it on the canvas.
+        if (currentPage !== "") {
+            restorePage = false
+            for (var j = 0; j < pageProbe.count; j++)
+                if (pageProbe.itemAt(j).modelData.parent === currentPage) { Qt.callLater(zoomOutToCanvas); break }
+            return
+        }
         restorePage = false
-        var pick = pageProbe.itemAt(0).modelData.obj
-        for (var i = 0; i < pageProbe.count; i++)
-            if (pageProbe.itemAt(i).modelData.obj === lastPage) pick = lastPage
-        hub.openPage(pick)
+        // The last page, else the first one: a document (no pages under it) either way,
+        // since a board opens as the canvas, not as an empty page.
+        var pick = "", parents = {}, i
+        for (i = 0; i < pageProbe.count; i++) parents[pageProbe.itemAt(i).modelData.parent] = true
+        for (i = 0; i < pageProbe.count; i++) {
+            var row = pageProbe.itemAt(i).modelData
+            if (row.obj === lastPage && !parents[row.obj]) { pick = lastPage; break }
+            if (pick === "" && !parents[row.obj]) pick = row.obj
+        }
+        if (pick !== "") hub.openPage(pick)
+        else Qt.callLater(zoomOutToCanvas)
     }
     Repeater {
         id: pageProbe
@@ -190,7 +237,8 @@ Rectangle {
     })
     // Peers get a stable tint from their name, so a friend is the same colour
     // on every screen.
-    readonly property var peerTints: ["#08776a", "#c2452d", "#1d6fa5", "#8f5b08", "#8a3f96", "#2f7d32", "#b3306a", "#4a5fb0"]
+    // No orange, red, teal or purple: those mean the accent, a flag, or the brand.
+    readonly property var peerTints: ["#3b82d6", "#5a9e3a", "#d9468f", "#66707f", "#2f63b0", "#7d8c2a", "#b3487f", "#4d6f8f"]
     function peerTint(name) {
         var h = 0
         name = name || ""
@@ -365,7 +413,7 @@ Rectangle {
         // ours it includes (root.editCaughtUp).
         function applyBlockEdit(object, pos, removed, inserted) {
             var seq = ++root.editSeq
-            root.lastEditSeq[object] = seq
+            Maps.m.lastEditSeq[object] = seq
             var last = queue.length > 0 ? queue[queue.length - 1] : null
             if (last && last.method === "apply_block_edit" && last.args.object === object) {
                 var a = last.args
@@ -389,7 +437,7 @@ Rectangle {
                      // a shadow it never had. Drop them; the backend pushes
                      // the hub's text (forced) to resync on.
                      hub.dropQueuedEdits(object)
-                     root.lastEditSeq[object] = seq
+                     Maps.m.lastEditSeq[object] = seq
                  })
         }
         // Key repeat on Backspace (or a second Enter) must not queue a gesture
@@ -434,17 +482,17 @@ Rectangle {
         // An artifact's bytes as a displayable URL ("" until they arrive, or
         // when they are not PNG/JPEG: the sandbox decodes only those).
         function requestImage(artifact) {
-            if (root.imageCache[artifact] || root.imagePending[artifact])
+            if (Maps.m.imageCache[artifact] || Maps.m.imagePending[artifact])
                 return
-            root.imagePending[artifact] = true
+            Maps.m.imagePending[artifact] = true
             direct("request_image", { artifact: artifact }, function(r) {
-                delete root.imagePending[artifact]
+                Maps.m.imagePending[artifact] = undefined
                 var url = r && r.data_url ? root.sandboxUrl(r.data_url) : ""
                 if (url === "")
                     return
-                root.imageCache[artifact] = url
+                Maps.m.imageCache[artifact] = url
                 root.imageCacheRev++
-            }, function() { delete root.imagePending[artifact] })
+            }, function() { Maps.m.imagePending[artifact] = undefined })
         }
 
         // Image upload: the host's file picker hands back an opaque token
@@ -483,7 +531,6 @@ Rectangle {
     property string commentBuffer: ""
     // Reply drafts and the focused reply survive the rail rebuilding its
     // cards (every comments update replaces the model).
-    property var replyDrafts: ({})
     property string replyFocusTag: ""
     function armCommentFocus() {
         var before = {}
@@ -567,9 +614,8 @@ Rectangle {
     // Starts from the clock so a reloaded view never reuses numbers a
     // still-running backend has seen.
     property double editSeq: Date.now() * 1000
-    property var lastEditSeq: ({})
     function editCaughtUp(object, auth) {
-        var mine = lastEditSeq[object] || 0
+        var mine = Maps.m.lastEditSeq[object] || 0
         return mine === 0 || (auth ? (auth.seq || 0) : 0) >= mine
     }
     function errText(e) {
@@ -678,19 +724,17 @@ Rectangle {
         var leaves = flatLeaves || []
         if (leaves.length !== 1) return false
         var rev = authorityRev
-        var a = blockAuthority[leaves[0].obj]
+        var a = Maps.m.blockAuthority[leaves[0].obj]
         return (a ? a.text : leaves[0].text || "") === ""
     }
 
     // Peers seen this session: a newcomer gets a pop and a toast, once. Peers
     // already here when we join just appear.
-    property var seenPeers: ({})
-    property var knownPages: ({})
     property bool justJoined: false
     property double joinedAt: 0
     function greetPeer(name) {
-        if (seenPeers[name]) return false
-        seenPeers[name] = true
+        if (Maps.m.seenPeers[name]) return false
+        Maps.m.seenPeers[name] = true
         if (Date.now() - joinedAt < 3000) return false
         toast.show(name + " dropped in", peerTint(name))
         return true
@@ -724,7 +768,6 @@ Rectangle {
     // block's update before any layout patch from the same read, so an
     // entry is never older than the tree's copy and survives structural
     // changes; the tree's content only seeds blocks without one.
-    property var blockAuthority: ({})
     property int authorityRev: 0
     property var pendingFocusRestore: null
     // Every layout node by origin, for the keyed slot models.
@@ -761,12 +804,12 @@ Rectangle {
         var leaves = flatLeaves || []  // not yet evaluated on the first layout
         for (var i = 0; i < leaves.length; i++)
             live[leaves[i].obj] = true
-        for (var o0 in blockAuthority)
-            if (!live[o0]) delete blockAuthority[o0]
+        for (var o0 in Maps.m.blockAuthority)
+            if (!live[o0]) Maps.m.blockAuthority[o0] = undefined
         // The re-render may hop the focused editor through the stash;
         // restore focus and caret once the new tree settles.
-        for (var o in leafPool) {
-            var l = leafPool[o]
+        for (var o in Maps.m.leafPool) {
+            var l = Maps.m.leafPool[o]
             if (l && l.editorFocused) {
                 pendingFocusRestore = { obj: l.object, caret: l.caretPos() }
                 break
@@ -783,23 +826,21 @@ Rectangle {
     }
 
     // Live leaf editors, keyed by block object id (delegates register).
-    property var leafRegistry: ({})
 
     // kb.js prevLeaves, Qt edition: leaf items PERSIST across structural
     // re-renders, keyed by origin — slots adopt pooled editors instead of
     // recreating them, so focus, caret, and in-flight keystrokes survive
     // splits/joins/kind changes (delegate recreation was eating keystrokes
     // typed during the QtRO round trip).
-    property var leafPool: ({})
     // visible:false would strip focus from a stashed editor mid-reparent;
     // a zero-size clipped host keeps focus alive through the hop.
     Item { id: leafStash; width: 0; height: 0; clip: true }
 
     function adoptLeaf(node, slot) {
-        var l = leafPool[node.origin]
+        var l = Maps.m.leafPool[node.origin]
         if (!l) {
             l = leafComp.createObject(leafStash, { node: node })
-            leafPool[node.origin] = l
+            Maps.m.leafPool[node.origin] = l
         } else {
             l.node = node
         }
@@ -815,10 +856,10 @@ Rectangle {
         var live = {}
         for (var i = 0; i < flatLeaves.length; i++)
             live[flatLeaves[i].origin] = true
-        for (var o in leafPool) {
+        for (var o in Maps.m.leafPool) {
             if (!live[o]) {
-                var l = leafPool[o]
-                delete leafPool[o]
+                var l = Maps.m.leafPool[o]
+                Maps.m.leafPool[o] = undefined
                 if (l) l.destroy()
             }
         }
@@ -851,7 +892,7 @@ Rectangle {
             f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, p.y + r.height - f.height + m))
     }
     function focusBlockAt(object, caret) {
-        var it = leafRegistry[object]
+        var it = Maps.m.leafRegistry[object]
         if (!it) return false
         it.focusAt(caret)
         return true
@@ -876,11 +917,10 @@ Rectangle {
     // DropArea machinery never saw our programmatically-moved ghost, so
     // targeting is manual hit-testing over the registries instead.
     property var hoverDrop: null
-    property var pageRowRegistry: ({})
 
     function leafUnder(x, y) {
-        for (var o in leafPool) {
-            var l = leafPool[o]
+        for (var o in Maps.m.leafPool) {
+            var l = Maps.m.leafPool[o]
             if (!l || !l.parent || l.parent === leafStash)
                 continue
             var pt = l.mapFromItem(root, x, y)
@@ -922,15 +962,14 @@ Rectangle {
             hub.dropToEnd(src)  // below the last block, inside the document column
     }
     function pageRowUnder(x, y) {
-        for (var o in pageRowRegistry) {
-            var r = pageRowRegistry[o]
-            if (!r)
-                continue
+        var hit = null
+        Maps.m.pageRowRegistry.forEach(function(r) {
+            if (hit || !r) return
             var pt = r.mapFromItem(root, x, y)
             if (pt.x >= 0 && pt.y >= 0 && pt.x <= r.width && pt.y <= r.height)
-                return r
-        }
-        return null
+                hit = r
+        })
+        return hit
     }
     function pageZoneFor(r, x, y) {
         var pt = r.mapFromItem(root, x, y)
@@ -959,8 +998,6 @@ Rectangle {
     // under its id. Entries hold SandboxImages budget (64 MB per app), so
     // they are released when the page changes; math renders are small and
     // stay.
-    property var imageCache: ({})
-    property var imagePending: ({})
     property int imageCacheRev: 0
     onCurrentPageChanged: {
         pageOpenedAt = Date.now()
@@ -968,20 +1005,18 @@ Rectangle {
             lastPage = currentPage
             restorePage = false
         }
-        for (var a in imageCache)
+        for (var a in Maps.m.imageCache)
             if (typeof SandboxImages !== "undefined" && SandboxImages)
-                SandboxImages.release(imageCache[a])
-        imageCache = {}
-        imagePending = {}
+                SandboxImages.release(Maps.m.imageCache[a])
+        Maps.m.imageCache = {}
+        Maps.m.imagePending = {}
         imageCacheRev++
     }
 
     // Rendered math, keyed by theme + ("D:"|"I:") + tex → {url,w,h}. The
     // theme tag keeps the two inks in separate cache slots so flipping the
     // theme re-renders rather than serving the other palette's pixels.
-    property var mathCache: ({})
     property int mathCacheRev: 0
-    property var mathPending: ({})
     property var mathQueue: []
     function mathKey(tex, display) {
         return (light ? "L:" : "K:") + (display ? "D:" : "I:") + tex.trim()
@@ -991,9 +1026,9 @@ Rectangle {
     // the stack blew). Everything defers through the zero-interval timer.
     function requestMath(tex, display) {
         var key = mathKey(tex, display)
-        if (tex.trim() === "" || mathCache[key] || mathPending[key])
+        if (tex.trim() === "" || Maps.m.mathCache[key] || Maps.m.mathPending[key])
             return
-        mathPending[key] = true
+        Maps.m.mathPending[key] = true
         mathQueue.push({ key: key, tex: tex.trim(), display: display, ink: th.math })
         mathKickTimer.start()
     }
@@ -1033,7 +1068,7 @@ Rectangle {
                 jobLayout = MathJS.layout(ctx, job.tex, size * 2, job.display)
             } catch (e) {
                 console.warn("mathrender: layout failed for", job.tex, ":", e)
-                delete root.mathPending[job.key]
+                Maps.m.mathPending[job.key] = undefined
                 job = null
                 jobLayout = null
                 mathKickTimer.start()
@@ -1068,9 +1103,9 @@ Rectangle {
             // neither files nor data: URLs; SandboxImages serves the PNG.
             Qt.callLater(function() {
                 var url = root.sandboxUrl(mathCanvas.toDataURL("image/png"))
-                delete root.mathPending[key]
+                Maps.m.mathPending[key] = undefined
                 if (url !== "") {
-                    root.mathCache[key] = { url: url, w: w, h: h, asc: asc }
+                    Maps.m.mathCache[key] = { url: url, w: w, h: h, asc: asc }
                     root.mathCacheRev++
                 }
                 mathKickTimer.start()
@@ -1753,7 +1788,7 @@ Rectangle {
             // (a forced one after a rejected edit); assign before bumping
             // authorityRev so re-evaluating bindings see the new record.
             var rev = root.authorityRev + 1
-            root.blockAuthority[ev.object] = {
+            Maps.m.blockAuthority[ev.object] = {
                 text: ev.text || "",
                 // Plain JS copies: the signal's lists arrive as sequence wrappers
                 // that re-convert an element (text and all) on every index.
@@ -1764,9 +1799,9 @@ Rectangle {
                 rev: rev,
             }
             root.authorityRev = rev
-            var leaf = root.leafRegistry[ev.object]
+            var leaf = Maps.m.leafRegistry[ev.object]
             if (leaf && leaf.node && leaf.node.obj === ev.object)
-                leaf.auth = root.blockAuthority[ev.object]
+                leaf.auth = Maps.m.blockAuthority[ev.object]
             root.timing("update stall", Date.now() - t0, (ev.text || "").length + " chars")
         }
         function onFocusBlock(ev) {
@@ -1839,7 +1874,7 @@ Rectangle {
             return
         }
         if (!target)
-            target = leafRegistry[src]
+            target = Maps.m.leafRegistry[src]
         if (target && keys !== "")
             target.replayKeys(keys, inPlace)
     }
@@ -1867,7 +1902,7 @@ Rectangle {
         onTriggered: {
             if (root.focusBlockAt(targetObject, targetCaret)) {
                 if (pendingKeys.src !== "")
-                    root.replayPending(root.leafRegistry[targetObject], false)
+                    root.replayPending(Maps.m.leafRegistry[targetObject], false)
                 tries = 0
                 stop()
             } else if (tries > 20) {
@@ -2000,7 +2035,8 @@ Rectangle {
                             size: 22
                             name: modelData.name || "peer"
                             fresh: root.greetPeer(name)
-                            HoverHandler { id: peerHover }
+                            HoverHandler { id: peerHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: root.followPeer(parent.modelData) }
                             ToolTip.visible: peerHover.hovered
                             ToolTip.delay: 300
                             ToolTip.text: name
@@ -2030,8 +2066,61 @@ Rectangle {
                     ToolTip.text: "edits are saved here and sync when you're back"
                 }
                 KbTool {
+                    text: "pages"
+                    visible: root.joinedSpace !== "" && !root.canvasOpen
+                    active: root.sidebarOpen
+                    onClicked: root.sidebarOpen = !root.sidebarOpen
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: root.sidebarOpen ? "hide the page list" : "the page list"
+                }
+                KbTool {
+                    text: "zoom out"
+                    visible: root.joinedSpace !== "" && !root.canvasOpen
+                    onClicked: root.zoomOutToCanvas()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "out to the card, then its board (Esc)"
+                }
+                // The canvas's history: grey with a clock; open, a soft fill (never the accent).
+                KbTool {
+                    id: historyTool
+                    text: "History"
+                    visible: root.joinedSpace !== "" && root.canvasOpen
+                    active: canvasView.historyOpen
+                    leftPadding: 11; rightPadding: 11
+                    readonly property color ink: active || hovered ? canvasView.fg : canvasView.muted
+                    contentItem: Row {
+                        spacing: 6
+                        Shape {
+                            width: 13; height: 13
+                            anchors.verticalCenter: parent.verticalCenter
+                            preferredRendererType: Shape.CurveRenderer
+                            ShapePath {
+                                strokeColor: historyTool.ink; fillColor: "transparent"; strokeWidth: 1.4
+                                capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                                PathSvg { path: "M11.7 6.5A5.2 5.2 0 1 1 1.3 6.5A5.2 5.2 0 1 1 11.7 6.5ZM6.5 3.6v3.1l2 1.3" }
+                            }
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: historyTool.text
+                            color: historyTool.ink
+                            font.family: root.proseFont; font.pixelSize: 13; font.weight: Font.Medium
+                        }
+                    }
+                    background: Rectangle {
+                        radius: 9
+                        color: historyTool.active || historyTool.hovered ? canvasView.soft : "transparent"
+                    }
+                    onClicked: canvasView.historyOpen = !canvasView.historyOpen
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "every change to boards and their layout, across the space"
+                }
+                KbTool {
                     text: "history"
-                    visible: root.joinedSpace !== "" && root.currentPage !== ""
+                    visible: root.joinedSpace !== "" && root.currentPage !== "" && !root.canvasOpen
                     active: root.dagOpen
                     onClicked: root.dagOpen = !root.dagOpen
                     ToolTip.visible: hovered
@@ -2370,18 +2459,60 @@ Rectangle {
         }
 
         // ── workspace: sidebar + document + comments ──────────────────────
-        RowLayout {
-            id: workspace
+        Item {
+            id: workspaceArea
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: root.joinedSpace !== ""
+
+        CanvasView {
+            id: canvasView
+            objectName: "canvasView"
+            anchors.fill: parent
+            z: 2
+            visible: root.canvasOpen
+            active: root.canvasOpen && d.ready
+            ready: d.ready
+            light: root.light
+            proseFont: root.proseFont
+            hub: hub
+            space: root.joinedSpace
+            currentPage: root.currentPage
+            pageRows: d.pagesView
+            presence: root.presence
+            tintFor: function(name) { return root.peerTint(name) }
+            imageFor: function(artifact) { return Maps.m.imageCache[artifact] || "" }
+            imageRev: root.imageCacheRev
+            onEnterDoc: function(obj) { if (obj !== root.currentPage) hub.openPage(obj) }
+            onEditorReached: {
+                root.canvasOpen = false
+                Qt.callLater(root.focusEditor)
+            }
+            onNotify: function(message) { toast.show(message, canvasView.accent) }
+        }
+
+        RowLayout {
+            id: workspace
+            anchors.fill: parent
+            // Hidden under the canvas (its focus goes with it); shown again for the lens.
+            visible: !root.canvasOpen || canvasView.lensBusy
             spacing: 0
+            // Esc and Cmd+minus that nothing in the editor took: out to the canvas.
+            Keys.onPressed: function(event) {
+                var cmd = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
+                if (event.key === Qt.Key_Escape
+                        || (cmd && (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore))) {
+                    event.accepted = true
+                    root.zoomOutToCanvas()
+                }
+            }
             // Narrow windows (half a laptop screen): the side columns give way
             // so the text keeps a readable measure; at full size nothing moves.
             readonly property bool narrow: width < 1000
 
-            // ── page tree sidebar ─────────────────────────────────────────
+            // ── page tree sidebar (a toggle: the canvas is the way around now) ──
             Rectangle {
+                visible: root.sidebarOpen
                 Layout.preferredWidth: workspace.narrow ? 170 : 220
                 Layout.fillHeight: true
                 color: root.th.panel
@@ -2527,16 +2658,22 @@ Rectangle {
                                 x: 11; width: 1; height: parent.height
                                 Ripple { id: knot; tint: root.th.accent2; from: 6; to: 18 }
                             }
-                            Component.onCompleted: {
-                                root.pageRowRegistry[pageObj] = pageRow
-                                if (!root.knownPages[pageObj]) {
-                                    root.knownPages[pageObj] = true
+                            // Registered just after creation, not during it: writing these
+                            // tables from onCompleted, while the list rebuilds its rows on a
+                            // page change, crashed Qt 6.9's JS engine (a freed object in
+                            // QV4::Object::insertMember) when many pages changed at once.
+                            function register() {
+                                if (!pageObj) return
+                                Maps.m.pageRowRegistry.set(pageObj, pageRow)
+                                if (!Maps.m.knownPages[pageObj]) {
+                                    Maps.m.knownPages[pageObj] = true
                                     if (Date.now() - root.joinedAt > 3000) knot.ping()
                                 }
                             }
+                            Component.onCompleted: Qt.callLater(register)
                             Component.onDestruction: {
-                                if (root.pageRowRegistry[pageObj] === pageRow)
-                                    delete root.pageRowRegistry[pageObj]
+                                if (Maps.m.pageRowRegistry.get(pageObj) === pageRow)
+                                    Maps.m.pageRowRegistry.delete(pageObj)
                             }
 
                             MouseArea {
@@ -2617,7 +2754,7 @@ Rectangle {
                 }
             }
 
-            Rectangle { width: 1; Layout.fillHeight: true; color: root.th.border }
+            Rectangle { visible: root.sidebarOpen; width: 1; Layout.fillHeight: true; color: root.th.border }
 
             // ── document: title + recursive layout tree ──────────────────
             DagView {
@@ -2653,6 +2790,27 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                // Zooming out of the page (Ctrl/Cmd+scroll or a pinch) leaves for the canvas.
+                // On the Flickable, so they run before it scrolls.
+                // One per key: a handler takes exactly the modifiers it names.
+                component ZoomOutWheel: WheelHandler {
+                    parent: docScroll.contentItem
+                    target: null
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    property real out: 0
+                    onWheel: function(w) {
+                        var dy = w.pixelDelta.y !== 0 ? w.pixelDelta.y / 80 : w.angleDelta.y / 120
+                        out = dy < 0 ? out - dy : dy > 0 ? 0 : out
+                        if (out >= 1.5) { out = 0; root.zoomOutToCanvas() }
+                    }
+                }
+                ZoomOutWheel { acceptedModifiers: Qt.ControlModifier }
+                ZoomOutWheel { acceptedModifiers: Qt.MetaModifier }
+                PinchHandler {
+                    parent: docScroll.contentItem
+                    target: null
+                    onActiveScaleChanged: if (active && activeScale < 0.8) root.zoomOutToCanvas()
+                }
 
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 ColumnLayout {
@@ -2664,11 +2822,12 @@ Rectangle {
                     width: Math.max(200, Math.min(720, docScroll.width - x - (workspace.narrow ? 20 : 32)))
                     spacing: 4
 
-                    Item { implicitHeight: root.parentTrail.length > 0 ? 24 : 40 }
+                    Item { implicitHeight: pathRow.visible ? 24 : 40 }
 
-                    // Sub-pages show where they live; top-level pages need nothing.
+                    // Sub-pages show where they live; then, quietly, the way back out.
                     Row {
-                        visible: root.currentPage !== "" && root.parentTrail.length > 0
+                        id: pathRow
+                        visible: root.currentPage !== "" && (root.parentTrail.length > 0 || root.joinedSpace !== "")
                         Layout.fillWidth: true
                         Layout.bottomMargin: 4
                         spacing: 4
@@ -2676,7 +2835,9 @@ Rectangle {
                             model: root.parentTrail
                             Label {
                                 required property var modelData
-                                text: (modelData.title || "untitled") + "  ›"
+                                required property int index
+                                // The chevrons run between the boards; the last one needs none.
+                                text: (modelData.title || "untitled") + (index < root.parentTrail.length - 1 ? "  ›" : "")
                                 color: crumbArea.containsMouse ? root.th.accent : root.th.dim
                                 font.family: root.proseFont
                                 font.pixelSize: 12
@@ -2684,6 +2845,17 @@ Rectangle {
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: hub.openPage(parent.modelData.obj) }
                             }
+                        }
+                        Label {
+                            leftPadding: root.parentTrail.length > 0 ? 10 : 0
+                            visible: root.joinedSpace !== ""
+                            text: "Esc back to the card"
+                            color: escArea.containsMouse ? root.th.text : root.th.dim
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                            MouseArea { id: escArea; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.zoomOutToCanvas() }
                         }
                     }
 
@@ -2766,7 +2938,7 @@ Rectangle {
                             event.accepted = true
                             commit()
                             var first = root.flatLeaves.length > 0 ? root.flatLeaves[0] : null
-                            var leaf = first ? root.leafRegistry[first.obj] : null
+                            var leaf = first ? Maps.m.leafRegistry[first.obj] : null
                             if (leaf && leaf.plainText() === "")
                                 root.focusBlockAt(first.obj, 0)
                             else
@@ -2821,11 +2993,16 @@ Rectangle {
                         Squiggle { Layout.alignment: Qt.AlignHCenter; scale: 1.5; Layout.bottomMargin: 6 }
                         Label {
                             Layout.alignment: Qt.AlignHCenter
-                            text: pageList.count > 0 ? "pick a page on the left, or start a new one"
+                            text: pageList.count > 0 ? "zoom out to pick a page, or start a new one"
                                                      : "no pages in this space yet"
                             color: root.th.dim
                             font.family: root.proseFont
                             font.pixelSize: 15
+                        }
+                        KbTool {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "zoom out to the boards (Esc)"
+                            onClicked: root.zoomOutToCanvas()
                         }
                         Button {
                             id: emptyNewPage
@@ -2893,7 +3070,7 @@ Rectangle {
                             onClicked: {
                                 var leaves = root.flatLeaves
                                 var last = leaves.length > 0 ? leaves[leaves.length - 1] : null
-                                var leaf = last ? root.leafRegistry[last.obj] : null
+                                var leaf = last ? Maps.m.leafRegistry[last.obj] : null
                                 if (leaf && leaf.plainText() === "" && !leaf.isTableBlock && !leaf.isImageBlock)
                                     root.focusBlockAt(last.obj, 0)
                                 else
@@ -3084,7 +3261,7 @@ Rectangle {
                                             text = ""
                                         }
                                     }
-                                    onTextChanged: root.replyDrafts[commentCard.modelData.tag] = text
+                                    onTextChanged: Maps.m.replyDrafts[commentCard.modelData.tag] = text
                                     objectName: "replyField"
                                     onActiveFocusChanged: {
                                         if (activeFocus) root.replyFocusTag = commentCard.modelData.tag
@@ -3093,7 +3270,7 @@ Rectangle {
                                     Keys.onEscapePressed: { root.replyFocusTag = ""; focus = false }
                                     Component.onCompleted: {
                                         var tag = commentCard.modelData.tag
-                                        text = root.replyDrafts[tag] || ""
+                                        text = Maps.m.replyDrafts[tag] || ""
                                         var take = false
                                         if (root.claimsNewComment(commentCard.modelData)) {
                                             root.commentArmedAt = 0
@@ -3113,6 +3290,7 @@ Rectangle {
                     }
                 }
             }
+        }
         }
     }
 
@@ -3214,7 +3392,7 @@ Rectangle {
 
             // Content authority: blockUpdated pushes newer text/spans/embeds
             // than the (structure-frozen) tree carries.
-            // Set by hand (onNodeChanged, root.onBlockUpdated via leafRegistry), not bound
+            // Set by hand (onNodeChanged, root.onBlockUpdated via Maps.m.leafRegistry), not bound
             // to a page-wide counter: a push then wakes only its own block, so typing
             // costs the same on a 10-block page as on a 1000-block one.
             property var auth: undefined
@@ -3467,7 +3645,7 @@ Rectangle {
                         if (isEq) {
                             root.requestMath(sp.text, true)
                         } else if (isMath) {
-                            var hit = root.mathCache[root.mathKey(sp.text, false)]
+                            var hit = Maps.m.mathCache[root.mathKey(sp.text, false)]
                             if (!hit) root.requestMath(sp.text, false)
                             else if (!(caret >= off && caret <= off + len)) out[i] = hit.w
                         }
@@ -3636,10 +3814,10 @@ Rectangle {
             // found nothing (caught live: title Enter never moved focus
             // into the new block).
             onNodeChanged: {
-                auth = node ? root.blockAuthority[node.obj] : undefined
+                auth = node ? Maps.m.blockAuthority[node.obj] : undefined
                 if (!node)
                     return
-                root.leafRegistry[node.obj] = leafRoot
+                Maps.m.leafRegistry[node.obj] = leafRoot
                 // A structural change hands every pooled leaf a new node;
                 // only an unseeded editor renders here, the rest sync (a
                 // no-op when the editor already shows this text).
@@ -3649,8 +3827,8 @@ Rectangle {
                     syncAuth()
             }
             Component.onDestruction: {
-                if (node && root.leafRegistry[node.obj] === leafRoot)
-                    delete root.leafRegistry[node.obj]
+                if (node && Maps.m.leafRegistry[node.obj] === leafRoot)
+                    Maps.m.leafRegistry[node.obj] = undefined
             }
 
             // Every push, text changed or not (a push may only advance the
@@ -4318,7 +4496,7 @@ Rectangle {
                             id: eqFace
                             readonly property var hit:
                                 (root.mathCacheRev,
-                                 root.mathCache[root.mathKey(leafRoot.eqTex, true)])
+                                 Maps.m.mathCache[root.mathKey(leafRoot.eqTex, true)])
                             visible: !blockEditor.activeFocus
                                      && leafRoot.hasEqblock && !!hit
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -4374,7 +4552,7 @@ Rectangle {
                                     && blockEditor.cursorPosition <= modelData.end
                                 readonly property var hit:
                                     (root.mathCacheRev,
-                                     root.mathCache[root.mathKey(modelData.tex, false)])
+                                     Maps.m.mathCache[root.mathKey(modelData.tex, false)])
 
                                 Image {
                                     visible: !mathOverlay.editing && !!mathOverlay.hit
@@ -4653,12 +4831,12 @@ Rectangle {
                             Image {
                                 id: img
                                 x: 4; y: 4
-                                source: (root.imageCacheRev, root.imageCache[payload] || "")
+                                source: (root.imageCacheRev, Maps.m.imageCache[payload] || "")
                                 fillMode: Image.PreserveAspectFit
                                 width: Math.min(implicitWidth, embedStrip.width - 8)
                                 asynchronous: true
                                 Component.onCompleted: {
-                                    if (!root.imageCache[payload] && d.ready)
+                                    if (!Maps.m.imageCache[payload] && d.ready)
                                         hub.requestImage(payload)
                                 }
                             }

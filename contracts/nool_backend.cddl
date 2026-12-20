@@ -227,6 +227,119 @@ nool_view.drop_page_request = {
 }
 nool_view.drop_page_response = {} / { failure: nool_view.failure }
 
+; -- the canvas (boards of cards: nool_module's kb_canvas family) --
+;
+; Every page-tree node is a card on its parent's board: a board (`kind: "board"`, or a page
+; with subpages) or a document. Positions are canvas units on the parent board; a node with
+; no position is laid out by the view (a grid in child order). A document may also sit on
+; other boards (`refs`). The root board is the workspace (`root`). Gestures are signed with
+; the handle presence shows, and land in the space's board history.
+
+; An image is a line of its own (`img`, no text): `artifact` is what request_image takes.
+; A `row` (no text) holds its columns in `children`; a `col` is a column of several lines.
+nool_view.canvas_line = {
+  kind: "h1" / "h2" / "p" / "li" / "code" / "img" / "row" / "col",
+  text: tstr .size (0..512),
+  ? artifact: nool_view.hex,
+  ? children: [* nool_view.canvas_line],
+}
+
+nool_view.canvas_ref = {
+  board: nool_view.hex,
+  x: int32,
+  y: int32,
+  pos_conflict: bool,
+}
+
+nool_view.canvas_node = {
+  obj: nool_view.hex,
+  origin: nool_view.hex,
+  title: tstr,
+  kind: "board" / "doc",
+  ; "" for an unplaced node (an orphan, shown on the root board, flagged).
+  parent: nool_view.ref,
+  depth: uint32,
+  ; `placed`: the position is stored; else (x, y) is the hub's auto-layout slot.
+  x: int32,
+  y: int32,
+  placed: bool,
+  pos_conflict: bool,
+  ; Moved to different places at once: frozen at the last agreed place until moved again.
+  conflicted: bool,
+  orphan: bool,
+  ; One of the boards whose moves formed a loop (all of them sit on the root, flagged).
+  looped: bool,
+  refs: [* nool_view.canvas_ref],
+  ; The page has a body: a document's text, or a legacy board's own notes.
+  body: bool,
+  outline: [* nool_view.canvas_line],
+  blocks: uint32,
+  comments: uint32,
+}
+
+nool_view.canvas = {
+  root: nool_view.hex,
+  nodes: [* nool_view.canvas_node],
+}
+
+; The whole canvas of the open space, read now. canvas_changed_event says when to read again.
+nool_view.read_canvas_request = {}
+nool_view.read_canvas_response = { canvas: nool_view.canvas } / { failure: nool_view.failure }
+
+; A new board or document on `parent` ("" for the root board) at (x, y), or without them
+; unplaced, for the view to lay out; answers its id.
+nool_view.canvas_create_board_request = { parent: nool_view.ref, ? x: int32, ? y: int32 }
+nool_view.canvas_create_board_response = { node: nool_view.hex } / { failure: nool_view.failure }
+
+nool_view.canvas_create_doc_request = { parent: nool_view.ref, ? x: int32, ? y: int32 }
+nool_view.canvas_create_doc_response = { node: nool_view.hex } / { failure: nool_view.failure }
+
+; A card dropped on its own board: `child` is a node on `board` or a document referenced there.
+nool_view.canvas_set_pos_request = { board: nool_view.hex, child: nool_view.hex, x: int32, y: int32 }
+nool_view.canvas_set_pos_response = {} / { failure: nool_view.failure }
+
+; A card dropped onto another board: `node` moves there (with everything in it). Moving a
+; board into its own subtree is refused (invalid-argument, detail "loop"); moving a flagged
+; node again, even onto the board it is on, settles it.
+nool_view.canvas_reparent_request = { node: nool_view.hex, board: nool_view.hex, x: int32, y: int32 }
+nool_view.canvas_reparent_response = {} / { failure: nool_view.failure }
+
+; "Also on": the document `doc` shown on `board` as well (its home does not change).
+nool_view.canvas_add_ref_request = { board: nool_view.hex, doc: nool_view.hex, x: int32, y: int32 }
+nool_view.canvas_add_ref_response = {} / { failure: nool_view.failure }
+
+nool_view.canvas_remove_ref_request = { board: nool_view.hex, doc: nool_view.hex }
+nool_view.canvas_remove_ref_response = {} / { failure: nool_view.failure }
+
+; Rename or delete any node (rename_page / delete_page act on the open page).
+nool_view.canvas_rename_request = { node: nool_view.hex, title: tstr .size (0..1024) }
+nool_view.canvas_rename_response = {} / { failure: nool_view.failure }
+
+; Hands `board`'s own children back to the view's layout ("" for the root board).
+nool_view.canvas_tidy_request = { board: nool_view.ref }
+nool_view.canvas_tidy_response = {} / { failure: nool_view.failure }
+
+nool_view.canvas_delete_request = { node: nool_view.hex }
+nool_view.canvas_delete_response = {} / { failure: nool_view.failure }
+
+; The space's board history, newest first: who changed the structure, what, and when.
+; `op` is create / move / reparent / ref_add / ref_remove / rename / delete.
+nool_view.board_log_entry = {
+  author: tstr .size (0..64),
+  at_ms: uint64,
+  op: tstr .size (1..16),
+  node: nool_view.hex,
+  title: tstr,
+  kind: tstr .size (0..16),
+  from: nool_view.ref,
+  to: nool_view.ref,
+  ? x: int32,
+  ? y: int32,
+}
+
+nool_view.board_log_request = { ? limit: uint32 }
+nool_view.board_log_response = { entries: [* nool_view.board_log_entry] } / { failure: nool_view.failure }
+
 ; Enter in the title: a fresh first block (kb.js title keydown).
 nool_view.title_enter_request = {}
 nool_view.title_enter_response = {} / { failure: nool_view.failure }
@@ -458,6 +571,9 @@ nool_view.block_updated_event = {
   forced: bool,
   seq: uint64,
 }
+
+; The open space changed (anyone's edit): a view showing the canvas reads it again.
+nool_view.canvas_changed_event = { space: tstr .size (0..64) }
 
 ; Put the caret in this block after a structural change.
 nool_view.focus_block_event = { object: nool_view.hex, caret: uint32 }

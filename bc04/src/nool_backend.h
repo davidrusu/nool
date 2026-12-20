@@ -50,7 +50,8 @@ private:
 
 class NoolBackend : public NoolSimpleSource, public LogosModuleContext {
     Q_OBJECT
-    Q_PROPERTY(QAbstractItemModel* pages READ pages CONSTANT)
+    // The page list is not a remoted model: Basecamp 0.4.x's QtRO model replica crashes on
+    // quick structural changes (rowsRemoved against a stale cache). The view reads pageRows.
 
 public:
     explicit NoolBackend(QObject* parent = nullptr);

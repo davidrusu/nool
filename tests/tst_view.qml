@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import "../src/qml/Maps.js" as Maps
 Item {
     id: top
     width: 1100; height: 800
@@ -68,6 +69,20 @@ Item {
         function v() { return view.item }
         function reset(layout) { backend.layout = layout; wait(150); top.calls = [] }
 
+        function test_0_zoom_out_of_the_page_data() {
+            return [{ tag: "ctrl", mod: Qt.ControlModifier }, { tag: "cmd", mod: Qt.MetaModifier }]
+        }
+        function test_0_zoom_out_of_the_page(data) {
+            reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])
+            v().canvasOpen = false
+            mouseWheel(top, 500, 400, 0, -120); mouseWheel(top, 500, 400, 0, -240)
+            verify(!v().canvasOpen, "a plain scroll stays in the page")
+            mouseWheel(top, 500, 400, 0, -120, Qt.NoButton, data.mod)
+            mouseWheel(top, 500, 400, 0, -120, Qt.NoButton, data.mod)
+            verify(v().canvasOpen)
+            v().canvasOpen = false
+            wait(50)
+        }
         function test_1_drag_layout_change_data() {
             return [
                 { tag: "peer-inserts-block", next: [top.leaf("1", "alpha"), top.leaf("9", "new"), top.leaf("2", "beta"), top.leaf("3", "gamma")] },
@@ -78,7 +93,7 @@ Item {
         }
         function test_1_drag_layout_change(data) {
             reset([top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("3", "gamma")])
-            var l1 = v().leafRegistry[top.oid("1")], l3 = v().leafRegistry[top.oid("3")]
+            var l1 = Maps.m.leafRegistry[top.oid("1")], l3 = Maps.m.leafRegistry[top.oid("3")]
             verify(l1 && l3)
             var h = top.handleOf(l1)
             verify(h)
@@ -96,14 +111,14 @@ Item {
             wait(120)
             console.log(data.tag, "after release: dragOrigin", JSON.stringify(v().dragOrigin), "hover", JSON.stringify(v().hoverDrop), "calls", JSON.stringify(top.calls), "ms", Date.now() - t0)
             // can a new drag still start?
-            var l2 = v().leafRegistry[top.oid("2")]
+            var l2 = Maps.m.leafRegistry[top.oid("2")]
             if (l2) { var h2 = top.handleOf(l2); mousePress(h2, 3, 8); console.log(data.tag, "second drag origin", v().dragOrigin); mouseRelease(h2, 3, 8) }
-            console.log(data.tag, "final dragOrigin", JSON.stringify(v().dragOrigin), "pool", Object.keys(v().leafPool).length)
+            console.log(data.tag, "final dragOrigin", JSON.stringify(v().dragOrigin), "pool", Object.keys(Maps.m.leafPool).length)
         }
 
         function test_2_inflight_typing_vs_layout() {
             reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])
-            var l1 = v().leafRegistry[top.oid("1")]
+            var l1 = Maps.m.leafRegistry[top.oid("1")]
             var ed = top.editorOf(l1)
             ed.forceActiveFocus(); ed.cursorPosition = 5
             ed.insert(5, "X")
@@ -136,10 +151,10 @@ Item {
             for (var i = 0; i < n; i++) a.push(top.leaf("" + (100 + i), "Paragraph " + i + " lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor."))
             var t0 = Date.now(); backend.layout = a; wait(0); var t1 = Date.now()
             wait(300)
-            var revs = 0; for (var o in v().leafPool) revs += v().leafPool[o].renderRev
+            var revs = 0; for (var o in Maps.m.leafPool) if (Maps.m.leafPool[o]) revs += Maps.m.leafPool[o].renderRev
             var b = a.slice(); b.splice(150, 0, top.leaf("x", ""))
             var t2 = Date.now(); backend.layout = b; wait(0); var t3 = Date.now()
-            var revs2 = 0; for (var o2 in v().leafPool) revs2 += v().leafPool[o2].renderRev
+            var revs2 = 0; for (var o2 in Maps.m.leafPool) if (Maps.m.leafPool[o2]) revs2 += Maps.m.leafPool[o2].renderRev
             console.log("initial", n, "blocks:", t1 - t0, "ms; one-block insert (an Enter):", t3 - t2, "ms; editor re-renders on insert:", revs2 - revs)
             var t4 = Date.now()
             for (var k = 0; k < 20; k++) backend.blockUpdated({ object: top.oid("100"), text: "k" + k, spans: [{ text: "k" + k, marks: [] }], embeds: [], forced: false })
@@ -166,7 +181,7 @@ Item {
                 return Date.now() - t0 - 20
             }
             reset([code("c", lines.join("\n"))])
-            var l = v().leafRegistry[top.oid("c")]
+            var l = Maps.m.leafRegistry[top.oid("c")]
             var ed = top.editorOf(l)
             compare(l.plainText(), lines.join("\n"))
             var at = 0; for (i = 0; i < 300; i++) at += lines[i].length + 1
@@ -193,7 +208,7 @@ Item {
 
         function test_4_surrogates() {
             reset([top.leaf("1", "a😀b")])
-            var l1 = v().leafRegistry[top.oid("1")]
+            var l1 = Maps.m.leafRegistry[top.oid("1")]
             var ed = top.editorOf(l1)
             ed.forceActiveFocus()
             ed.insert(1, "😁")
