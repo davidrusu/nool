@@ -7,8 +7,8 @@ _module = "nool_module"
 ; The hub holds one HashWeb replica per joined space, persists it under the instance's
 ; state directory, and relays the tagged wire frames of ENCODING_SPEC.md between local
 ; peers (`apply_frame` in, `frame_event` out) and the network (`delivery_module`, one
-; content topic per space). Frame kinds: 0xDE delta (authored ops), 0xAF artifact
-; (content-addressed bytes), anything else an ops snapshot (the hello / resync path).
+; content topic per space). Frame kinds: 0xDF delta (authored ops and the small artifacts they
+; name), 0xAF artifact (content-addressed bytes), anything else an ops snapshot (the hello / resync path).
 ; Applying a frame twice is a no-op (CRDT union), so peers may replay freely, including
 ; hearing their own `apply_frame` back as a `frame_event`.
 ;
@@ -831,7 +831,7 @@ nool.kb_edit_response =
   { failure: nool.failure }
 
 ; A fresh block right after `after` in its parent, or first in the body when absent, shaped
-; by `act`: "bullet" / "number" (list kinds), "heading" (a "# " prefix), "codeblock" /
+; by `act`: "bullet" / "number" (list kinds), "heading" (a "# " prefix; up to "### "), "codeblock" /
 ; "eqblock" (a region), "table" (a 2x2 table), anything else a paragraph.
 nool.kb_insert_block_request = {
   space: nool.space,
@@ -880,7 +880,8 @@ nool.kb_join_block_response =
   { ? focus: nool.kb_focus } /
   { failure: nool.failure }
 
-; The block's kind register: "bullet" / "number" / "lang:<info>" ...; "" clears it.
+; The block's kind register: "bullet" / "number", nested as "bullet:<level>" and counting from a
+; given number as "number@<n>" ("number:1@4"); "quote"; "lang:<info>" ...; "" clears it.
 nool.kb_set_block_kind_request = {
   space: nool.space,
   page: nool.id,
