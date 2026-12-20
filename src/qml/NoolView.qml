@@ -174,6 +174,7 @@ Rectangle {
         Maps.m.seenPeers = ({})
         Maps.m.knownPages = ({})
         joinedAt = Date.now()
+        queueAnnounce("", 0)
         if (joinedSpace !== "") {
             if (joinedSpace !== lastSpace) lastPage = ""
             lastSpace = joinedSpace
@@ -783,8 +784,13 @@ Rectangle {
         toast.show(name + " dropped in", peerTint(name))
         return true
     }
+    // Where we are, for the others in the space: the open document (and the caret, once
+    // placed), or no document while the canvas shows. Said on arriving, on moving between
+    // documents, and as the caret moves; the hub decides how often the network hears it.
     property string announceBlock: ""
     property int announceCaret: 0
+    readonly property string announcePage: canvasOpen ? "" : currentPage
+    onAnnouncePageChanged: queueAnnounce("", 0)
     function queueAnnounce(block, caret) {
         announceBlock = block
         announceCaret = caret
@@ -794,7 +800,7 @@ Rectangle {
         id: announceTimer
         interval: 400
         onTriggered: if (root.joinedSpace !== "")
-                         hub.announcePresence(root.currentPage, root.announceBlock,
+                         hub.announcePresence(root.announcePage, root.announceBlock,
                                               root.announceCaret)
     }
     readonly property var titleConflicts: (d.ready && d.backend && d.backend.titleConflict) || []

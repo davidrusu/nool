@@ -1,7 +1,7 @@
 {
   "name": "nool",
   "display_name": "Nool",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "ui_qml",
   "interface": "universal",
   "category": "documents",
