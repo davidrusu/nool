@@ -287,6 +287,7 @@ NoolBackend::NoolBackend(QObject* parent)
 NoolBackend::~NoolBackend()
 {
     stopping_ = true;
+    work_.waitForDone();
     if (NoolHost* h = host_.exchange(nullptr)) nool_host_stop(h);
 }
 
@@ -335,6 +336,7 @@ void NoolBackend::onContextReady()
     }
     host_ = h;
     hydrate();
+    openPictures(state);
     setHostReady(true);
 }
 
@@ -342,6 +344,7 @@ LogosShutdown NoolBackend::aboutToUnload()
 {
     stopping_ = true;
     setHostReady(false);
+    work_.waitForDone();
     // The hub flushes its spaces as it stops; nothing it waits on needs this thread (delivery
     // calls see `stopping_` and give up).
     if (NoolHost* h = host_.exchange(nullptr)) nool_host_stop(h);
@@ -398,35 +401,6 @@ QVariant NoolBackend::forward(const char* method, const QVariantMap& args)
                                         {QStringLiteral("detail"), err}}}};
     }
     return r;
-}
-
-QVariant NoolBackend::upload_image(QVariantMap args)
-{
-    auto fail = [](const QString& code, const QString& detail) {
-        return QVariant(QVariantMap{{QStringLiteral("failure"),
-                                     QVariantMap{{QStringLiteral("code"), code},
-                                                 {QStringLiteral("detail"), detail}}}});
-    };
-    const QUrl url(args.value(QStringLiteral("url")).toString());
-    const QString path = url.isLocalFile() ? url.toLocalFile() : args.value(QStringLiteral("url")).toString();
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return fail(QStringLiteral("not-found"), f.errorString());
-    if (f.size() > 16 * 1024 * 1024) return fail(QStringLiteral("too-large"), QStringLiteral("images are limited to 16 MB"));
-    const QByteArray bytes = f.readAll();
-
-    const QVariantMap init = forward("upload_init", {{QStringLiteral("filename"), QFileInfo(path).fileName()},
-                                                     {QStringLiteral("object"), args.value(QStringLiteral("object"))}})
-                                 .toMap();
-    if (init.contains(QStringLiteral("failure"))) return init;
-    const QString session = init.value(QStringLiteral("session")).toString();
-    constexpr qsizetype kChunk = 1024 * 1024;
-    for (qsizetype off = 0; off < bytes.size(); off += kChunk) {
-        const QVariantMap r = forward("upload_chunk", {{QStringLiteral("session"), session},
-                                                       {QStringLiteral("data"), bytes.mid(off, kChunk)}})
-                                  .toMap();
-        if (r.contains(QStringLiteral("failure"))) return r;
-    }
-    return forward("upload_finalize", {{QStringLiteral("session"), session}});
 }
 
 void NoolBackend::postEvent(QString id, QByteArray cbor)

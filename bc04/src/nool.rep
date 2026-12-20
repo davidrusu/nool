@@ -26,6 +26,11 @@ class Nool
     SIGNAL(canvasChanged(QVariantMap payload))
     SIGNAL(focusBlock(QVariantMap payload))
     SIGNAL(focusTitle(QVariantMap payload))
+    // A picked picture landed or not: { object, ?failure }.
+    SIGNAL(uploadFinished(QVariantMap payload))
+    // A full-size picture arrived ({ artifact, data_url }) or nobody has it now ({ artifact }).
+    SIGNAL(originalReady(QVariantMap payload))
+    SIGNAL(originalMissing(QVariantMap payload))
 
     // One per contract method: the request as a map, the response (or { failure }) back.
     SLOT(QVariant get_view_state(QVariantMap args))
@@ -60,6 +65,7 @@ class Nool
     SLOT(QVariant upload_init(QVariantMap args))
     SLOT(QVariant upload_chunk(QVariantMap args))
     SLOT(QVariant upload_finalize(QVariantMap args))
+    SLOT(QVariant upload_cancel(QVariantMap args))
     SLOT(QVariant request_image(QVariantMap args))
     SLOT(QVariant page_dag(QVariantMap args))
     SLOT(QVariant add_comment(QVariantMap args))
@@ -80,5 +86,9 @@ class Nool
     SLOT(QVariant announce_presence(QVariantMap args))
     SLOT(QVariant set_handle(QVariantMap args))
     // Basecamp 0.4 has no streamUpload: the view hands over the picked file's URL.
+    // uploadFinished tells how it went; a failure arm here means it never began.
     SLOT(QVariant upload_image(QVariantMap args))
+    // The sharp version of a picture whose original is in storage: { state: none | fetching |
+    // ready, ?data_url }.
+    SLOT(QVariant request_original(QVariantMap args))
 }

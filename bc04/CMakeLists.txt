@@ -23,6 +23,7 @@ logos_module(
     SOURCES
         src/nool_backend.h
         src/nool_backend.cpp
+        src/nool_pictures.cpp
     LINK_LIBRARIES
         ${NOOL_HOST_DIR}/lib/libnool_host.a
         ${CMAKE_DL_LIBS}

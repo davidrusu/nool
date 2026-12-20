@@ -62,7 +62,7 @@ impl Hooks {
     }
 }
 
-fn write_err(err: *mut c_char, cap: usize, msg: &str) {
+pub(crate) fn write_err(err: *mut c_char, cap: usize, msg: &str) {
     if err.is_null() || cap == 0 {
         return;
     }
@@ -74,7 +74,7 @@ fn write_err(err: *mut c_char, cap: usize, msg: &str) {
     }
 }
 
-unsafe fn path<'a>(p: *const c_char) -> Option<&'a Path> {
+pub(crate) unsafe fn path<'a>(p: *const c_char) -> Option<&'a Path> {
     if p.is_null() {
         return None;
     }

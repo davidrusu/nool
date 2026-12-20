@@ -31,6 +31,7 @@
     QVariant upload_init(QVariantMap args) override;
     QVariant upload_chunk(QVariantMap args) override;
     QVariant upload_finalize(QVariantMap args) override;
+    QVariant upload_cancel(QVariantMap args) override;
     QVariant request_image(QVariantMap args) override;
     QVariant page_dag(QVariantMap args) override;
     QVariant add_comment(QVariantMap args) override;
@@ -51,3 +52,4 @@
     QVariant announce_presence(QVariantMap args) override;
     QVariant set_handle(QVariantMap args) override;
     QVariant upload_image(QVariantMap args) override;
+    QVariant request_original(QVariantMap args) override;

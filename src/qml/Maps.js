@@ -11,6 +11,7 @@ var m = {
     lastEditSeq: {},
     imagePending: {},
     imageCache: {},
+    originals: {},
     mathCache: {},
     blockAuthority: {},
     pageRowRegistry: new Map(),

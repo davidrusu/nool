@@ -9,6 +9,7 @@
 //   - each .rep SLOT -> the backend method of the same name (QVariantMap <-> CBOR);
 //   - the backend's events -> the view-state PROPs, the event SIGNALs and the pages model;
 //   - the hub's delivery_module v1 calls -> Basecamp 0.4.x's delivery_module, and its events back.
+// It also keeps full-size pictures in storage_module (nool_pictures.cpp).
 
 #include "logos_module_context.h"
 #include "rep_nool_source.h"
@@ -17,6 +18,7 @@
 #include <QByteArray>
 #include <QHash>
 #include <QStringList>
+#include <QThreadPool>
 #include <QVariantList>
 
 #include <atomic>
@@ -87,6 +89,41 @@ private:
                    int delayMs, int waitedMs);
     void finishStarts(bool ok, const QString& message);
     std::vector<std::function<void(int, QString)>> pendingStarts_;
+
+    // Full-size pictures in storage_module (nool_pictures.cpp). Main thread only, but for the
+    // image work, which runs on `work_`.
+    struct Fetch {
+        QString cid;
+        qint64 sealedSize = 0;
+        QByteArray embed;
+        QStringList artifacts;  // who asked
+    };
+    using Event = QVariantMap;
+    void openPictures(const QString& stateDir);
+    QVariantMap insertPicture(const QString& session, const QByteArray& bytes);
+    void finishUpload(const QString& object, const QVariantMap& result);
+    void withStorage(std::function<void(QString)> then);
+    void pollStorage(int triesLeft);
+    void storageUp(const QString& error);
+    void armStorageEvents();
+    void storageEvent(const QString& kind, const QString& keyField, const QString& payload);
+    void awaitStorage(const QString& key, int timeoutMs, std::function<void(Event)> then);
+    void storeFile(const QString& path, std::function<void(QString cid, QString error)> then);
+    void nextFetch();
+    void runFetch(Fetch f);
+    void endFetch(const Fetch& f, const QString& error);
+    QString screenPath(const QString& cid) const { return pictureDir_ + QLatin1Char('/') + cid; }
+
+    QString pictureDir_;
+    QThreadPool work_;
+    std::vector<std::function<void(QString)>> storageWaiters_;
+    bool storageEventsArmed_ = false;
+    quint64 nextWait_ = 1;
+    QHash<QString, std::pair<quint64, std::function<void(Event)>>> storageWaits_;
+    int storing_ = 0;                     // uploads whose session id is not back yet
+    QHash<QString, Event> earlyUploads_;  // finished while `storing_`
+    std::vector<Fetch> fetches_;          // the first `fetching_` are running
+    int fetching_ = 0;
 
     nool::PagesModel* pages_;
     std::atomic<NoolHost*> host_{nullptr};

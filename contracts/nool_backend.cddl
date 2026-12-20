@@ -412,6 +412,10 @@ nool_view.upload_chunk_response = {} / { failure: nool_view.failure }
 nool_view.upload_finalize_request = { session: tstr .size (1..64) }
 nool_view.upload_finalize_response = {} / { failure: nool_view.failure }
 
+; Gives a session up; one that is already gone is fine.
+nool_view.upload_cancel_request = { session: tstr .size (1..64) }
+nool_view.upload_cancel_response = {} / { failure: nool_view.failure }
+
 ; An artifact's bytes for display, as a `data:image/png|jpeg;base64,` URL for the view's
 ; SandboxImages.sourceFor(); "" while unresolved, or for a format the view cannot show.
 nool_view.request_image_request = { artifact: nool_view.hex }

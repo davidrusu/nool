@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import "MathRender.js" as MathJS
+import "FuzzyFind.js" as Fuzzy
 import "KbText.js" as KbText
 import "Brand.js" as Brand
 import "Maps.js" as Maps
@@ -487,12 +488,30 @@ Rectangle {
             Maps.m.imagePending[artifact] = true
             direct("request_image", { artifact: artifact }, function(r) {
                 Maps.m.imagePending[artifact] = undefined
+                if (Maps.m.originals[artifact] === "shown")
+                    return
                 var url = r && r.data_url ? root.sandboxUrl(r.data_url) : ""
                 if (url === "")
                     return
                 Maps.m.imageCache[artifact] = url
                 root.imageCacheRev++
             }, function() { Maps.m.imagePending[artifact] = undefined })
+        }
+
+        // A big picture's artifact is a preview; its original is in storage.
+        // Asked for by the page that shows it, not by cards: "asked" while it
+        // is on its way, "shown" once it has taken the preview's place, "none"
+        // for a picture that is all here. Unset again when nobody has it.
+        function requestOriginal(artifact) {
+            if (!d.bc04 || Maps.m.originals[artifact])
+                return
+            Maps.m.originals[artifact] = "asked"
+            direct("request_original", { artifact: artifact }, function(r) {
+                if (r && r.state === "ready")
+                    root.showOriginal(artifact, r.data_url)
+                else if (r && r.state === "none")
+                    Maps.m.originals[artifact] = "none"
+            }, function() { Maps.m.originals[artifact] = undefined })
         }
 
         // Image upload: the host's file picker hands back an opaque token
@@ -594,7 +613,7 @@ Rectangle {
             function onPicked(url) {
                 root.uploading = true
                 hub.direct("upload_image", { object: imagePicker.object, url: url },
-                           function() { root.uploading = false },
+                           null,  // under way: uploadFinished ends it
                            function(err) {
                                root.uploading = false
                                errorBar.show("image upload failed (" + root.errText(err) + ")")
@@ -623,6 +642,31 @@ Rectangle {
         if (typeof e === "string") return e
         if (e.failure) e = e.failure
         return e.detail || e.message || e.code || JSON.stringify(e)
+    }
+    Connections {
+        target: d.bc04 ? d.backend : null
+        ignoreUnknownSignals: true
+        function onUploadFinished(ev) {
+            root.uploading = false
+            if (ev && ev.failure)
+                errorBar.show("image upload failed (" + root.errText(ev.failure) + ")")
+        }
+        function onOriginalReady(ev) { root.showOriginal(ev.artifact, ev.data_url) }
+        function onOriginalMissing(ev) { Maps.m.originals[ev.artifact] = undefined }
+    }
+    // Only for a picture this page still shows: the cache empties with the page.
+    function showOriginal(artifact, dataUrl) {
+        if (Maps.m.originals[artifact] !== "asked")
+            return
+        var url = dataUrl ? sandboxUrl(dataUrl) : ""
+        if (url === "")
+            return
+        var preview = Maps.m.imageCache[artifact]
+        Maps.m.originals[artifact] = "shown"
+        Maps.m.imageCache[artifact] = url
+        imageCacheRev++
+        if (preview && preview !== url && typeof SandboxImages !== "undefined" && SandboxImages)
+            SandboxImages.release(preview)
     }
     // A data:image/png|jpeg URL as something this sandboxed engine loads.
     function sandboxUrl(dataUrl) {
@@ -1001,8 +1045,11 @@ Rectangle {
     property int imageCacheRev: 0
     onCurrentPageChanged: {
         pageOpenedAt = Date.now()
+        // Another page starts at its top, not where the last one was read to.
+        if (docScroll.contentItem && docScroll.contentItem.contentY !== undefined) docScroll.contentItem.contentY = 0
         if (currentPage !== "") {
             lastPage = currentPage
+            noteOpened(currentPage)
             restorePage = false
         }
         for (var a in Maps.m.imageCache)
@@ -1010,6 +1057,7 @@ Rectangle {
                 SandboxImages.release(Maps.m.imageCache[a])
         Maps.m.imageCache = {}
         Maps.m.imagePending = {}
+        Maps.m.originals = {}
         imageCacheRev++
     }
 
@@ -1037,6 +1085,9 @@ Rectangle {
         interval: 0
         onTriggered: mathCanvas.kick()
     }
+
+    // Showing a formula restyles every block: the finished ones go in together.
+    Timer { id: mathShow; interval: 150; onTriggered: root.mathCacheRev++ }
 
     // Offscreen renderer: the plugin's host process has no QGuiApplication
     // (no fonts for QPainter), but the QML scene does — a Canvas measures,
@@ -1066,6 +1117,10 @@ Rectangle {
             try {
                 var size = job.display ? 20 : 15
                 jobLayout = MathJS.layout(ctx, job.tex, size * 2, job.display)
+                // Wider than the page's column: set it smaller, so it fits.
+                var most = 1400
+                if (jobLayout.w > most)
+                    jobLayout = MathJS.layout(ctx, job.tex, size * 2 * Math.max(0.4, most / jobLayout.w), job.display)
             } catch (e) {
                 console.warn("mathrender: layout failed for", job.tex, ":", e)
                 Maps.m.mathPending[job.key] = undefined
@@ -1106,7 +1161,7 @@ Rectangle {
                 Maps.m.mathPending[key] = undefined
                 if (url !== "") {
                     Maps.m.mathCache[key] = { url: url, w: w, h: h, asc: asc }
-                    root.mathCacheRev++
+                    mathShow.start()
                 }
                 mathKickTimer.start()
             })
@@ -1659,9 +1714,7 @@ Rectangle {
                 hub.insertImage(del.object)
                 break
             case "pagelink":
-                pagePicker.targetBlock = del.object
-                pagePicker.targetPos = at
-                pagePicker.open()
+                finder.ask({ object: del.object, pos: at })
                 break
             }
         }
@@ -1724,52 +1777,220 @@ Rectangle {
         }
     }
 
-    // ── page-link picker ──────────────────────────────────────────────────
+    // ── finding a document (Cmd+K), and picking one to link to ────────────
+    // Opened lately, newest first: what an empty search offers.
+    property var lately: []
+    function noteOpened(page) {
+        if (page === "" || lately[0] === page) return
+        lately = [page].concat(lately.filter(function(p) { return p !== page })).slice(0, 12)
+    }
+    function isBoard(row) {
+        var b = canvasView.boards[row.obj]
+        return b !== undefined || row.parents
+    }
+    // Every document and board, with the boards it sits on.
+    function findRows() {
+        var rows = [], trail = []
+        for (var i = 0; i < pageProbe.count; i++) {
+            var m = pageProbe.itemAt(i).modelData
+            trail = trail.slice(0, m.depth)
+            rows.push({ obj: m.obj, title: m.title || "untitled", path: trail.join(" › "), parents: false })
+            if (i > 0 && m.depth > pageProbe.itemAt(i - 1).modelData.depth) rows[i - 1].parents = true
+            trail.push(m.title || "untitled")
+        }
+        return rows
+    }
+    // A board shows on the canvas; a document opens, or with `onCanvas` shows as its card.
+    function showFound(row, onCanvas) {
+        if (!isBoard(row) && !onCanvas) {
+            dagOpen = false
+            canvasOpen = false
+            if (row.obj !== currentPage) hub.openPage(row.obj)
+            Qt.callLater(focusEditor)
+        } else if (canvasOpen) {
+            canvasView.showDoc(row.obj)
+        } else {
+            dagOpen = false
+            canvasOpen = true
+            canvasView.arrive(row.obj)
+        }
+    }
     Popup {
-        id: pagePicker
-        property string targetBlock: ""
-        property int targetPos: 0
-        width: 240; height: Math.min(300, pickerList.contentHeight + 16)
-        anchors.centerIn: parent
-        modal: true
+        id: finder
+        objectName: "finder"
+        // Picking a page to link to: where the link goes. Else null.
+        property var link: null
+        property var rows: []
+        property var found: []
+        property int active: 0
+        property bool chose: false
+        readonly property bool mac: Qt.platform.os === "osx" || Qt.platform.os === "macos"
+        parent: root
+        x: Math.round((root.width - width) / 2)
+        y: Math.round(Math.max(12, Math.min(110, root.height * 0.13)))
+        width: Math.min(560, root.width - 32)
         padding: 6
+        modal: true
+        focus: true
         background: Rectangle {
-            color: root.th.bg; radius: 8; border.color: root.th.border
+            color: root.th.bg; radius: 12; border.color: root.th.border
             Rectangle { anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
-                        radius: 9; z: -1; color: "#000000"; opacity: root.light ? 0.06 : 0.3 }
+                        radius: 13; z: -1; color: "#000000"; opacity: root.light ? 0.06 : 0.3 }
         }
         Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.light ? 0.08 : 0.35) }
-        contentItem: ListView {
-            id: pickerList
-            clip: true
-            model: d.pagesView
-            delegate: Rectangle {
-                required property var modelData
-                readonly property string pageObj: modelData.obj
-                readonly property string pageTitle: modelData.title || "untitled"
-                readonly property int pageDepth: modelData.depth
-                width: ListView.view ? ListView.view.width : 0
-                height: 30
-                radius: 6
-                color: pickArea.containsMouse ? root.th.hover : "transparent"
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 10 + pageDepth * 16
-                    text: pageTitle
-                    color: root.th.textMid; font.pixelSize: 13
-                    font.family: root.proseFont
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 70 } }
+
+        function ask(linkTo) {
+            if (root.joinedSpace === "" || opened) return
+            link = linkTo || null
+            chose = false
+            var all = root.findRows()
+            // Lately opened first, the open one last of those; then the space's own order.
+            var rank = {}
+            for (var i = 0; i < root.lately.length; i++) rank[root.lately[i]] = i
+            if (root.currentPage !== "") rank[root.currentPage] = root.lately.length
+            var old = all.filter(function(r) { return rank[r.obj] !== undefined })
+            old.sort(function(a, b) { return rank[a.obj] - rank[b.obj] })
+            rows = old.concat(all.filter(function(r) { return rank[r.obj] === undefined }))
+            findField.text = ""
+            search()
+            open()
+            findField.forceActiveFocus()
+        }
+        function search() {
+            found = Fuzzy.find(findField.text, rows, 60)
+            active = 0
+            foundList.positionViewAtBeginning()
+        }
+        function step(by) {
+            if (found.length === 0) return
+            active = Math.max(0, Math.min(found.length - 1, active + by))
+            foundList.positionViewAtIndex(active, ListView.Contain)
+        }
+        function choose(i, onCanvas) {
+            var hit = found[i]
+            if (!hit || !d.ready) return
+            chose = true
+            var to = link
+            close()
+            if (to) hub.insertPageLink(to.object, to.pos, hit.row.obj)
+            else root.showFound(hit.row, onCanvas)
+        }
+        // Left without choosing: back to where the keys went before.
+        onClosed: {
+            if (chose) return
+            if (root.canvasOpen) canvasView.forceActiveFocus()
+            else if (before) before.forceActiveFocus()
+            else root.focusEditor()
+        }
+        property Item before: null
+        onAboutToShow: before = root.Window.window ? root.Window.window.activeFocusItem : null
+
+        contentItem: Column {
+            TextField {
+                id: findField
+                objectName: "findField"
+                width: parent.width
+                height: 40
+                leftPadding: 10; rightPadding: 10
+                placeholderText: finder.link ? "Link to…" : "Find a document or board"
+                placeholderTextColor: root.th.dimmer
+                color: root.th.text
+                selectionColor: root.th.sel
+                selectedTextColor: root.th.text
+                font.family: root.proseFont
+                font.pixelSize: 16
+                background: null
+                onTextEdited: finder.search()
+                Keys.onPressed: function(event) {
+                    var cmd = (event.modifiers & Qt.ControlModifier) !== 0
+                    if (event.key === Qt.Key_Down) finder.step(1)
+                    else if (event.key === Qt.Key_Up) finder.step(-1)
+                    else if (event.key === Qt.Key_PageDown) finder.step(8)
+                    else if (event.key === Qt.Key_PageUp) finder.step(-8)
+                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) finder.choose(finder.active, cmd)
+                    else if (event.key === Qt.Key_Escape || (cmd && event.key === Qt.Key_K)) finder.close()
+                    else return
+                    event.accepted = true
                 }
-                MouseArea {
-                    id: pickArea
-                    hoverEnabled: true
-                    anchors.fill: parent
-                    onClicked: {
-                        if (d.ready && pagePicker.targetBlock !== "")
-                            hub.insertPageLink(pagePicker.targetBlock,
-                                                     pagePicker.targetPos, parent.pageObj)
-                        pagePicker.close()
+            }
+            Rectangle { width: parent.width; height: 1; color: root.th.border }
+            Item { width: 1; height: 5 }
+            ListView {
+                id: foundList
+                objectName: "foundList"
+                width: parent.width
+                height: Math.min(contentHeight, 9 * 44, root.height - finder.y - 110)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: finder.found
+                delegate: Rectangle {
+                    id: foundRow
+                    required property var modelData
+                    required property int index
+                    readonly property bool board: root.isBoard(modelData.row)
+                    width: ListView.view ? ListView.view.width : 0
+                    height: 44
+                    radius: 8
+                    color: index === finder.active ? root.th.hover : "transparent"
+                    // A board is a small folder wash, a document a small sheet.
+                    Rectangle {
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: foundRow.board ? 18 : 14; height: foundRow.board ? 14 : 18
+                        radius: 3
+                        color: foundRow.board ? root.th.handle : root.th.bg
+                        border.width: foundRow.board ? 0 : 1
+                        border.color: root.th.faint
+                    }
+                    Column {
+                        x: 42
+                        width: parent.width - x - 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+                        Label {
+                            width: parent.width
+                            textFormat: Text.StyledText
+                            text: Fuzzy.marked(foundRow.modelData.row.title, foundRow.modelData.at)
+                            color: root.th.text
+                            elide: Text.ElideRight
+                            font.family: root.proseFont; font.pixelSize: 14
+                        }
+                        Label {
+                            width: parent.width
+                            visible: text !== ""
+                            textFormat: Text.PlainText
+                            text: foundRow.modelData.row.path
+                            color: root.th.dimmer
+                            elide: Text.ElideLeft
+                            font.family: root.proseFont; font.pixelSize: 11
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        // Not on entering: the list moving under a still pointer is no choice.
+                        onPositionChanged: finder.active = foundRow.index
+                        onClicked: function(m) { finder.choose(foundRow.index, (m.modifiers & Qt.ControlModifier) !== 0) }
                     }
                 }
+            }
+            Label {
+                visible: finder.found.length === 0
+                leftPadding: 10; topPadding: 8; bottomPadding: 12
+                text: "Nothing by that name"
+                color: root.th.dimmer
+                font.family: root.proseFont; font.pixelSize: 13
+            }
+            Label {
+                visible: !finder.link && finder.found.length > 0
+                width: parent.width
+                leftPadding: 10; topPadding: 7; bottomPadding: 3
+                text: (finder.mac ? "⌘" : "Ctrl ") + "↩ shows it on its board"
+                color: root.th.dimmer
+                font.family: root.proseFont; font.pixelSize: 11
             }
         }
     }
@@ -2064,6 +2285,15 @@ Rectangle {
                     ToolTip.visible: napHover.hovered
                     ToolTip.delay: 600
                     ToolTip.text: "edits are saved here and sync when you're back"
+                }
+                KbTool {
+                    objectName: "findButton"
+                    text: "Find"
+                    visible: root.joinedSpace !== ""
+                    onClicked: finder.ask(null)
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "a document or board, by a few letters of its name (" + (finder.mac ? "⌘K" : "Ctrl+K") + ")"
                 }
                 KbTool {
                     text: "pages"
@@ -2464,6 +2694,12 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: root.joinedSpace !== ""
+            // Cmd+K, from the canvas or the page.
+            Keys.onPressed: function(event) {
+                if (event.key !== Qt.Key_K || !(event.modifiers & Qt.ControlModifier)) return
+                event.accepted = true
+                finder.ask(null)
+            }
 
         CanvasView {
             id: canvasView
@@ -3379,7 +3615,7 @@ Rectangle {
             property var node
             // Headings start a section: room above, except at the very top.
             readonly property real topGap: isHeading && root.flatLeaves.length > 0
-                                           && root.flatLeaves[0].obj !== object ? 14 : 0
+                                           && root.flatLeaves[0].obj !== object ? 18 - 4 * headingLevel : 0
             implicitHeight: leafCol.implicitHeight + 4 + topGap
             readonly property real firstLineH: edFm.height + 6
             HoverHandler { id: leafHover; margin: 24 }
@@ -3482,9 +3718,21 @@ Rectangle {
             // Heading styling is for BARE text blocks only: a code/equation
             // region starting with a "#" comment is not a title, nor is a
             // list item.
-            readonly property bool isHeading: authText.startsWith("# ")
-                                              && !isCodePanel
-                                              && blockKind === ""
+            readonly property int headingLevel: {
+                if (isCodePanel || blockKind !== "") return 0
+                var m = authText.match(/^(#{1,3}) /)
+                return m ? m[1].length : 0
+            }
+            readonly property bool isHeading: headingLevel > 0
+            // A list item's kind is "bullet" or "number", then ":<level>" when
+            // nested and "@<n>" when its number is given (the hub counts).
+            readonly property var listItem: blockKind.match(/^(bullet|number)(?::(\d))?(?:@\d+)?$/)
+            readonly property int listLevel: listItem ? Number(listItem[2] || 0) : 0
+            function indentItem(by) {
+                var level = Math.max(0, Math.min(7, listLevel + by))
+                if (level !== listLevel)
+                    hub.setBlockKind(object, listItem[1] + (level > 0 ? ":" + level : ""))
+            }
             // An image block: nothing but one image (or still-fetching)
             // embed. Renders as a picture, not an editor.
             readonly property bool isImageBlock: {
@@ -3679,8 +3927,8 @@ Rectangle {
             function renderOpts() {
                 return { lang: language, ink: root.th, blank: root.blankImage,
                          atomW: atomWidths, conceal: concealMap,
-                         dim: isHeading ? 2 : 0,
-                         hideDim: isHeading && !(blockEditor.activeFocus && blockEditor.cursorPosition < 2),
+                         dim: isHeading ? headingLevel + 1 : 0,
+                         hideDim: isHeading && !(blockEditor.activeFocus && blockEditor.cursorPosition <= headingLevel),
                          advance: function(t) { return edFm.advanceWidth(t) },
                          inkKey: root.light ? "light" : "ink" }
             }
@@ -4030,22 +4278,37 @@ Rectangle {
                         HoverHandler { id: conflictHover }
                     }
 
+                    // A quote's bar.
+                    Rectangle {
+                        visible: leafRoot.blockKind === "quote"
+                        Layout.fillHeight: true
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 12
+                        implicitWidth: 3
+                        radius: 1.5
+                        color: root.th.dimmer
+                        opacity: 0.5
+                    }
+
                     // list bullet / number gutter
                     Item {
-                        visible: !leafRoot.isImageBlock
-                                 && (leafRoot.blockKind === "bullet"
-                                     || leafRoot.blockKind === "number")
+                        visible: !leafRoot.isImageBlock && !!leafRoot.listItem
                         Layout.alignment: Qt.AlignTop
+                        Layout.leftMargin: leafRoot.listLevel * 24
                         implicitWidth: 24
                         implicitHeight: leafRoot.firstLineH
                         Rectangle {
-                            visible: leafRoot.blockKind === "bullet"
+                            visible: !!leafRoot.listItem && leafRoot.listItem[1] === "bullet"
                             x: 6; anchors.verticalCenter: parent.verticalCenter
                             width: 5; height: 5; radius: 2.5
-                            color: root.th.dimmer
+                            // Open dots on every other level tell them apart.
+                            readonly property bool open: leafRoot.listLevel % 2 === 1
+                            color: open ? "transparent" : root.th.dimmer
+                            border.width: open ? 1 : 0
+                            border.color: root.th.dimmer
                         }
                         Label {
-                            visible: leafRoot.blockKind === "number"
+                            visible: !!leafRoot.listItem && leafRoot.listItem[1] === "number"
                             width: 16
                             anchors.verticalCenter: parent.verticalCenter
                             horizontalAlignment: Text.AlignRight
@@ -4091,7 +4354,7 @@ Rectangle {
                             wrapMode: TextArea.Wrap
                             font.family: leafRoot.isCodePanel && !leafRoot.hasEqblock
                                          ? "Menlo" : root.proseFont
-                            font.pixelSize: leafRoot.isHeading ? 22
+                            font.pixelSize: leafRoot.isHeading ? [22, 18, 16][leafRoot.headingLevel - 1]
                                             : leafRoot.isCodePanel ? 13 : 15
                             font.weight: leafRoot.isHeading ? Font.DemiBold : Font.Normal
                             // The codeblock region mark anchors on ONE seed
@@ -4279,15 +4542,6 @@ Rectangle {
                                 if (inserted !== " " || leafRoot.blockKind !== "")
                                     return
                                 var head = text.substring(0, cursorPosition)
-                                // "## " and deeper: one heading level here, as in a
-                                // markdown paste. "# " is already a heading.
-                                if (/^#{2,6} $/.test(head)) {
-                                    hub.applyBlockEdit(leafRoot.object, 0, head.length, "# ")
-                                    leafRoot.localRemove(0, head.length)
-                                    leafRoot.localInsert(0, "# ")
-                                    blockEditor.cursorPosition = 2
-                                    return
-                                }
                                 var kind = ""
                                 if (head === "- " || head === "* ") kind = "bullet"
                                 else if (/^\d{1,2}\. $/.test(head)) kind = "number"
@@ -4425,6 +4679,14 @@ Rectangle {
                                     if (d.ready)
                                         hub.moveBlock(leafRoot.object,
                                                             event.key === Qt.Key_Up ? -1 : 1)
+                                    return
+                                }
+                                // Tab nests a list item, Shift-Tab brings it back out.
+                                if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                                        && leafRoot.listItem) {
+                                    event.accepted = true
+                                    if (d.ready)
+                                        leafRoot.indentItem(event.key === Qt.Key_Tab ? 1 : -1)
                                     return
                                 }
                                 if (event.key === Qt.Key_Backspace && pendingKeys.src !== ""
@@ -4835,10 +5097,17 @@ Rectangle {
                                 fillMode: Image.PreserveAspectFit
                                 width: Math.min(implicitWidth, embedStrip.width - 8)
                                 asynchronous: true
-                                Component.onCompleted: {
-                                    if (!Maps.m.imageCache[payload] && d.ready)
+                                retainWhileLoading: true  // preview to original, no blank between
+                                function ask() {
+                                    if (!d.ready)
+                                        return
+                                    if (!Maps.m.imageCache[payload])
                                         hub.requestImage(payload)
+                                    hub.requestOriginal(payload)
                                 }
+                                Component.onCompleted: ask()
+                                // Whoever has the original may come online later.
+                                Timer { interval: 60000; repeat: true; running: d.bc04; onTriggered: img.ask() }
                             }
                             MouseArea {
                                 anchors.fill: parent

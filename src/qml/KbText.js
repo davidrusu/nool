@@ -148,6 +148,7 @@ function css(st, ink) {
     else if (st.tok === "num") out.push("color:" + ink.num)
     if (m.bold) out.push("font-weight:bold")
     if (m.italic) out.push("font-style:italic")
+    if (m.strike) out.push("text-decoration:line-through")
     if (m.code) out.push("color:" + ink.codeInk, "font-family:Menlo", "background-color:" + ink.card)
     if (m.math || m.eqblock) out.push("color:" + ink.math, "font-style:italic", "font-family:Menlo")
     if (m.comment) out.push("background-color:" + ink.amberBg)

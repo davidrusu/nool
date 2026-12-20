@@ -38,6 +38,30 @@ void nool_host_delivery_message(NoolHost* host, const char* message_hash, const 
                                 const uint8_t* payload, size_t payload_len, int64_t timestamp_ns);
 void nool_host_delivery_connection(NoolHost* host, const char* status);
 
+// -- full-size pictures (bc04/host/src/original.rs) --
+//
+// A picture too big for one network message is embedded as a small JPEG preview that names the
+// encrypted original in storage_module. These are plain functions: no host, any thread.
+
+typedef struct NoolOriginal NoolOriginal;
+
+// Reads the picture at `path`; writes its encrypted copy to `sealed_path` (what storage_module
+// gets) and its screen-size rendering to `screen_path`. Null with `err` on failure.
+NoolOriginal* nool_original_prepare(const char* path, const char* sealed_path,
+                                    const char* screen_path, char* err, size_t err_cap);
+// The bytes to embed, once the encrypted copy is stored as `cid` (free with nool_host_free).
+int nool_original_embed(const NoolOriginal* original, const char* cid, uint8_t** out,
+                        size_t* out_len, char* err, size_t err_cap);
+void nool_original_free(NoolOriginal* original);
+
+// Whether an embedded picture names an original: 1 with its storage id in `cid` and the size
+// of the encrypted copy, else 0.
+int nool_original_find(const uint8_t* embed, size_t len, char* cid, size_t cid_cap,
+                       uint64_t* sealed_size);
+// Decrypts the copy fetched to `sealed_path` and writes its screen-size rendering. 0 or `err`.
+int nool_original_open(const uint8_t* embed, size_t len, const char* sealed_path,
+                       const char* screen_path, char* err, size_t err_cap);
+
 // Destroys both modules (the backend first) and frees the host.
 void nool_host_stop(NoolHost* host);
 

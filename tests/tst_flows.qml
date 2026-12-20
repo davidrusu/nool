@@ -69,7 +69,9 @@ Item {
         function request(i, params, cb) { cb({ ok: false }) }
         function streamUpload() {}
     }
-    ListModel { id: pagesModel; ListElement { obj: "p1"; title: "Home"; depth: 0; orphan: false; conflicted: false } }
+    ListModel { id: pagesModel; ListElement { obj: "p1"; title: "Home"; depth: 0; orphan: false; conflicted: false }
+        ListElement { obj: "p2"; title: "Specs"; depth: 0; orphan: false; conflicted: false }
+        ListElement { obj: "p3"; title: "Proof of Quota"; depth: 1; orphan: false; conflicted: false } }
     QtObject {
         id: backend
         property string hubStatus: "online"
@@ -102,6 +104,8 @@ Item {
                 return {}
             })
         }
+        function open_page(a) { return rec("open_page", a) }
+        function insert_page_link(a) { return rec("insert_page_link", a) }
         function split_block(a) {
             if (top.dropSplits) { top.calls.push("split_block dropped"); return { fx: function() { return {} } } }
             return rec("split_block", a, function() {
@@ -490,11 +494,64 @@ Item {
             keyClick(Qt.Key_Left, Qt.ShiftModifier)
             compare(top.focused().n, "2")
         }
-        function test_hash_hash_space_makes_a_heading() {
+        function test_hashes_make_headings_of_three_levels() {
             startAt([""], "1", 0)
             typeStr("## Where"); settle()
-            compare(top.texts(), ["# Where"])
-            compare(top.editor("1").cursorPosition, 7)
+            compare(top.texts(), ["## Where"])
+            compare(top.editor("1").cursorPosition, 8)
+            compare(Maps.m.leafRegistry[top.oid("1")].headingLevel, 2)
+        }
+        function test_list_items_nest_with_tab() {
+            startAt(["a"], "1", 1)
+            var leaf = Maps.m.leafRegistry[top.oid("1")]
+            top.blocks[0].kind = "number:1@4"; top.publish(); settle()
+            compare(leaf.listLevel, 1)
+            keyClick(Qt.Key_Tab); settle()
+            compare(leaf.blockKind, "number:2")
+            keyClick(Qt.Key_Backtab); keyClick(Qt.Key_Backtab); settle()
+            compare(top.texts(), ["a"])
+            verify(leaf.listLevel < 2)
+        }
+        function test_another_page_opens_at_its_top() {
+            var many = []; for (var i = 0; i < 80; i++) many.push("line " + i)
+            startAt(many, "1", 0)
+            var f = findChild(view.item, "docScroll").contentItem
+            f.contentY = 600
+            var was = backend.currentPage
+            backend.currentPage = "another"; wait(50)
+            compare(f.contentY, 0)
+            backend.currentPage = was; wait(50)
+        }
+        function test_cmd_k_finds_a_document_by_its_letters() {
+            startAt(["body"], "1", 2)
+            var f = findChild(view.item, "finder"), list = findChild(view.item, "foundList")
+            keyClick(Qt.Key_K, Qt.ControlModifier); wait(150)
+            verify(f.opened)
+            compare(f.found.length, 3)
+            typeStr("poq")
+            compare(f.found.map(function(x) { return x.row.obj }), ["p3"])
+            compare(f.found[0].row.path, "Specs")
+            keyClick(Qt.Key_Return); settle()
+            verify(!f.opened)
+            compare(called("open_page"), ['open_page {"page":"p3"}'])
+        }
+        function test_leaving_the_finder_gives_the_caret_back() {
+            startAt(["body"], "1", 2)
+            keyClick(Qt.Key_K, Qt.ControlModifier); wait(150)
+            typeStr("qqq")
+            compare(findChild(view.item, "finder").found.length, 0)
+            keyClick(Qt.Key_Return); keyClick(Qt.Key_Escape); wait(150)
+            typeStr("X"); settle()
+            compare(top.texts(), ["boXdy"])
+            compare(called("open_page"), [])
+        }
+        function test_a_page_link_is_found_the_same_way() {
+            startAt([""], "1", 0)
+            typeStr("/page link"); keyClick(Qt.Key_Return); wait(150)
+            verify(findChild(view.item, "finder").opened)
+            typeStr("quota"); keyClick(Qt.Key_Return); settle()
+            compare(called("insert_page_link").length, 1)
+            verify(called("insert_page_link")[0].indexOf('"p3"') > 0)
         }
         // Return on a selected image opens a paragraph below it.
         function test_return_on_an_image_writes_below_it() {

@@ -1,6 +1,7 @@
 // A compact, dependency-free LaTeX-subset renderer for QML Canvas: enough
 // for note math — greek + common symbols, ^ _ scripts, \frac, \sqrt, big
-// operators with limits, \text. Unknown commands render as literal upright
+// operators with limits, \text, the math alphabets, accents, stretchy
+// brackets, matrices, cases and aligned equations. Unknown commands render as literal upright
 // text, so nothing ever disappears. Pipeline: parse → boxes (w, asc, desc,
 // draw) → paint at a baseline.
 .pragma library
@@ -21,7 +22,11 @@ var SYMBOLS = {
     lfloor: "⌊", rfloor: "⌋", lceil: "⌈", rceil: "⌉",
     sin: "sin", cos: "cos", tan: "tan", log: "log", ln: "ln", exp: "exp",
     min: "min", max: "max", lim: "lim", sup: "sup", inf: "inf",
-    det: "det", gcd: "gcd", mod: "mod", arg: "arg",
+    det: "det", gcd: "gcd", mod: "mod", bmod: "mod", arg: "arg", Pr: "Pr",
+    vert: "|", lvert: "|", rvert: "|", Vert: "‖", lVert: "‖", rVert: "‖",
+    lbrace: "{", rbrace: "}", lbrack: "[", rbrack: "]", backslash: "\\",
+    top: "⊤", bot: "⊥", checkmark: "✓", square: "□", colon: ":",
+    quad: "\u2003", qquad: "\u2003\u2003", space: " ", newline: " ",
 }
 
 var OPS = {
@@ -37,11 +42,75 @@ var OPS = {
     Rightarrow: "⇒", Leftarrow: "⇐", leftrightarrow: "↔",
     Leftrightarrow: "⇔", implies: "⟹", iff: "⟺",
     perp: "⊥", parallel: "∥", mid: "∣", star: "⋆",
+    lt: "<", gt: ">", coloneqq: "≔", triangleq: "≜", doteq: "≐",
+    impliedby: "⟸", rarr: "→", longrightarrow: "⟶", longleftarrow: "⟵",
+    Longrightarrow: "⟹", Longleftarrow: "⟸", Longleftrightarrow: "⟺",
+    hookrightarrow: "↪", uparrow: "↑", downarrow: "↓", leadsto: "⇝",
+    nsubseteq: "⊈", subsetneq: "⊊", nmid: "∤", succ: "≻", prec: "≺",
+    preceq: "⪯", succeq: "⪰", odot: "⊙", ominus: "⊖", lesssim: "≲", gtrsim: "≳",
 }
 
 var BIGOPS = {
     sum: "∑", prod: "∏", coprod: "∐", int: "∫", oint: "∮", iint: "∬",
     bigcup: "⋃", bigcap: "⋂", bigoplus: "⨁", bigotimes: "⨂",
+}
+
+// The math alphabets, as Unicode has them: [capital A, small a, zero]; the
+// letters it had already, elsewhere, are the exceptions.
+var ALPHABETS = {
+    bf: [0x1D400, 0x1D41A, 0x1D7CE], sf: [0x1D5A0, 0x1D5BA, 0x1D7E2],
+    tt: [0x1D670, 0x1D68A, 0x1D7F6], bb: [0x1D538, 0x1D552, 0x1D7D8],
+    cal: [0x1D49C, 0x1D4B6, 0], frak: [0x1D504, 0x1D51E, 0]
+}
+var EXCEPTIONS = {
+    bb: { C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ" },
+    cal: { B: "ℬ", E: "ℰ", F: "ℱ", H: "ℋ", I: "ℐ", L: "ℒ", M: "ℳ", R: "ℛ", e: "ℯ", g: "ℊ", o: "ℴ" },
+    frak: { C: "ℭ", H: "ℌ", I: "ℑ", R: "ℜ", Z: "ℨ" }
+}
+var FONTS = {
+    mathbf: "bf", textbf: "bf", boldsymbol: "bf", bm: "bf", mathsf: "sf", textsf: "sf",
+    mathtt: "tt", texttt: "tt", mathbb: "bb", mathcal: "cal", mathscr: "cal", mathfrak: "frak",
+    mathit: "it", textit: "it", mathnormal: "it"
+}
+// Drawn over (or under) what they cover: a stretched line, or one centred mark.
+var ACCENTS = {
+    overline: "line", bar: "line", underline: "under", hat: "ˆ", widehat: "ˆ",
+    tilde: "˜", widetilde: "˜", vec: "→", dot: "˙", ddot: "¨", check: "ˇ"
+}
+var FENCED = { pmatrix: ["(", ")"], bmatrix: ["[", "]"], Bmatrix: ["{", "}"],
+               vmatrix: ["|", "|"], Vmatrix: ["‖", "‖"], cases: ["{", ""] }
+var SIZES = /^(big|Big|bigg|Bigg)[lrm]?$/
+var IGNORED = { displaystyle: 1, textstyle: 1, scriptstyle: 1, nonumber: 1, limits: 1, nolimits: 1, hline: 1 }
+
+function letter(c, font) {
+    var ex = EXCEPTIONS[font]
+    if (ex && ex[c]) return ex[c]
+    var base = ALPHABETS[font]
+    var at = c >= "A" && c <= "Z" ? base[0] + c.charCodeAt(0) - 65
+           : c >= "a" && c <= "z" ? base[1] + c.charCodeAt(0) - 97
+           : c >= "0" && c <= "9" && base[2] ? base[2] + c.charCodeAt(0) - 48 : 0
+    if (!at) return c
+    at -= 0x10000
+    return String.fromCharCode(0xD800 + (at >> 10), 0xDC00 + (at & 0x3FF))
+}
+
+// Sets every letter under `n` in `font`.
+function inFont(n, font) {
+    if (!n) return n
+    if (n.k === "sym" || n.k === "text") {
+        if (font === "it") { if (n.t.length === 1) n.it = /[A-Za-z]/.test(n.t) }
+        else if (n.k === "text" || /^[A-Za-z0-9]$/.test(n.t)) {
+            n.t = n.t.split("").map(function(c) { return letter(c, font) }).join("")
+            n.it = false
+        }
+        return n
+    }
+    for (var key in n) {
+        var v = n[key]
+        if (Array.isArray(v)) v.forEach(function(x) { Array.isArray(x) ? x.forEach(function(y) { inFont(y, font) }) : inFont(x, font) })
+        else if (v && typeof v === "object") inFont(v, font)
+    }
+    return n
 }
 
 // ── parser ──────────────────────────────────────────────────────────────
@@ -65,38 +134,99 @@ function parseArg(st) {
     return parseAtom(st)
 }
 
+// A {group} as written: braces balanced, escapes undone.
+function parseText(st) {
+    skipSpace(st)
+    if (peek(st) !== "{") return ""
+    var t = "", depth = 0
+    while (st.i < st.s.length) {
+        var c = st.s[st.i++]
+        if (c === "{") { if (depth++ > 0) t += c }
+        else if (c === "}") { if (--depth === 0) break; t += c }
+        else if (c === "\\" && st.i < st.s.length && !/[a-zA-Z]/.test(st.s[st.i])) t += st.s[st.i++]
+        else if (c !== "$") t += c
+    }
+    return t
+}
+
+// One bracket after \left, \right or \big: "" for the invisible ".".
+function parseDelim(st) {
+    skipSpace(st)
+    if (st.i >= st.s.length) return ""
+    var d = st.s[st.i++]
+    if (d === "\\") {
+        var n = parseCommand(st)
+        return n && n.t ? (n.t === "|" && st.s[st.i - 1] === "|" ? "‖" : n.t) : ""
+    }
+    return d === "." ? "" : d
+}
+
+// Rows of cells up to \end{name}.
+function parseGrid(st, name) {
+    var rows = [[]]
+    while (st.i < st.s.length) {
+        rows[rows.length - 1].push(parseRow(st, "cell"))
+        if (peek(st) === "&") { st.i++; continue }
+        if (st.s.substr(st.i, 2) === "\\\\") {
+            st.i += 2
+            if (/^\s*\[[\d.]+[a-z]+\]/.test(st.s.substr(st.i, 16))) st.i = st.s.indexOf("]", st.i) + 1  // \\[2pt]
+            rows.push([])
+            continue
+        }
+        if (st.s.substr(st.i, 4) === "\\end") { st.i += 4; parseText(st) }
+        break
+    }
+    var last = rows[rows.length - 1]
+    if (rows.length > 1 && last.length === 1 && last[0].kids.length === 0) rows.pop()
+    return { k: "grid", rows: rows, env: name }
+}
+
 function parseCommand(st) {
     var name = ""
     while (st.i < st.s.length && /[a-zA-Z]/.test(st.s[st.i]))
         name += st.s[st.i++]
     if (name === "") {
         var c = st.i < st.s.length ? st.s[st.i++] : ""
-        if (c === "," || c === ";" || c === "!" || c === "\\")
+        if (c === "!") return { k: "row", kids: [] }
+        if (c === "|") return { k: "sym", t: "‖", it: false, op: false }
+        if (c === "," || c === ";" || c === ":" || c === "\\")
             return { k: "sym", t: " ", it: false, op: false }
         return { k: "sym", t: c, it: false, op: false }
     }
-    if (name === "frac") return { k: "frac", num: parseArg(st), den: parseArg(st) }
+    if (name === "frac" || name === "dfrac" || name === "tfrac") return { k: "frac", num: parseArg(st), den: parseArg(st) }
     if (name === "sqrt") return { k: "sqrt", rad: parseArg(st) }
-    if (name === "text" || name === "mathrm" || name === "operatorname") {
+    if (name === "binom") return { k: "fence", l: "(", r: ")", body: { k: "frac", bare: true, num: parseArg(st), den: parseArg(st) } }
+    if (name === "text" || name === "mathrm" || name === "operatorname" || name === "textrm" || name === "mbox") {
         skipSpace(st)
-        var t = ""
-        if (peek(st) === "{") {
-            st.i++
-            while (st.i < st.s.length && st.s[st.i] !== "}") t += st.s[st.i++]
-            if (st.i < st.s.length) st.i++
-        }
-        return { k: "text", t: t }
-    }
-    if (name === "left" || name === "right") {
+        if (st.s[st.i] === "*") st.i++  // \operatorname*
         skipSpace(st)
-        if (st.i < st.s.length) {
-            var d = st.s[st.i++]
-            if (d === "\\") return parseCommand(st)
-            if (d === ".") return { k: "row", kids: [] }
-            return { k: "sym", t: d, it: false, op: false }
-        }
-        return { k: "row", kids: [] }
+        return peek(st) === "{" ? { k: "text", t: parseText(st) } : parseArg(st)
     }
+    if (name.indexOf("text") === 0 && FONTS[name]) return inFont({ k: "text", t: parseText(st) }, FONTS[name])
+    if (FONTS[name]) return inFont(parseArg(st), FONTS[name])
+    if (ACCENTS[name]) return { k: "accent", mark: ACCENTS[name], base: parseArg(st) }
+    if (name === "boxed") return { k: "boxed", base: parseArg(st) }
+    if (name === "stackrel" || name === "overset") { var over = parseArg(st); return { k: "stack", over: over, base: parseArg(st) } }
+    if (name === "underset") { var under = parseArg(st); return { k: "stack", under: under, base: parseArg(st) } }
+    if (name === "xrightarrow") return { k: "stack", over: parseArg(st), base: { k: "sym", t: "⟶", it: false, op: true } }
+    if (name === "tag") { parseText(st); return { k: "row", kids: [] } }
+    if (name === "not") { var no = parseAtom(st); if (no && no.t) no.t += "\u0338"; return no }
+    if (name === "left") {
+        var l = parseDelim(st)
+        var body = parseRow(st, "right")
+        if (st.s.substr(st.i, 6) !== "\\right") return { k: "fence", l: l, r: "", body: body }
+        st.i += 6
+        return { k: "fence", l: l, r: parseDelim(st), body: body }
+    }
+    if (name === "right" || SIZES.test(name)) return { k: "sym", t: parseDelim(st), it: false, op: false }
+    if (name === "begin") {
+        var env = parseText(st).replace("*", "")
+        if (env === "array" || env === "tabular") parseText(st)  // the column spec
+        var grid = parseGrid(st, env)
+        var f = FENCED[env]
+        return f ? { k: "fence", l: f[0], r: f[1], body: grid } : grid
+    }
+    if (IGNORED[name]) return { k: "row", kids: [] }
     if (BIGOPS[name]) return { k: "bigop", t: BIGOPS[name], lo: null, hi: null }
     if (OPS[name]) return { k: "sym", t: OPS[name], it: false, op: true }
     if (SYMBOLS[name]) return { k: "sym", t: SYMBOLS[name], it: false, op: false }
@@ -127,6 +257,15 @@ function parseRow(st, term) {
         skipSpace(st)
         if (st.i >= st.s.length || (term && peek(st) === term)) break
         var c = peek(st)
+        if (term === "right" && st.s.substr(st.i, 6) === "\\right" && !/[a-zA-Z]/.test(st.s[st.i + 6] || "")) break
+        if (term === "cell" && (c === "&" || st.s.substr(st.i, 2) === "\\\\" || st.s.substr(st.i, 4) === "\\end")) break
+        // {a \over b}, {n \choose k}: the rest of the group is the lower half.
+        var infix = c === "\\" ? /^\\(over|choose)(?![a-zA-Z])/.exec(st.s.substr(st.i, 8)) : null
+        if (infix) {
+            st.i += infix[0].length
+            var half = { k: "frac", bare: infix[1] === "choose", num: row, den: parseRow(st, term) }
+            return { k: "row", kids: [infix[1] === "choose" ? { k: "fence", l: "(", r: ")", body: half } : half] }
+        }
         if (c === "^" || c === "_") {
             st.i++
             var script = parseArg(st)
@@ -223,7 +362,7 @@ function layoutNode(ctx, n, size, display) {
             desc: -axis + pad + den.asc + den.desc,
             draw: function(c, x, y) {
                 var ry = y - axis
-                c.fillRect(x, ry - rule / 2, w, rule)
+                if (!n.bare) c.fillRect(x, ry - rule / 2, w, rule)
                 num.draw(c, x + (w - num.w) / 2, ry - rule / 2 - pad - num.desc)
                 den.draw(c, x + (w - den.w) / 2, ry + rule / 2 + pad + den.asc)
             }
@@ -259,6 +398,93 @@ function layoutNode(ctx, n, size, display) {
             rad.draw(c, x + hookW + sp, y)
         }
         return b
+    }
+    case "accent": {
+        var ab = layoutNode(ctx, n.base, size, display)
+        var bar = Math.max(1, size * 0.05)
+        if (n.mark === "under")
+            return { w: ab.w, asc: ab.asc, desc: ab.desc + bar * 2,
+                     draw: function(c, x, y) { ab.draw(c, x, y); c.fillRect(x, y + ab.desc, ab.w, bar) } }
+        if (n.mark === "line")
+            return { w: ab.w, asc: ab.asc + bar * 2, desc: ab.desc,
+                     draw: function(c, x, y) { ab.draw(c, x, y); c.fillRect(x, y - ab.asc - bar, ab.w, bar) } }
+        var mk = textBox(ctx, n.mark, size, false)
+        var only = n.base && n.base.k === "row" && n.base.kids.length === 1 ? n.base.kids[0] : n.base
+        var high = only && /^[A-Zbdfhklt]$/.test(only.t || "") ? size * 0.17 : 0  // over a capital
+        var lift = (n.mark === "→" ? size * 0.5 : size * 0.12) + high
+        return { w: ab.w, asc: ab.asc + size * 0.18 + high, desc: ab.desc,
+                 draw: function(c, x, y) { ab.draw(c, x, y); mk.draw(c, x + (ab.w - mk.w) / 2, y - Math.max(0, ab.asc - size * 0.78) - lift) } }
+    }
+    case "boxed": {
+        var bb = layoutNode(ctx, n.base, size, display)
+        var bp = size * 0.3, bl = Math.max(1, size * 0.05)
+        return { w: bb.w + bp * 2, asc: bb.asc + bp, desc: bb.desc + bp,
+                 draw: function(c, x, y) {
+                     c.save(); c.lineWidth = bl; c.strokeStyle = c.fillStyle
+                     c.strokeRect(x + bl / 2, y - bb.asc - bp + bl / 2, bb.w + bp * 2 - bl, bb.asc + bb.desc + bp * 2 - bl)
+                     c.restore(); bb.draw(c, x + bp, y) } }
+    }
+    case "stack": {
+        var sb = layoutNode(ctx, n.base, size, display)
+        var up = layoutNode(ctx, n.over, size * 0.68, false)
+        var dn = layoutNode(ctx, n.under, size * 0.68, false)
+        var sw = Math.max(sb.w, up.w, dn.w)
+        return { w: sw, asc: sb.asc + up.asc + up.desc, desc: sb.desc + dn.asc + dn.desc,
+                 draw: function(c, x, y) {
+                     sb.draw(c, x + (sw - sb.w) / 2, y)
+                     up.draw(c, x + (sw - up.w) / 2, y - sb.asc - up.desc)
+                     dn.draw(c, x + (sw - dn.w) / 2, y + sb.desc + dn.asc) } }
+    }
+    case "fence": {
+        var fb = layoutNode(ctx, n.body, size, display)
+        var fl = n.l ? textBox(ctx, n.l, size, false) : emptyBox()
+        var fr = n.r ? textBox(ctx, n.r, size, false) : emptyBox()
+        // Stretched to the body, about its middle.
+        var tall = Math.max(1, (fb.asc + fb.desc) / (size * 1.02))
+        var side = function(c, b, x, y) {
+            if (b.w === 0) return
+            c.save()
+            c.translate(x, y + (fb.desc - fb.asc) / 2)
+            c.scale(1, tall)
+            b.draw(c, 0, size * 0.27)
+            c.restore()
+        }
+        var air = size * 0.06
+        return { w: fl.w + fb.w + fr.w + air * 2, asc: Math.max(fb.asc, size * 0.78), desc: Math.max(fb.desc, size * 0.24),
+                 draw: function(c, x, y) {
+                     side(c, fl, x, y); fb.draw(c, x + fl.w + air, y); side(c, fr, x + fl.w + fb.w + air * 2, y) } }
+    }
+    case "grid": {
+        var aligned = n.env.indexOf("align") === 0 || n.env === "split"
+        var cells = n.rows.map(function(row) { return row.map(function(x) { return layoutNode(ctx, x, size, aligned && display) }) })
+        var widths = [], lines = [], total = 0, leading = size * 0.35
+        cells.forEach(function(row) {
+            var asc = size * 0.78, desc = size * 0.24
+            row.forEach(function(b, i) {
+                widths[i] = Math.max(widths[i] || 0, b.w)
+                asc = Math.max(asc, b.asc); desc = Math.max(desc, b.desc)
+            })
+            lines.push({ asc: asc, desc: desc })
+            total += asc + desc
+        })
+        total += leading * Math.max(0, lines.length - 1)
+        // Aligned columns meet in pairs, at the "&"; others stand apart.
+        var gapAfter = function(i) { return aligned ? (i % 2 === 0 ? size * 0.22 : size * 1.2) : size * 0.9 }
+        var gw = 0
+        widths.forEach(function(w, i) { gw += w + (i < widths.length - 1 ? gapAfter(i) : 0) })
+        var mid = size * 0.27
+        return { w: gw, asc: total / 2 + mid, desc: total / 2 - mid,
+                 draw: function(c, x, y) {
+                     var ty = y - total / 2 - mid
+                     cells.forEach(function(row, ri) {
+                         var cx = x
+                         row.forEach(function(b, i) {
+                             var slack = widths[i] - b.w
+                             b.draw(c, cx + (aligned ? (i % 2 === 0 ? slack : 0) : n.env === "cases" ? 0 : slack / 2), ty + lines[ri].asc)
+                             cx += widths[i] + gapAfter(i)
+                         })
+                         ty += lines[ri].asc + lines[ri].desc + leading
+                     }) } }
     }
     case "script": {
         var base = layoutNode(ctx, n.base, size, display)

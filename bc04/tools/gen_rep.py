@@ -64,18 +64,28 @@ def render(cddl):
     rep.append("")
     for e in events:
         rep.append(f"    SIGNAL({camel(e)}(QVariantMap payload))")
+    rep.append("    // A picked picture landed or not: { object, ?failure }.")
+    rep.append("    SIGNAL(uploadFinished(QVariantMap payload))")
+    rep.append("    // A full-size picture arrived ({ artifact, data_url }) or nobody has it now ({ artifact }).")
+    rep.append("    SIGNAL(originalReady(QVariantMap payload))")
+    rep.append("    SIGNAL(originalMissing(QVariantMap payload))")
     rep.append("")
     rep.append("    // One per contract method: the request as a map, the response (or { failure }) back.")
     for m in forwarded:
         rep.append(f"    SLOT(QVariant {m}(QVariantMap args))")
     rep.append("    // Basecamp 0.4 has no streamUpload: the view hands over the picked file's URL.")
+    rep.append("    // uploadFinished tells how it went; a failure arm here means it never began.")
     rep.append("    SLOT(QVariant upload_image(QVariantMap args))")
+    rep.append("    // The sharp version of a picture whose original is in storage: { state: none | fetching |")
+    rep.append("    // ready, ?data_url }.")
+    rep.append("    SLOT(QVariant request_original(QVariantMap args))")
     rep.append("}")
 
     decl = ["// Rendered by bc04/tools/gen_rep.py. Do not edit."]
     for m in forwarded:
         decl.append(f"    QVariant {m}(QVariantMap args) override;")
     decl.append("    QVariant upload_image(QVariantMap args) override;")
+    decl.append("    QVariant request_original(QVariantMap args) override;")
 
     defs = ["// Rendered by bc04/tools/gen_rep.py. Do not edit.", ""]
     for m in forwarded:

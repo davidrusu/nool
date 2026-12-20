@@ -32,6 +32,8 @@ Item {
     property bool ready: false
     property bool active: false
     property string space: ""
+    // The root board is the space itself, so it goes by the space's name.
+    readonly property string rootName: space !== "" ? space : "Root"
     property string currentPage: ""
     // The page list (page_row maps): what the canvas shows when the hub has no canvas yet.
     property var pageRows: []
@@ -62,6 +64,10 @@ Item {
     readonly property color wash1: light ? "#faf7f2" : "#1d1c1a"
     readonly property color wash2: light ? "#f3ede4" : "#282624"
     readonly property color wash3: light ? "#ebe3d7" : "#33302d"
+    readonly property color wash4: light ? "#e5dccf" : "#3c3935"
+    readonly property color wash5: light ? "#dfd5c7" : "#45413c"
+    // How many boards deep the board in view shows, cards and all.
+    readonly property int depthShown: 5
     readonly property color cardLine: light ? "#e9e4dc" : "#3d3935"
     readonly property color hoverLine: light ? "#b9b2a8" : "#6a645d"
     readonly property color bar: light ? "#d9d3ca" : "#403a34"
@@ -77,7 +83,7 @@ Item {
     readonly property color shadowRest: light ? Qt.rgba(60 / 255, 40 / 255, 20 / 255, 0.05) : Qt.rgba(0, 0, 0, 0.4)
     readonly property color shadowNear: light ? Qt.rgba(60 / 255, 40 / 255, 20 / 255, 0.06) : Qt.rgba(0, 0, 0, 0.4)
     readonly property color shadowLift: light ? Qt.rgba(60 / 255, 40 / 255, 20 / 255, 0.3) : Qt.rgba(0, 0, 0, 0.8)
-    function washOf(lvl) { return lvl <= 1 ? wash1 : lvl === 2 ? wash2 : wash3 }
+    function washOf(lvl) { return lvl <= 1 ? wash1 : lvl === 2 ? wash2 : lvl === 3 ? wash3 : lvl === 4 ? wash4 : wash5 }
     // A card's corner, in card units: about 11px on screen far, 14 mid, 20 close up.
     function cardRadius(px) { return Math.min(40, Math.max(16, 13 / px)) }
 
@@ -357,7 +363,7 @@ Item {
             if (n.parent && n.parent !== root && byObj[n.parent]) return n.parent
             return root
         }
-        bds[root] = { obj: root, title: "Root", parent: "", node: null, kids: [], docs: 0, subs: 0 }
+        bds[root] = { obj: root, title: rootName, parent: "", node: null, kids: [], docs: 0, subs: 0 }
         for (i = 0; i < m.nodes.length; i++) {
             n = m.nodes[i]
             if (isBoard(n))
@@ -543,7 +549,7 @@ Item {
             b.ox = ox; b.oy = oy; b.ws = ws; b.depth = depth; b.anc = anc
             b.fx = ox + g.ox * ws; b.fy = oy + g.oy * ws
             b.fw = g.iw * ws; b.fh = g.ih * ws
-            b.title = b.title || "Root"
+            b.title = b.title || rootName
             var n = b.node
             bItems.push({ obj: bid, title: b.title, depth: depth, wx: b.fx, wy: b.fy, w: g.iw, h: g.ih,
                           ws: ws, s: b.s || 1, anc: anc, docs: b.docs, subs: b.subs, root: bid === root, empty: b.kids.length === 0,
@@ -916,7 +922,7 @@ Item {
         if (b.depth !== curDepth) curDepth = b.depth
         if (lv !== level) level = lv
         var path = [], x = b, close = ""
-        while (x) { path.unshift({ title: x.obj === rootId ? "Root" : x.title, id: x.obj }); x = boards[x.parent] }
+        while (x) { path.unshift({ title: x.obj === rootId ? rootName : x.title, id: x.obj }); x = boards[x.parent] }
         if (lv === 2) {
             var p = cardAt(toWorld(width / 2, (height + 20) / 2))
             if (p) {
@@ -924,7 +930,7 @@ Item {
                 if (p.board !== b.obj) {
                     path = []
                     x = boards[p.board]
-                    while (x) { path.unshift({ title: x.obj === rootId ? "Root" : x.title, id: x.obj }); x = boards[x.parent] }
+                    while (x) { path.unshift({ title: x.obj === rootId ? rootName : x.title, id: x.obj }); x = boards[x.parent] }
                 }
                 path.push({ title: p.title, key: p.key })
             }
@@ -1046,6 +1052,12 @@ Item {
         updateChrome()
         lens.shrink(key)
         refresh()
+    }
+    // From the canvas itself: the camera goes to the board, or to the document's card.
+    function showDoc(obj) {
+        if (boards[obj] && boards[obj].ws !== undefined) goTo({ k: "board", id: obj })
+        else if (homeKeys[obj]) goTo({ k: "card", key: homeKeys[obj] })
+        forceActiveFocus()
     }
     function follow(peer) {
         var key = homeKeys[peer.page]
@@ -1226,10 +1238,10 @@ Item {
             placeLocally(id, t.obj, at, false)
             return
         }
-        reparent(id, b.title, boards[b.parent] ? boards[b.parent].title : "Root", t, at)
+        reparent(id, b.title, boards[b.parent] ? boards[b.parent].title : rootName, t, at)
     }
     function reparent(obj, title, fromTitle, t, at) {
-        var into = t.obj === rootId ? "Root" : t.title
+        var into = t.obj === rootId ? rootName : t.title
         gesture("canvas_reparent", { node: obj, board: t.obj, x: at.x, y: at.y }, function() {
             cv.notify(title + " moved from " + fromTitle + " to " + into + ".")
         }, function(e) {
@@ -1313,7 +1325,7 @@ Item {
         var next = byKey[list[(i + 1) % list.length]]
         focusKey = next.key
         goTo({ k: "board", id: next.board })
-        notify("The same document, on " + (next.board === rootId ? "Root" : boards[next.board].title))
+        notify("The same document, on " + (next.board === rootId ? rootName : boards[next.board].title))
     }
     function peersOn(obj) {
         var out = []
@@ -1352,14 +1364,14 @@ Item {
     }
     function boardName(id) {
         if (!id) return ""
-        if (id === rootId) return "Root"
+        if (id === rootId) return rootName
         return boards[id] ? boards[id].title : "a board"
     }
     function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
     // A history row: one grey sentence, only the thing that changed in the text colour.
     function describe(e) {
         var who = esc(e.author || "Someone")
-        var t = '<span style="color:' + fg + '; font-weight:500">' + esc(e.title || "Untitled") + "</span>"
+        var t = '<span style="color:' + fg + '; font-weight:500">' + esc((e.node === rootId ? rootName : e.title) || "Untitled") + "</span>"
         var to = esc(boardName(e.to)), from = esc(boardName(e.from))
         switch (e.op) {
         case "create": return who + " made " + t + (e.to ? " on " + to : "")
@@ -1514,7 +1526,7 @@ Item {
                     readonly property bool isAnc: cv.curAnc.indexOf(b.obj) >= 0
                     readonly property bool inner: b.anc.indexOf(cv.curBoard) >= 0
                     readonly property bool outer: !isCur && !isAnc && !inner && !b.root
-                    // One wash step per level in; at most three levels show.
+                    // One wash step per level in; at most `depthShown` levels show.
                     readonly property int lvl: inner ? rel : Math.max(1, rel + 1)
                     readonly property bool flagged: b.conflicted || b.orphan
                     // The tab stands in the gap above the board, so it is no taller than that gap
@@ -1534,7 +1546,7 @@ Item {
                     Behavior on height { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     Behavior on scale { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     z: moving ? 50 : 0
-                    visible: b.root ? isCur : !isAnc && lvl <= 3 && px * b.w > 4
+                    visible: b.root ? isCur : !isAnc && lvl <= cv.depthShown && px * b.w > 4
                     opacity: moving ? 0.85 : outer ? 0.45 : cv.level === 2 && !isCur ? 0.4 : 1
 
                     // The body: a wash with no outline (the board in view: a sheet with a
@@ -1709,7 +1721,7 @@ Item {
                     Behavior on y { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     Behavior on scale { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     z: moving ? 60 : 1
-                    visible: rel <= 2 && px * cv.cardW > 5
+                    visible: rel <= cv.depthShown && px * cv.cardW > 5
                     opacity: outer ? 0.45 : cv.level === 2 && !close ? 0.4 : 1
 
                     // The paper; tilted while in hand (the delegate's own scale is about its
@@ -1994,9 +2006,9 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         // The hub's read does not say which boards competed (or which board
                         // a loop ran through), so the one choice is to keep it where it is.
-                        text: flag.pairLead ? "Moved into each other, so both wait on Root."
-                            : flag.f.looped ? "Moved into each other, so it waits on Root."
-                            : flag.f.orphan ? "Its board is gone, so it waits on Root."
+                        text: flag.pairLead ? "Moved into each other, so both wait on " + cv.rootName + "."
+                            : flag.f.looped ? "Moved into each other, so it waits on " + cv.rootName + "."
+                            : flag.f.orphan ? "Its board is gone, so it waits on " + cv.rootName + "."
                                             : "Moved two ways."
                         color: cv.fg
                         font.family: cv.proseFont; font.pixelSize: 12
@@ -2142,7 +2154,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             HudRound { text: "−"; tip: "Up one level (Esc or Cmd+minus)"; onClicked: cv.zoomStep(-1) }
             Repeater {
-                model: ["Root", "Board", "Card", "Editor"]
+                model: [cv.rootName, "Board", "Card", "Editor"]
                 Item {
                     id: step
                     required property string modelData
@@ -2164,6 +2176,8 @@ Item {
                         }
                         Text {
                             text: step.modelData
+                            width: Math.min(implicitWidth, 160)
+                            elide: Text.ElideRight
                             color: step.current || stepArea.containsMouse ? cv.fg : cv.muted
                             font.family: cv.proseFont; font.pixelSize: 12
                             font.weight: step.current ? Font.DemiBold : Font.Normal
@@ -2551,7 +2565,7 @@ Item {
         contentItem: Column {
             spacing: 14
             Text {
-                text: "Delete “" + (deleter.target.title || "") + "”?" + (deleter.target.board ? " What is on it moves to Root." : "")
+                text: "Delete “" + (deleter.target.title || "") + "”?" + (deleter.target.board ? " What is on it moves to " + cv.rootName + "." : "")
                 color: cv.fg
                 font.family: cv.proseFont; font.pixelSize: 14
             }

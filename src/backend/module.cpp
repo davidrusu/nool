@@ -1132,6 +1132,13 @@ public:
         });
     }
 
+    Result<ui::Upload_cancel_response> upload_cancel(Invocation&, const ui::Upload_cancel_request& r) override {
+        return run<ui::Upload_cancel_response>([&](Err&) {
+            uploads_.erase(r.session);
+            return true;
+        });
+    }
+
     // -- comments --
 
     Result<ui::Add_comment_response> add_comment(Invocation&, const ui::Add_comment_request& r) override {

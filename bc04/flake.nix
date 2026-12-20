@@ -6,6 +6,8 @@
     logos-module-builder.url = "github:logos-co/logos-module-builder/c1572d8fab858151e2547c752a856dc96215c290";
     # The delivery_module Basecamp 0.4.2's catalogue ships (Logos-signed; installed as a dependency).
     delivery_module.url = "github:logos-co/logos-delivery-module/v0.4.2";
+    # Likewise storage_module (full-size pictures): the version Basecamp 0.4.2 bundles.
+    storage_module.url = "github:logos-co/logos-storage-module/v3.1.1";
 
     # Nool itself: the view (src/qml, src/icons) and the logos-core-nim nool_backend, from
     # this same repository (always the commit being built).

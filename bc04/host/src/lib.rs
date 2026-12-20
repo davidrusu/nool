@@ -23,6 +23,7 @@ mod delivery;
 #[path = "delivery_types.rs"]
 mod delivery_types;
 mod ffi;
+mod original;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;

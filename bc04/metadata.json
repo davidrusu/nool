@@ -1,7 +1,7 @@
 {
   "name": "nool",
   "display_name": "Nool",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "ui_qml",
   "interface": "universal",
   "category": "documents",
@@ -11,7 +11,10 @@
   "backend": "module",
   "icon": "src/icons/nool.png",
   "view": "qml/NoolView.qml",
-  "dependencies": [{ "name": "delivery_module", "version": ">=0.4.0" }],
+  "dependencies": [
+    { "name": "delivery_module", "version": ">=0.4.0" },
+    { "name": "storage_module", "version": ">=3.1.1" }
+  ],
   "codegen": { "rep": "src/nool.rep" },
 
   "nix": {
