@@ -25,6 +25,12 @@ Item {
     function cont(s, kids) {
         return { t: "cont", origin: gid(s), obj: oid(s), atom: "a" + s, parent_origin: "", parent_obj: "", depth: 1, conflicted: false, children: kids }
     }
+    // `kids` in a column beside a block.
+    function column(s, kids) {
+        var col = cont("7" + s, kids.map(function(k) { return leaf(k.obj.slice(2, 4), k.text, 3) }))
+        col.depth = 2
+        return [cont("8" + s, [col, leaf("99", "beside", 2)])]
+    }
     QtObject {
         id: backend
         property string hubStatus: "online"
@@ -82,6 +88,69 @@ Item {
             verify(v().canvasOpen)
             v().canvasOpen = false
             wait(50)
+        }
+        // A drop leaves the page where it is, wherever the caret was left.
+        function test_1_a_drop_does_not_scroll_data() {
+            var rows = []
+            ;["none", "title", "1", "20", "moved", "last"].forEach(function(c) {
+                ;["move", "split", "unsplit"].forEach(function(how) { rows.push({ tag: c + "-" + how, caret: c, how: how, focus: "after" }) })
+            })
+            ;["move", "split", "unsplit"].forEach(function(how) {
+                ;["before", "at once", "with", "after"].forEach(function(f) { rows.push({ tag: "focus-" + f + "-" + how, caret: "1", how: how, focus: f }) })
+            })
+            rows.push({ tag: "tall-kept", caret: "1", how: "move", focus: "after", tall: "1" })
+            rows.push({ tag: "tall-rebuilt", caret: "1", how: "move", focus: "after", tall: "2" })
+            rows.push({ tag: "tall-rebuilt-no-caret", caret: "none", how: "move", focus: "after", tall: "2" })
+            return rows
+        }
+        function test_1_a_drop_does_not_scroll(data) {
+            var page = []
+            for (var i = 1; i <= 60; i++) page.push(top.leaf(("0" + i).slice(-2), "line number " + i))
+            var l = function(n) { return page[n - 1] }
+            if (data.how === "unsplit") page.splice(40, 2, top.cont("c0", [top.leaf("41", "line number 41", 2), top.leaf("42", "line number 42", 2)]))
+            reset(data.tall ? top.column("1", page) : page)
+            var scroll = top.findBy(v(), function(it) { return it.objectName === "docScroll" }).contentItem
+            var at = data.caret === "moved" ? "42" : data.caret === "last" ? "60" : ("0" + data.caret).slice(-2)
+            top.forceActiveFocus()
+            if (data.caret === "title") backend.focusTitle({})
+            else if (data.caret !== "none") v().focusBlockAt(top.oid(at), 2)
+            wait(60)
+            var l42 = Maps.m.leafRegistry[top.oid("42")], l45 = Maps.m.leafRegistry[top.oid("45")]
+            scroll.contentY = l42.mapToItem(scroll.contentItem, 0, 0).y - 250
+            wait(30)
+            var before = scroll.contentY
+            verify(before > 300, "scrolled " + before)
+            var low = before, high = before
+            var see = function() { low = Math.min(low, scroll.contentY); high = Math.max(high, scroll.contentY) }
+            scroll.contentYChanged.connect(see)
+            mousePress(top.handleOf(l42), 3, 8)
+            var p = l45.mapToItem(top, l45.width * (data.how === "split" ? 0.95 : 0.5), l45.height - 2)
+            mouseMove(top, p.x, p.y - 4); mouseMove(top, p.x, p.y)
+            mouseRelease(top, p.x, p.y)
+            verify(top.calls.some(function(c) { return c.indexOf("drop_block") === 0 }))
+            var next = page.slice()
+            var flat = []
+            next.forEach(function(n) { if (n.t === "cont") flat = flat.concat(n.children); else flat.push(n) })
+            flat = flat.map(function(n) { return n.obj === top.oid("42") || n.obj === top.oid("41") ? top.leaf(n.obj.slice(2, 4), n.text) : n })
+            var moved = flat.splice(41, 1)[0]
+            if (data.how === "split") flat.splice(43, 1, top.cont("c1", [top.leaf("45", "line number 45", 2), top.leaf("42", "line number 42", 2)]))
+            else flat.splice(44, 0, moved)
+            // The same page inside one tall column, itself in a row: rebuilt whole, or not.
+            if (data.tall) flat = top.column(data.tall, flat)
+            // The hub puts the caret in the dropped block; that and the layout come in any order.
+            var focus = function() { backend.focusBlock({ object: top.oid("42"), caret: 0 }) }
+            if (data.focus === "before") { focus(); wait(30) }
+            backend.layout = flat
+            // A busy page: the timer fires before the new row has a place.
+            if (data.focus === "at once") v().focusBlockAt(top.oid("42"), 0)
+            if (data.focus === "with") focus()
+            if (data.focus === "after") { wait(30); focus() }
+            wait(300)
+            scroll.contentYChanged.disconnect(see)
+            var inIt = top.editorOf(Maps.m.leafRegistry[top.oid("42")]).activeFocus
+            verify(Math.abs(low - before) < 40 && Math.abs(high - before) < 40, "from " + before + " to " + low + ".." + high)
+            verify(inIt, "the caret is in the dropped block")
+            top.forceActiveFocus()
         }
         function test_1_drag_layout_change_data() {
             return [

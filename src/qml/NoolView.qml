@@ -838,6 +838,23 @@ Rectangle {
     // changes; the tree's content only seeds blocks without one.
     property int authorityRev: 0
     property var pendingFocusRestore: null
+    // Set while the caret is placed without following it.
+    property bool keepScroll: false
+    // The block last dropped, until the hub puts the caret in it: it is under the
+    // pointer, so the page stays where it is.
+    property string droppedObj: ""
+    // New rows have no place until the next frame: a caret in one reads as at the
+    // page's top, and following it went there.
+    property var revealLater: null
+    FrameAnimation {
+        id: placing
+        onTriggered: if (currentFrame >= 2) {
+            stop()
+            var ed = root.revealLater
+            root.revealLater = null
+            if (ed && ed.activeFocus) root.revealCaret(ed)
+        }
+    }
     // Every layout node by origin, for the keyed slot models.
     property var nodeByOrigin: ({})
     property int layoutRev: 0
@@ -865,6 +882,9 @@ Rectangle {
                 if (nodes[n].children) index(nodes[n].children)
             }
         })(layoutTree)
+        var l0 = caretBlock()
+        if (l0) pendingFocusRestore = { obj: l0.object, caret: l0.caretPos() }
+        placing.restart()
         nodeByOrigin = byOrigin
         layoutRev++
         syncKeyed(topSlots, layoutTree)
@@ -874,23 +894,36 @@ Rectangle {
             live[leaves[i].obj] = true
         for (var o0 in Maps.m.blockAuthority)
             if (!live[o0]) Maps.m.blockAuthority[o0] = undefined
-        // The re-render may hop the focused editor through the stash;
-        // restore focus and caret once the new tree settles.
-        for (var o in Maps.m.leafPool) {
-            var l = Maps.m.leafPool[o]
-            if (l && l.editorFocused) {
-                pendingFocusRestore = { obj: l.object, caret: l.caretPos() }
-                break
-            }
-        }
+        // Slots that were rebuilt can cost the editor its focus; give it back, unless
+        // the caret has gone elsewhere since.
         if (pendingFocusRestore)
             Qt.callLater(function() {
-                if (root.pendingFocusRestore) {
-                    root.focusBlockAt(root.pendingFocusRestore.obj,
-                                      root.pendingFocusRestore.caret)
-                    root.pendingFocusRestore = null
-                }
+                var f = root.pendingFocusRestore
+                root.pendingFocusRestore = null
+                if (!f) return
+                // A block that became a picture has a hidden editor: the picture takes over.
+                var l = Maps.m.leafRegistry[f.obj]
+                if (!(l && l.isImageBlock && l.editorFocused) && !root.focusIsLost()) return
+                root.keepScroll = true
+                root.focusBlockAt(f.obj, f.caret)
+                root.keepScroll = false
             })
+    }
+    function caretBlock() {
+        for (var o in Maps.m.leafPool) {
+            var l = Maps.m.leafPool[o]
+            if (l && l.editorFocused) return l
+        }
+        return null
+    }
+    // Nothing that takes keys has the focus: not a block (a picture's has no caret), a
+    // field or the finder.
+    function focusIsLost() {
+        for (var o in Maps.m.leafPool)
+            if (Maps.m.leafPool[o] && Maps.m.leafPool[o].activeFocus) return false
+        var w = root.Window.window
+        var it = w ? w.activeFocusItem : null
+        return !it || it.cursorPosition === undefined
     }
 
     // Live leaf editors, keyed by block object id (delegates register).
@@ -950,7 +983,8 @@ Rectangle {
     // children only) never fires: arrowing or typing past the fold scrolled nothing.
     function revealCaret(ed) {
         var f = docScroll.contentItem
-        if (!f || f.contentY === undefined || !ed.visible) return
+        if (keepScroll || !f || f.contentY === undefined || !ed.visible) return
+        if (placing.running) { revealLater = ed; return }
         var r = ed.cursorRectangle
         var p = ed.mapToItem(f.contentItem, r.x, r.y)
         var m = 32
@@ -1024,6 +1058,7 @@ Rectangle {
         hoverDrop = null
         if (src === "" || !d.ready)
             return
+        droppedObj = nodeByOrigin[src] ? nodeByOrigin[src].obj : ""
         if (l && l.origin !== src)
             hub.dropBlock(src, l.origin, edge)
         else if (!l && below)
@@ -2239,7 +2274,11 @@ Rectangle {
         interval: 16
         repeat: true
         onTriggered: {
-            if (root.focusBlockAt(targetObject, targetCaret)) {
+            root.keepScroll = targetObject === root.droppedObj
+            var there = root.focusBlockAt(targetObject, targetCaret)
+            root.keepScroll = false
+            if (there) {
+                root.droppedObj = ""
                 if (pendingKeys.src !== "")
                     root.replayPending(Maps.m.leafRegistry[targetObject], false)
                 tries = 0
