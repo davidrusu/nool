@@ -353,6 +353,14 @@ function diff(a, b) {
     if (q > 0 && isLow(a.charCodeAt(a.length - q))) q--
     return { pos: p, removed: a.length - p - q, inserted: b.substring(p, b.length - q) }
 }
+
+// Where position `x` of `a` is in `b`, by diff(a, b): text put in before it pushes it along,
+// and one inside what was replaced goes to its end.
+function shift(d, x) {
+    if (x <= d.pos) return x
+    if (x >= d.pos + d.removed) return x + d.inserted.length - d.removed
+    return d.pos + d.inserted.length
+}
 function isHigh(c) { return c >= 0xD800 && c <= 0xDBFF }
 function isLow(c) { return c >= 0xDC00 && c <= 0xDFFF }
 

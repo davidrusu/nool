@@ -388,6 +388,16 @@ Rectangle {
         function reset() {
             queue = []
             inflight = null
+            // A new backend has seen none of our edits, and will report none.
+            Maps.m.lastEditSeq = {}
+        }
+        // `args` with the version of the block's text its positions count in:
+        // the one the editor last took from the hub (root.took).
+        function based(args) {
+            var rev = Maps.m.tookRev[args.object]
+            if (rev)
+                args.base = rev
+            return args
         }
         // Unsent edits to a block whose shadow turned out wrong.
         function dropQueuedEdits(object) {
@@ -399,13 +409,15 @@ Rectangle {
         function announcePresence(page, block, caret) {
             direct("announce_presence", { page: page, block: block, caret: caret })
         }
-        function joinSpace(space) { call("join_space", { space: space }) }
-        function leaveSpace() { call("leave_space", {}) }
+        function joinSpace(space) { titleField.commit(); call("join_space", { space: space }) }
+        function leaveSpace() { titleField.commit(); call("leave_space", {}) }
         function setOffline(off) { call("set_offline", { offline: off }) }
-        function openPage(page) { call("open_page", { page: page }) }
-        function newPage() { call("new_page", {}) }
-        function newSubpage() { call("new_subpage", {}) }
+        // A title still being typed belongs to the page it was typed on.
+        function openPage(page) { titleField.commit(); call("open_page", { page: page }) }
+        function newPage() { titleField.commit(); call("new_page", {}) }
+        function newSubpage() { titleField.commit(); call("new_subpage", {}) }
         function deletePage() { call("delete_page", {}) }
+        function renameNode(node, title) { call("canvas_rename", { node: node, title: title }) }
         function renamePage(title) { call("rename_page", { title: title }) }
         function dropPage(src, target, zone) {
             call("drop_page", { src: src, target: target, zone: zone })
@@ -431,8 +443,8 @@ Rectangle {
                     return
                 }
             }
-            call("apply_block_edit", { object: object, pos: pos, removed: removed,
-                                       inserted: inserted, seq: seq },
+            call("apply_block_edit", based({ object: object, pos: pos, removed: removed,
+                                             inserted: inserted, seq: seq }),
                  null,
                  function() {
                      // The hub refused it: later edits were diffed against
@@ -449,17 +461,17 @@ Rectangle {
                 return true
             return queue.some(function(j) { return j.method === method && j.args.object === object })
         }
-        function splitBlock(object, caret) { call("split_block", { object: object, caret: caret }) }
+        function splitBlock(object, caret) { call("split_block", based({ object: object, caret: caret })) }
         function joinBlock(object) {
             if (!pendingFor("join_block", object))
                 call("join_block", { object: object })
         }
         function setBlockKind(object, kind) { call("set_block_kind", { object: object, kind: kind }) }
         function markBlockRange(object, start, end, kind, value) {
-            call("mark_block_range", { object: object, start: start, end: end, kind: kind, value: value })
+            call("mark_block_range", based({ object: object, start: start, end: end, kind: kind, value: value }))
         }
         function unmarkBlockRange(object, start, end, kind) {
-            call("unmark_block_range", { object: object, start: start, end: end, kind: kind })
+            call("unmark_block_range", based({ object: object, start: start, end: end, kind: kind }))
         }
         function makeHeading(object) { call("make_heading", { object: object }) }
         function makeBlockRegion(object, kind) { call("make_block_region", { object: object, kind: kind }) }
@@ -468,15 +480,16 @@ Rectangle {
         function moveBlock(object, delta) { call("move_block", { object: object, delta: delta }) }
         function dropBlock(src, target, dir) { call("drop_block", { src: src, target: target, dir: dir }) }
         function dropToEnd(src) { call("drop_to_end", { src: src }) }
-        function pasteMarkdown(object, pos, md) { call("paste_markdown", { object: object, pos: pos, md: md }) }
-        function insertTable(object, pos) { call("insert_table", { object: object, pos: pos }) }
+        function pasteMarkdown(object, pos, md) { call("paste_markdown", based({ object: object, pos: pos, md: md })) }
+        function insertTable(object, pos) { call("insert_table", based({ object: object, pos: pos })) }
         function tableAddRow(table) { call("table_add_row", { table: table }) }
         function tableAddCol(table) { call("table_add_col", { table: table }) }
-        function insertPageLink(object, pos, page) {
-            call("insert_page_link", { object: object, pos: pos, page: page })
+        // `at`: { object, pos, base }, taken when the finder opened.
+        function insertPageLink(at, page) {
+            call("insert_page_link", { object: at.object, pos: at.pos, base: at.base, page: page })
         }
         function addComment(object, start, end) {
-            call("add_comment", { object: object, start: start, end: end })
+            call("add_comment", based({ object: object, start: start, end: end }))
         }
         function replyComment(tag, text) { call("reply_comment", { tag: tag, text: text }) }
         function resolveComment(tag) { call("resolve_comment", { tag: tag }) }
@@ -638,6 +651,9 @@ Rectangle {
         var mine = Maps.m.lastEditSeq[object] || 0
         return mine === 0 || (auth ? (auth.seq || 0) : 0) >= mine
     }
+    // The editor of `object` shows the text of this version: its edits from
+    // here on count in it (hub.based).
+    function took(object, rev) { Maps.m.tookRev[object] = rev || 0 }
     function errText(e) {
         if (!e) return "unknown error"
         if (typeof e === "string") return e
@@ -1188,6 +1204,7 @@ Rectangle {
         implicitHeight: 28
         leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
         contentItem: Label {
+            textFormat: Text.PlainText
             text: kbTool.text
             color: kbTool.active ? root.th.accent : kbTool.hovered ? root.th.text : kbTool.tint
             font: kbTool.font
@@ -1241,6 +1258,7 @@ Rectangle {
         implicitHeight: 30
         leftPadding: 10; rightPadding: 10
         contentItem: Label {
+            textFormat: Text.PlainText
             text: nmi.text
             color: !nmi.enabled ? root.th.faint : nmi.tint
             font.family: root.proseFont
@@ -1508,7 +1526,7 @@ Rectangle {
             color: root.peerTint(pc.who)
             opacity: 0; visible: opacity > 0
             transformOrigin: flip ? Item.BottomRight : Item.BottomLeft
-            Text { id: tagText; anchors.centerIn: parent; text: pc.who
+            Text { textFormat: Text.PlainText; id: tagText; anchors.centerIn: parent; text: pc.who
                    color: "#ffffff"; font.pixelSize: 10; font.weight: Font.Medium }
         }
         SequentialAnimation {
@@ -1558,7 +1576,7 @@ Rectangle {
         width: size; height: size; radius: size / 2
         color: tint
         border.width: 2; border.color: root.th.header
-        Text { anchors.centerIn: parent; text: pd.name.charAt(0).toUpperCase()
+        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: pd.name.charAt(0).toUpperCase()
                color: "#ffffff"; font.pixelSize: Math.round(pd.size / 2); font.weight: Font.DemiBold }
         Ripple { id: hello; tint: pd.tint; from: pd.size - 2; to: pd.size + 14 }
         NumberAnimation { id: pop; target: pd; property: "scale"; from: 0; to: 1
@@ -1684,6 +1702,7 @@ Rectangle {
                     width: 120; height: 28; radius: 6
                     color: langRowArea.containsMouse ? root.th.hover : "transparent"
                     Label {
+                        textFormat: Text.PlainText
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: parent.modelData
@@ -1808,7 +1827,7 @@ Rectangle {
                 hub.insertImage(del.object)
                 break
             case "pagelink":
-                finder.ask({ object: del.object, pos: at })
+                finder.ask(hub.based({ object: del.object, pos: at }))
                 break
             }
         }
@@ -1835,6 +1854,7 @@ Rectangle {
                         scale: slashRow.isActive ? 1.08 : 1
                         Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutBack } }
                         Label {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: slashRow.modelData.key
                             color: slashRow.isActive ? root.th.onAccent : slashRow.tint
@@ -1844,6 +1864,7 @@ Rectangle {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         x: 36
                         anchors.verticalCenter: parent.verticalCenter
                         text: slashRow.modelData.label
@@ -1852,6 +1873,7 @@ Rectangle {
                         font.pixelSize: 13
                     }
                     Label {
+                        textFormat: Text.PlainText
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
@@ -1968,7 +1990,7 @@ Rectangle {
             chose = true
             var to = link
             close()
-            if (to) hub.insertPageLink(to.object, to.pos, hit.row.obj)
+            if (to) hub.insertPageLink(to, hit.row.obj)
             else root.showFound(hit.row, onCanvas)
         }
         // Left without choosing: back to where the keys went before.
@@ -2079,6 +2101,7 @@ Rectangle {
                 font.family: root.proseFont; font.pixelSize: 13
             }
             Label {
+                textFormat: Text.PlainText
                 visible: !finder.link && finder.found.length > 0
                 width: parent.width
                 leftPadding: 10; topPadding: 7; bottomPadding: 3
@@ -2112,6 +2135,7 @@ Rectangle {
                 forced: !!ev.forced,
                 seq: ev.seq || 0,
                 rev: rev,
+                hubRev: ev.rev || 0,
             }
             root.authorityRev = rev
             var leaf = Maps.m.leafRegistry[ev.object]
@@ -2304,6 +2328,7 @@ Rectangle {
                     color: spaceChipArea.containsMouse ? root.th.hover : root.th.card
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Label {
+                        textFormat: Text.PlainText
                         id: spaceChipLabel
                         x: 22
                         anchors.verticalCenter: parent.verticalCenter
@@ -2435,6 +2460,7 @@ Rectangle {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             text: historyTool.text
                             color: historyTool.ink
@@ -2582,6 +2608,7 @@ Rectangle {
                     onAccepted: if (joinButton.enabled) joinButton.clicked()
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     Layout.topMargin: 6
                     text: landingPage.spaceText !== "" && !landingPage.spaceValid
@@ -2683,6 +2710,7 @@ Rectangle {
                     }
                     contentItem: Item {
                         Label {
+                            textFormat: Text.PlainText
                             id: joinLabel
                             anchors.centerIn: parent
                             text: joinButton.text
@@ -2732,6 +2760,7 @@ Rectangle {
                             color: chipArea.containsMouse ? root.th.accentSoft : root.th.card
                             Behavior on color { ColorAnimation { duration: 120 } }
                             Label {
+                                textFormat: Text.PlainText
                                 id: chipLabel
                                 x: 24
                                 anchors.verticalCenter: parent.verticalCenter
@@ -2764,6 +2793,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: wakeTimer.slow ? "still connecting — you can start writing" : "waking up…"
                         color: root.th.dim
                         font.family: root.proseFont
@@ -2960,6 +2990,7 @@ Rectangle {
                                     HoverHandler { id: orphanHover }
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     text: pageRow.modelData.title || "untitled"
                                     elide: Text.ElideRight
@@ -3172,6 +3203,7 @@ Rectangle {
                         Repeater {
                             model: root.parentTrail
                             Label {
+                                textFormat: Text.PlainText
                                 required property var modelData
                                 required property int index
                                 // The chevrons run between the boards; the last one needs none.
@@ -3221,10 +3253,13 @@ Rectangle {
                         // Only typing commits: a focused-but-untouched title
                         // must not write itself back over a peer's rename.
                         property bool edited: false
+                        // The page being retitled: it may not be the open one
+                        // any more by the time the typing settles.
+                        property string editedPage: ""
                         // Writes that come from the hub, not the keyboard.
                         property bool applying: false
                         function show(t) { applying = true; text = t; applying = false }
-                        onBackendTitleChanged: if (!activeFocus || !edited) show(backendTitle)
+                        onBackendTitleChanged: if (!activeFocus || !edited || editedPage !== root.currentPage) show(backendTitle)
                         Component.onCompleted: show(backendTitle)
                         onActiveFocusChanged: if (!activeFocus) {
                             commit()
@@ -3248,8 +3283,9 @@ Rectangle {
                         function commit() {
                             titleDebounce.stop()
                             var t = root.clipUtf8(text.replace(/\n/g, " "), 1024)  // the contract's cap
-                            if (edited && d.ready && t !== backendTitle)
-                                hub.renamePage(t)
+                            if (edited && d.ready && editedPage !== ""
+                                    && (t !== backendTitle || editedPage !== root.currentPage))
+                                hub.renameNode(editedPage, t)
                             edited = false
                         }
                         Timer {
@@ -3258,6 +3294,7 @@ Rectangle {
                             onTriggered: titleField.commit()
                         }
                         onTextChanged: if (!applying) {
+                            if (!edited) editedPage = root.currentPage
                             edited = true
                             // Return never reaches the text, so a line break is a paste:
                             // its first line is the title and the rest is the page.
@@ -3287,6 +3324,7 @@ Rectangle {
                             else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
                                 pendingKeys.keys += event.text
                         }
+                        Keys.onEnterPressed: function(event) { Keys.returnPressed(event) }  // the keypad's
                         Keys.onReturnPressed: function(event) {
                             event.accepted = true
                             commit()
@@ -3322,6 +3360,7 @@ Rectangle {
                                 width: altLabel.implicitWidth + 20; height: 24; radius: 12
                                 color: root.th.amberBg
                                 Label {
+                                    textFormat: Text.PlainText
                                     id: altLabel
                                     anchors.centerIn: parent
                                     text: parent.modelData
@@ -3345,6 +3384,7 @@ Rectangle {
                         spacing: 14
                         Squiggle { Layout.alignment: Qt.AlignHCenter; scale: 1.5; Layout.bottomMargin: 6 }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.alignment: Qt.AlignHCenter
                             text: pageList.count > 0 ? "zoom out to pick a page, or start a new one"
                                                      : "no pages in this space yet"
@@ -3374,6 +3414,7 @@ Rectangle {
                                      : emptyNewPage.hovered ? Qt.lighter(root.th.accent, 1.08) : root.th.accent
                             }
                             contentItem: Label {
+                                textFormat: Text.PlainText
                                 text: emptyNewPage.text; color: root.th.onAccent; font: emptyNewPage.font
                                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                             }
@@ -3459,6 +3500,7 @@ Rectangle {
                             font.weight: Font.Medium
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: root.comments.length
                             color: root.th.dimmer
                             font.family: root.proseFont; font.pixelSize: 12
@@ -3494,8 +3536,15 @@ Rectangle {
                                     NumberAnimation { target: commentCard; property: "implicitHeight"; to: 0
                                                       duration: 200; easing.type: Easing.OutCubic }
                                 }
-                                ScriptAction { script: if (d.ready) hub.resolveComment(commentCard.modelData.tag) }
+                                ScriptAction { script: commentCard.send() }
                             }
+                            // Once, and also when the rail rebuilds mid-animation.
+                            property bool resolving: false
+                            function send() {
+                                if (resolving && d.ready) hub.resolveComment(modelData.tag)
+                                resolving = false
+                            }
+                            Component.onDestruction: send()
 
                             ColumnLayout {
                                 id: cardCol
@@ -3508,6 +3557,7 @@ Rectangle {
                                     spacing: 8
                                     // The quoted text, as a highlighter stroke.
                                     Label {
+                                        textFormat: Text.PlainText
                                         id: quoteLabel
                                         Layout.fillWidth: true
                                         text: commentCard.modelData.fragments.length > 0
@@ -3549,7 +3599,7 @@ Rectangle {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: if (!resolveAnim.running) resolveAnim.start()
+                                            onClicked: if (!commentCard.resolving) { commentCard.resolving = true; resolveAnim.start() }
                                         }
                                         ToolTip.visible: resolveArea.containsMouse
                                         ToolTip.delay: 600
@@ -3571,6 +3621,7 @@ Rectangle {
                                         Layout.topMargin: heads && index > 0 ? 4 : 0
                                         spacing: 1
                                         Label {
+                                            textFormat: Text.PlainText
                                             objectName: "commentAuthor"
                                             visible: msg.heads
                                             text: msg.author
@@ -3582,6 +3633,7 @@ Rectangle {
                                             font.weight: Font.Medium
                                         }
                                         Label {
+                                            textFormat: Text.PlainText
                                             Layout.fillWidth: true
                                             text: msg.modelData.text
                                             wrapMode: Text.Wrap
@@ -3664,6 +3716,7 @@ Rectangle {
             color: root.th.accent
             visible: dragGhost.visible
             Label {
+                textFormat: Text.PlainText
                 id: ghostLabel
                 anchors.centerIn: parent
                 text: root.pageDragObj !== "" ? "moving page" : "moving block"
@@ -3753,6 +3806,7 @@ Rectangle {
             readonly property var spansParsed: auth ? auth.spans : (node ? node.spans || [] : [])
             readonly property var embedsParsed: auth ? auth.embeds : (node ? node.embeds || [] : [])
             // Bumps on EVERY push for this block, text change or not.
+            readonly property double authHubRev: auth ? auth.hubRev : (node ? node.rev || 0 : 0)
             readonly property int authRev: auth ? (auth.rev || 0) : 0
 
             // Shadow of the last hub-confirmed text; edits diff against it.
@@ -3797,7 +3851,7 @@ Rectangle {
                     if (inPlace || !d.ready || (k === "\b" && root.isFirstLeaf(object)))
                         continue
                     if (k === "\n")
-                        root.structural(object, "split_block", { object: object, caret: c }, keys.substring(i + 1))
+                        root.structural(object, "split_block", hub.based({ object: object, caret: c }), keys.substring(i + 1))
                     else
                         root.structural(object, "join_block", { object: object }, keys.substring(i + 1))
                     return
@@ -4082,6 +4136,7 @@ Rectangle {
                 else if (!spliceCode(code.lines))
                     blockEditor.text = KbText.codeDoc(code.lines)
                 shadow = plainText()
+                root.took(object, authHubRev)
                 codeShown = code ? code.lines : null
                 codeMemo = code ? code.memo : null
                 codeShownPlain = code ? shadow : ""
@@ -4216,6 +4271,7 @@ Rectangle {
                     applyRemote(authText)
                 } else {
                     shadow = authText
+                    root.took(object, authHubRev)
                     renderAuth(forceRender)
                 }
                 forceRender = false
@@ -4231,8 +4287,10 @@ Rectangle {
                     return
                 }
                 blockEditor.forceActiveFocus()
-                pendingCaret = caret > blockEditor.length ? caret : -1
                 blockEditor.cursorPosition = Math.max(0, Math.min(caret, blockEditor.length))
+                // Text the caret belongs in may still be on its way; the end
+                // (1e9) is wherever it is now.
+                pendingCaret = caret > blockEditor.length && caret < 1e9 ? caret : -1
             }
 
             // Keyboard on a selected image block: delete + caret flow.
@@ -4263,14 +4321,13 @@ Rectangle {
                     renderAuth(false)
                     return
                 }
-                var c = blockEditor.cursorPosition
-                var p = 0
-                var maxP = Math.min(old.length, t.length)
-                while (p < maxP && old[p] === t[p]) p++
-                var q = 0
-                while (q < maxP - p && old[old.length - 1 - q] === t[t.length - 1 - q]) q++
-                if (c > p)
-                    c = c >= old.length - q ? c + t.length - old.length : t.length - q
+                var ch = KbText.diff(old, t)
+                var a = KbText.shift(ch, blockEditor.selectionStart)
+                var b = KbText.shift(ch, blockEditor.selectionEnd)
+                var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
+                var c = KbText.shift(ch, blockEditor.cursorPosition)
+                if (slashMenu.visible && slashMenu.target === leafRoot)
+                    slashMenu.startPos = KbText.shift(ch, slashMenu.startPos)
                 // Someone else wrote here: a short ink mark in the gutter.
                 if (seeded && Date.now() - root.pageOpenedAt > 1500)
                     inkBar.flash(root.inkFor(origin))
@@ -4279,8 +4336,12 @@ Rectangle {
                     c = pendingCaret
                     pendingCaret = -1
                 }
-                if (blockEditor.selectionStart === blockEditor.selectionEnd)
+                applyingRemote = true
+                if (a !== b)
+                    blockEditor.select(backwards ? b : a, backwards ? a : b)
+                else
                     blockEditor.cursorPosition = Math.max(0, Math.min(c, blockEditor.length))
+                applyingRemote = false
             }
 
             // drop-edge indicator lines (driven by root.hoverDrop)
@@ -4425,6 +4486,7 @@ Rectangle {
                             border.color: root.th.dimmer
                         }
                         Label {
+                            textFormat: Text.PlainText
                             visible: !!leafRoot.listItem && leafRoot.listItem[1] === "number"
                             width: 16
                             anchors.verticalCenter: parent.verticalCenter
@@ -4508,6 +4570,8 @@ Rectangle {
                                 root.revealCaret(blockEditor)
                             }
                             onCursorPositionChanged: if (activeFocus) {
+                                if (!leafRoot.applyingRemote)
+                                    leafRoot.pendingCaret = -1  // moved on by hand
                                 root.queueAnnounce(leafRoot.origin, cursorPosition)
                                 root.revealCaret(blockEditor)
                             }
@@ -4516,6 +4580,7 @@ Rectangle {
                                 leafRoot.textRev++
                                 if (leafRoot.applyingRemote || !leafRoot.editorReady || !d.ready)
                                     return
+                                leafRoot.pendingCaret = -1
                                 if (root.echoAt === 0) root.echoAt = Date.now()
                                 var newText = leafRoot.plainText()
                                 if (newText === leafRoot.shadow)
@@ -4576,7 +4641,7 @@ Rectangle {
                                             hub.applyBlockEdit(leafRoot.object, prefix, removed, "")
                                         }
                                         if (multi) {
-                                            hub.call("paste_markdown", { object: leafRoot.object, pos: prefix, md: clean })
+                                            hub.pasteMarkdown(leafRoot.object, prefix, clean)
                                             return
                                         }
                                         leafRoot.localInsert(prefix, clean)
@@ -4735,6 +4800,7 @@ Rectangle {
                                 blockEditor.cursorPosition = open + content.length
                             }
 
+                            Keys.onEnterPressed: function(event) { Keys.returnPressed(event) }  // the keypad's
                             Keys.onReturnPressed: function(event) {
                                 if (slashMenu.visible && slashMenu.target === leafRoot) {
                                     event.accepted = true
@@ -4761,7 +4827,7 @@ Rectangle {
                                 }
                                 if (d.ready)
                                     root.structural(leafRoot.object, "split_block",
-                                                    { object: leafRoot.object, caret: cursorPosition })
+                                                    hub.based({ object: leafRoot.object, caret: cursorPosition }))
                             }
                             Keys.onPressed: function(event) {
                                 // A code panel's history holds our own restyle splices
@@ -4981,6 +5047,7 @@ Rectangle {
                                 color: pageChipArea.containsMouse ? Qt.darker(root.th.accentSoft, root.light ? 1.04 : 0.85)
                                                                   : root.th.accentSoft
                                 Label {
+                                    textFormat: Text.PlainText
                                     anchors.centerIn: parent
                                     text: parent.modelData.label
                                     color: root.th.accent
@@ -5053,6 +5120,7 @@ Rectangle {
                                         color: selBtnArea.containsMouse ? root.th.hover
                                                                         : "transparent"
                                         Label {
+                                            textFormat: Text.PlainText
                                             anchors.centerIn: parent
                                             text: parent.modelData.t
                                             color: root.th.textMid
@@ -5107,6 +5175,7 @@ Rectangle {
                             border.color: langChipArea.containsMouse
                                           ? root.th.border : "transparent"
                             Label {
+                                textFormat: Text.PlainText
                                 id: langLabel
                                 anchors.centerIn: parent
                                 text: leafRoot.language !== "" ? leafRoot.language : "plain"
@@ -5212,6 +5281,7 @@ Rectangle {
                             color: pageEmbedArea.containsMouse ? Qt.darker(root.th.accentSoft, root.light ? 1.04 : 0.85)
                                                                : root.th.accentSoft
                             Label {
+                                textFormat: Text.PlainText
                                 id: pageEmbedLabel
                                 anchors.centerIn: parent
                                 text: (embedData.title || "untitled") + "  →"
@@ -5226,6 +5296,7 @@ Rectangle {
                     Component {
                         id: chipEmbed
                         Label {
+                            textFormat: Text.PlainText
                             text: "⟨" + payload.substring(0, 8) + "…⟩"
                             color: root.th.dimmer; font.family: "Menlo"; font.pixelSize: 11
                         }
@@ -5342,10 +5413,17 @@ Rectangle {
                                                                     visible: cellField.activeFocus }
                                                     }
                                                     function sync() {
-                                                        if (activeFocus)
-                                                            return  // never under the typist
+                                                        // As a block's editor: not before the hub's
+                                                        // text includes what was typed here.
+                                                        if (text !== base || !root.editCaughtUp(cell.obj, cell))
+                                                            return
+                                                        root.took(cell.obj, cell.rev)
+                                                        if (text === cell.text)
+                                                            return
+                                                        var c = KbText.shift(KbText.diff(text, cell.text), cursorPosition)
                                                         base = cell.text
                                                         text = cell.text
+                                                        cursorPosition = c
                                                     }
                                                     // Commits as you type (debounced), on leaving the
                                                     // cell, and when the cell is torn down — adding a
@@ -5359,11 +5437,11 @@ Rectangle {
                                                         base = text
                                                     }
                                                     Timer { id: cellCommit; interval: 250; onTriggered: cellField.commit() }
-                                                    onTextChanged: if (activeFocus) cellCommit.restart()
+                                                    onTextChanged: if (activeFocus && text !== base) cellCommit.restart()
                                                     onCellChanged: sync()
                                                     Component.onCompleted: { sync(); tableRow.relayout() }
                                                     Component.onDestruction: commit()
-                                                    onActiveFocusChanged: if (!activeFocus) { commit(); Qt.callLater(sync) }
+                                                    onActiveFocusChanged: if (!activeFocus) commit()
                                                     // A cell is one line of meaning: Enter commits
                                                     // instead of breaking the line.
                                                     Keys.onReturnPressed: function(event) { event.accepted = true; commit() }
@@ -5433,7 +5511,7 @@ Rectangle {
             anchors.centerIn: parent; spacing: 8
             Rectangle { width: 8; height: 8; radius: 4; color: toast.tint
                         anchors.verticalCenter: parent.verticalCenter }
-            Text { text: toast.message; color: root.th.textMid; font.pixelSize: 12
+            Text { textFormat: Text.PlainText; text: toast.message; color: root.th.textMid; font.pixelSize: 12
                    font.family: root.proseFont }
         }
         SequentialAnimation {
@@ -5524,6 +5602,7 @@ Rectangle {
         contentItem: ColumnLayout {
             spacing: 16
             Label {
+                textFormat: Text.PlainText
                 text: "delete “" + deleteConfirm.title + "”? its sub-pages go too."
                 color: root.th.text
                 font.family: root.proseFont

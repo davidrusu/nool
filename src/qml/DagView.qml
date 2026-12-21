@@ -214,6 +214,7 @@ Item {
                 font.family: Qt.application.font.family; font.pixelSize: 14; font.weight: Font.DemiBold
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 elide: Text.ElideRight
                 color: dagView.error !== "" ? th.amber : th.dim
@@ -241,6 +242,7 @@ Item {
                     radius: 8
                     color: toolArea.containsMouse ? th.hover : "transparent"
                     Label {
+                        textFormat: Text.PlainText
                         id: toolLabel
                         anchors.centerIn: parent
                         text: parent.modelData.t
@@ -283,12 +285,14 @@ Item {
                         color: dagView.colorOf(layerChip.modelData)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: layerChip.modelData
                         color: th.textMid
                         font.family: Qt.application.font.family; font.pixelSize: 12
                     }
                     Label {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: dagView.layerCount[layerChip.modelData] || 0
                         color: th.dimmer
@@ -350,6 +354,7 @@ Item {
                                 }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: kindChip.modelData.t
                                 color: th.textMid
@@ -746,6 +751,7 @@ Item {
                         Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter
                                     color: inspector.node ? dagView.colorOf(inspector.node.layer) : th.text }
                         Label {
+                            textFormat: Text.PlainText
                             text: !inspector.node ? ""
                                   : inspector.node.count > 1
                                     ? inspector.node.layer + " · " + (inspector.node.op === "remove"
@@ -756,6 +762,7 @@ Item {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WrapAnywhere
                         text: inspector.node ? inspector.node.label : ""
@@ -763,6 +770,7 @@ Item {
                         font.pixelSize: 13
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         text: inspector.node ? "in " + dagView.dag.objects[inspector.node.obj].label : ""
@@ -770,6 +778,7 @@ Item {
                         font.family: Qt.application.font.family; font.pixelSize: 12
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         visible: text !== ""
@@ -778,11 +787,13 @@ Item {
                         font.family: Qt.application.font.family; font.pixelSize: 12
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: inspector.node ? "id " + inspector.node.id.substring(0, 16) + "…" : ""
                         color: th.dimmer
                         font.family: "Menlo"; font.pixelSize: 10
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: !inspector.node ? ""
                               : "saw " + inspector.count(dagView.outEdges[dagView.selected] || [], "pin") + " · names "
                                 + inspector.count(dagView.outEdges[dagView.selected] || [], "ref") + " · "

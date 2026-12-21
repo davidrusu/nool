@@ -265,8 +265,105 @@ fn write(path: &Path, bytes: &[u8]) -> Res<()> {
     std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).map_err(|e| e.to_string())
 }
 
+/// The picture without what it says about its making: where and when it was taken, the camera
+/// and its owner, captions, a phone's thumbnails and motion clip. A space is public, so nothing
+/// goes in that the picture does not show. Its pixels are not touched; which way up it is stays.
+fn clean(bytes: &[u8]) -> Res<Vec<u8>> {
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        clean_jpeg(bytes)
+    } else if bytes.starts_with(PNG) {
+        clean_png(bytes)
+    } else {
+        Err("only PNG and JPEG pictures can be inserted".into())
+    }
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const CUT: &str = "the picture's file is damaged";
+
+fn clean_jpeg(bytes: &[u8]) -> Res<Vec<u8>> {
+    let turned = ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Jpeg)
+        .into_decoder()
+        .and_then(|mut d| d.orientation())
+        .map_or(1, |o| o.to_exif());
+    let mut out = vec![0xff, 0xd8];
+    let mut wrote_turned = turned == 1;
+    let mut at = 2;
+    loop {
+        // Fill bytes may come before a marker.
+        while bytes.get(at) == Some(&0xff) && bytes.get(at + 1) == Some(&0xff) {
+            at += 1;
+        }
+        let Some(&[0xff, marker]) = bytes.get(at..at + 2) else { return Err(CUT.into()) };
+        // The end. What a phone appends after it goes, too.
+        if marker == 0xd9 {
+            out.extend_from_slice(&[0xff, 0xd9]);
+            return Ok(out);
+        }
+        if marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+            at += 2;
+            continue;
+        }
+        let len = bytes.get(at + 2..at + 4).map_or(0, |l| usize::from(u16::from_be_bytes([l[0], l[1]])));
+        let end = at + 2 + len;
+        let Some(body) = bytes.get(at + 4..end) else { return Err(CUT.into()) };
+        // Kept: the JFIF header, the colour profile, Adobe's colour transform, and all that is
+        // not an application's segment or a comment.
+        let keep = match marker {
+            0xe0 => body.starts_with(b"JFIF\0"),
+            0xe2 => body.starts_with(b"ICC_PROFILE\0"),
+            0xee => body.starts_with(b"Adobe"),
+            0xe1..=0xef | 0xfe => false,
+            _ => true,
+        };
+        if marker != 0xe0 && !wrote_turned {
+            wrote_turned = true;
+            out.extend_from_slice(&exif_turned(turned));
+        }
+        if keep {
+            out.extend_from_slice(&bytes[at..end]);
+        }
+        at = end;
+        if marker == 0xda {
+            // The pixels, up to the next marker (0xff00 is a data byte, d0..d7 restarts).
+            let more = bytes[at..]
+                .windows(2)
+                .position(|w| w[0] == 0xff && w[1] != 0 && !(0xd0..=0xd7).contains(&w[1]))
+                .ok_or(CUT)?;
+            out.extend_from_slice(&bytes[at..at + more]);
+            at += more;
+        }
+    }
+}
+
+/// An Exif segment holding the orientation alone.
+fn exif_turned(orientation: u8) -> Vec<u8> {
+    let mut s = vec![0xff, 0xe1, 0, 34];
+    s.extend_from_slice(b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0");
+    s.extend_from_slice(&[orientation, 0, 0, 0, 0, 0, 0]);
+    s
+}
+
+fn clean_png(bytes: &[u8]) -> Res<Vec<u8>> {
+    let mut out = PNG.to_vec();
+    let mut at = PNG.len();
+    loop {
+        let Some(head) = bytes.get(at..at + 8) else { return Err(CUT.into()) };
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let Some(chunk) = bytes.get(at..at.saturating_add(len).saturating_add(12)) else { return Err(CUT.into()) };
+        let kind = &head[4..8];
+        if !matches!(kind, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt" | b"tIME") {
+            out.extend_from_slice(chunk);
+        }
+        at += chunk.len();
+        if kind == b"IEND" {
+            return Ok(out);
+        }
+    }
+}
+
 fn prepare(original: &Path, sealed: &Path, screen_to: &Path) -> Res<NoolOriginal> {
-    let bytes = read(original, MAX_ORIGINAL)?;
+    let bytes = clean(&read(original, MAX_ORIGINAL)?)?;
     let picture = decode(&bytes)?;
     let preview = jpeg_within(&picture, PREVIEW_EDGE, PREVIEW_BYTES - 1024, 84)?;
     write(screen_to, &screen(&bytes, &picture)?)?;
@@ -304,6 +401,31 @@ unsafe fn slice<'a>(p: *const u8, len: usize) -> &'a [u8] {
     }
     // SAFETY: the caller's buffer, valid for the call.
     unsafe { std::slice::from_raw_parts(p, len) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nool_picture_clean(
+    picture: *const u8,
+    len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+    err: *mut c_char,
+    cap: usize,
+) -> c_int {
+    if out.is_null() || out_len.is_null() {
+        write_err(err, cap, "null argument");
+        return 1;
+    }
+    // SAFETY: the caller's buffer.
+    let picture = unsafe { slice(picture, len) };
+    let Some(cleaned) = guarded(err, cap, || clean(picture)) else { return 1 };
+    let boxed = cleaned.into_boxed_slice();
+    // SAFETY: the caller's out-pointers.
+    unsafe {
+        *out_len = boxed.len();
+        *out = Box::into_raw(boxed).cast::<u8>();
+    }
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -426,6 +548,79 @@ mod tests {
 
     fn embed_of(o: &NoolOriginal) -> Vec<u8> {
         attach(&o.preview, &Reference { cid: CID.into(), key: o.key, size: o.size }).unwrap()
+    }
+
+    fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+        let mut s = vec![0xff, marker];
+        s.extend_from_slice(&(body.len() as u16 + 2).to_be_bytes());
+        s.extend_from_slice(body);
+        s
+    }
+
+    fn holds(bytes: &[u8], what: &[u8]) -> bool {
+        bytes.windows(what.len()).any(|w| w == what)
+    }
+
+    #[test]
+    fn a_photo_goes_in_without_its_location() {
+        let plain = jpeg(&photo(64, 48).to_rgb8(), 90, Some(b"a colour profile")).unwrap();
+        // As a phone writes it: turned, with a position, a maker's caption, and a clip after.
+        let mut exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x02\x01\x12\0\x03\0\0\0\x01\0\x06\0\0".to_vec();
+        exif.extend_from_slice(b"\x88\x25\0\x04\0\0\0\x01\0\0\0\x26\0\0\0\0GPS 52.5200N");
+        let mut taken = plain[..2].to_vec();
+        taken.extend(segment(0xe1, &exif));
+        taken.extend(segment(0xe1, b"http://ns.adobe.com/xap/1.0/\0GPS again"));
+        taken.extend(segment(0xe2, b"MPF\0GPS thumbnails"));
+        taken.extend(segment(0xed, b"Photoshop 3.0\0GPS city"));
+        taken.extend(segment(0xfe, b"GPS note"));
+        taken.extend_from_slice(&plain[2..]);
+        taken.extend_from_slice(b"GPS ftypmp42");
+        let before = decode(&taken).unwrap();
+        assert!(!before.upright);
+
+        let cleaned = clean(&taken).unwrap();
+        assert!(!holds(&cleaned, b"GPS"));
+        let after = decode(&cleaned).unwrap();
+        assert!(!after.upright, "still turned");
+        assert_eq!(after.image, before.image);
+        assert_eq!(after.icc, before.icc);
+        assert!(after.icc.is_some());
+        assert_eq!(clean(&cleaned).unwrap(), cleaned);
+        // One with nothing to say is itself.
+        assert_eq!(clean(&plain).unwrap(), plain);
+        assert!(clean(&plain[..plain.len() - 2]).is_err());
+
+        // What storage gets is cleaned as well.
+        let d = scratch("clean");
+        let (src, sealed, scr) = (d.join("in.jpg"), d.join("sealed"), d.join("mine"));
+        std::fs::write(&src, &taken).unwrap();
+        let o = prepare(&src, &sealed, &scr).unwrap();
+        assert_eq!(unseal(&o.key, &std::fs::read(&sealed).unwrap()).unwrap(), cleaned);
+        assert_eq!(o.size, cleaned.len() as u64);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_png_goes_in_without_its_notes() {
+        let mut plain = Vec::new();
+        photo(20, 10).write_to(&mut Cursor::new(&mut plain), image::ImageFormat::Png).unwrap();
+        let chunk = |kind: &[u8], body: &[u8]| {
+            let mut c = (body.len() as u32).to_be_bytes().to_vec();
+            c.extend_from_slice(kind);
+            c.extend_from_slice(body);
+            c.extend_from_slice(&[0; 4]);
+            c
+        };
+        let mut noted = plain[..33].to_vec(); // the signature and IHDR
+        for kind in [b"tEXt", b"iTXt", b"zTXt", b"eXIf", b"tIME"] {
+            noted.extend(chunk(kind, b"GPS"));
+        }
+        noted.extend_from_slice(&plain[33..]);
+        noted.extend_from_slice(b"GPS after the end");
+        assert_eq!(clean(&noted).unwrap(), plain);
+        assert!(clean(&plain[..40]).is_err());
+        assert!(clean(b"GIF89a").is_err());
+        assert!(clean(&[b"\x89PNG\r\n\x1a\n".as_slice(), &[0xff; 8]].concat()).is_err());
     }
 
     #[test]

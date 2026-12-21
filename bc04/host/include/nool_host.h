@@ -45,6 +45,12 @@ void nool_host_delivery_connection(NoolHost* host, const char* status);
 
 typedef struct NoolOriginal NoolOriginal;
 
+// A PNG or JPEG without its metadata (where and when it was taken, by what and whom), its
+// pixels untouched: *out, freed with nool_host_free. 0 or `err`. nool_original_prepare does
+// the same to what it stores.
+int nool_picture_clean(const uint8_t* picture, size_t len, uint8_t** out, size_t* out_len,
+                       char* err, size_t err_cap);
+
 // Reads the picture at `path`; writes its encrypted copy to `sealed_path` (what storage_module
 // gets) and its screen-size rendering to `screen_path`. Null with `err` on failure.
 NoolOriginal* nool_original_prepare(const char* path, const char* sealed_path,

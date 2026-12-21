@@ -42,9 +42,12 @@ nool_view.span = {
   marks: [* nool_view.mark],
 }
 
+; `rev` and `seq` as in block_updated_event.
 nool_view.cell = {
   obj: nool_view.hex,
   text: tstr,
+  rev: uint64,
+  seq: uint64,
 }
 
 ; An embedded atom: a page link (`title`), a table (`rows`), an image, an inert chip, or pending
@@ -72,6 +75,7 @@ nool_view.node = {
   ? kind: tstr .size (0..256),
   ? num: uint32,
   ? text: tstr,
+  ? rev: uint64,
   ? spans: [* nool_view.span],
   ? embeds: [* nool_view.embed],
   ? children: [* nool_view.node],
@@ -352,9 +356,12 @@ nool_view.title_enter_response = {} / { failure: nool_view.failure }
 ; One contiguous edit within a block: `removed` UTF-16 units at `pos` replaced by `inserted`.
 ; `seq` numbers this view's edits, increasing; block_updated_event reports the last one applied
 ; to the block, so the view knows which pushes already include its typing. The view sends edits
-; one at a time, in order.
+; one at a time, in order. `base` is the `rev` of the text the view last took from a push (or a
+; snapshot) and has edited since: positions, here and in every request that has a `base`, count
+; in that text with this view's own edits made, whatever peers have done meanwhile.
 nool_view.apply_block_edit_request = {
   object: nool_view.hex,
+  ? base: uint64,
   pos: uint32,
   removed: uint32,
   inserted: tstr,
@@ -363,7 +370,7 @@ nool_view.apply_block_edit_request = {
 nool_view.apply_block_edit_response = {} / { failure: nool_view.failure }
 
 ; Enter: split the block at `caret` into a new sibling below (an empty list item leaves the list).
-nool_view.split_block_request = { object: nool_view.hex, caret: uint32 }
+nool_view.split_block_request = { object: nool_view.hex, ? base: uint64, caret: uint32 }
 nool_view.split_block_response = {} / { failure: nool_view.failure }
 
 ; Backspace at offset 0: unwrap a list item, else merge into the previous leaf; an empty block is
@@ -377,6 +384,7 @@ nool_view.set_block_kind_response = {} / { failure: nool_view.failure }
 
 nool_view.mark_block_range_request = {
   object: nool_view.hex,
+  ? base: uint64,
   start: uint32,
   end: uint32,
   kind: tstr .size (1..1024),
@@ -386,6 +394,7 @@ nool_view.mark_block_range_response = {} / { failure: nool_view.failure }
 
 nool_view.unmark_block_range_request = {
   object: nool_view.hex,
+  ? base: uint64,
   start: uint32,
   end: uint32,
   kind: tstr .size (1..1024),
@@ -485,7 +494,7 @@ nool_view.page_dag_response =
 
 ; -- comments (comment:<tag> marks; the tag is the thread's origin) --
 
-nool_view.add_comment_request = { object: nool_view.hex, start: uint32, end: uint32 }
+nool_view.add_comment_request = { object: nool_view.hex, ? base: uint64, start: uint32, end: uint32 }
 nool_view.add_comment_response = {} / { failure: nool_view.failure }
 
 nool_view.reply_comment_request = { tag: nool_view.hex, text: tstr .size (1..65536) }
@@ -497,7 +506,7 @@ nool_view.resolve_comment_response = {} / { failure: nool_view.failure }
 
 ; -- tables (a seq of row refs; rows of cell refs; cells are text seqs) --
 
-nool_view.insert_table_request = { object: nool_view.hex, pos: uint32 }
+nool_view.insert_table_request = { object: nool_view.hex, ? base: uint64, pos: uint32 }
 nool_view.insert_table_response = {} / { failure: nool_view.failure }
 
 nool_view.table_add_row_request = { table: nool_view.hex }
@@ -509,7 +518,7 @@ nool_view.table_add_col_response = {} / { failure: nool_view.failure }
 ; -- structure --
 
 ; Embed a link to `page` at `pos`.
-nool_view.insert_page_link_request = { object: nool_view.hex, pos: uint32, page: nool_view.hex }
+nool_view.insert_page_link_request = { object: nool_view.hex, ? base: uint64, pos: uint32, page: nool_view.hex }
 nool_view.insert_page_link_response = {} / { failure: nool_view.failure }
 
 ; Move a block one slot up (-1) or down (+1) among its parent's live children: a fresh link and
@@ -548,7 +557,7 @@ nool_view.insert_block_after_response = {} / { failure: nool_view.failure }
 
 ; Multi-line clipboard text as markdown: paragraphs, headings, lists, fenced code (with language),
 ; display math, and inline **bold** / *italic* / `code` / $math$ become blocks and marks.
-nool_view.paste_markdown_request = { object: nool_view.hex, pos: uint32, md: tstr .size (1..1048576) }
+nool_view.paste_markdown_request = { object: nool_view.hex, ? base: uint64, pos: uint32, md: tstr .size (1..1048576) }
 nool_view.paste_markdown_response = {} / { failure: nool_view.failure }
 
 ; -- presence --
@@ -570,6 +579,7 @@ nool_view.error_event = { message: tstr .size (1..1024) }
 ; Emitted whenever the content or `seq` moved, and always before a layout patch from the same
 ; read. `forced`: the hub refused an edit, so this text is authoritative whatever the editor
 ; holds.
+; `rev` numbers the version the text is, for the `base` of the edits made on it.
 nool_view.block_updated_event = {
   object: nool_view.hex,
   text: tstr,
@@ -577,6 +587,7 @@ nool_view.block_updated_event = {
   embeds: [* nool_view.embed],
   forced: bool,
   seq: uint64,
+  rev: uint64,
 }
 
 ; The open space changed (anyone's edit): a view showing the canvas reads it again.

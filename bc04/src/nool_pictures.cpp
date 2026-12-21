@@ -123,7 +123,18 @@ QVariant NoolBackend::upload_image(QVariantMap args)
     const QString session = init.value(QStringLiteral("session")).toString();
 
     if (info.size() <= kInlineMax) {
-        const QVariantMap r = insertPicture(session, readAll(path));
+        const QByteArray raw = readAll(path);
+        uint8_t* out = nullptr;
+        size_t len = 0;
+        char err[512] = {0};
+        if (nool_picture_clean(reinterpret_cast<const uint8_t*>(raw.constData()), size_t(raw.size()), &out, &len,
+                               err, sizeof err) != 0) {
+            call("upload_cancel", {{QStringLiteral("session"), session}});
+            return failed(QStringLiteral("invalid-argument"), QString::fromUtf8(err));
+        }
+        const QByteArray picture(reinterpret_cast<const char*>(out), qsizetype(len));
+        nool_host_free(out, len);
+        const QVariantMap r = insertPicture(session, picture);
         if (!isFailure(r)) finishUpload(object, r);
         return r;
     }

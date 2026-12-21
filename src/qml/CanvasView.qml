@@ -1642,12 +1642,14 @@ Item {
                                 spacing: 6
                                 FlagBadge { size: 13; visible: boardDel.flagged; anchors.verticalCenter: parent.verticalCenter }
                                 Text {
+                                    textFormat: Text.PlainText
                                     id: tabName
                                     text: boardDel.b.title
                                     color: boardDel.flagged ? cv.flagText : labelHover.hovered ? cv.fg : cv.muted
                                     font.family: cv.proseFont; font.pixelSize: 12; font.weight: Font.DemiBold
                                 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     text: cv.countText(boardDel.b.docs, boardDel.b.subs)
                                     visible: labelHover.hovered && text !== ""
                                     color: cv.muted
@@ -1823,6 +1825,7 @@ Item {
                           Column {
                             spacing: 0
                             Text {
+                                textFormat: Text.PlainText
                                 width: cv.cardW - 76
                                 text: card.p.title
                                 color: cv.fg
@@ -1851,6 +1854,7 @@ Item {
                                 width: parent.width
                                 spacing: 0
                                 Text {
+                                    textFormat: Text.PlainText
                                     width: parent.width
                                     text: card.p.title
                                     color: cv.fg
@@ -1877,6 +1881,7 @@ Item {
                                 width: cv.cardW - 80
                                 spacing: 0
                                 Text {
+                                    textFormat: Text.PlainText
                                     width: parent.width
                                     text: card.p.title
                                     color: cv.fg
@@ -2003,6 +2008,7 @@ Item {
                     spacing: 8
                     FlagBadge { size: 14; anchors.verticalCenter: parent.verticalCenter }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         // The hub's read does not say which boards competed (or which board
                         // a loop ran through), so the one choice is to keep it where it is.
@@ -2086,6 +2092,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: crumb.modelData.title
                         color: crumb.here || crumbHover.hovered ? cv.fg : cv.muted
                         font.family: cv.proseFont; font.pixelSize: 13
@@ -2175,6 +2182,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Text {
+                            textFormat: Text.PlainText
                             text: step.modelData
                             width: Math.min(implicitWidth, 160)
                             elide: Text.ElideRight
@@ -2210,6 +2218,7 @@ Item {
         color: cv.bg
         border.color: cv.line
         Text {
+            textFormat: Text.PlainText
             id: noteText
             anchors.verticalCenter: parent.verticalCenter
             x: 12
@@ -2225,6 +2234,7 @@ Item {
         spacing: 12
         visible: cv.active && (cv.boards[cv.rootId] === undefined || (cv.cardItems.length === 0 && cv.boardItems.length <= 1))
         Text {
+            textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             text: cv.space === "" ? "Join a space to see its boards"
                 : !cv.everLoaded ? "Reading the boards…"
@@ -2233,6 +2243,7 @@ Item {
             font.family: cv.proseFont; font.pixelSize: 16; font.weight: Font.DemiBold
         }
         Text {
+            textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             visible: cv.everLoaded
             text: cv.live ? "Double-click to start a document, or press B for a board."
@@ -2281,6 +2292,7 @@ Item {
             ToolTip.text: "Close (Esc)"
         }
         Text {
+            textFormat: Text.PlainText
             x: 20; y: 56
             width: parent.width - 40
             visible: cv.historyError !== "" || (cv.historyEntries.length === 0 && !cv.historyLoading)
@@ -2310,6 +2322,7 @@ Item {
                     color: cv.line
                 }
                 Text {
+                    textFormat: Text.PlainText
                     id: dayText
                     x: 26; y: 14
                     text: dayHead.section
@@ -2360,6 +2373,7 @@ Item {
                     lineHeight: 18
                 }
                 Text {
+                    textFormat: Text.PlainText
                     id: when
                     anchors.right: parent.right; anchors.rightMargin: 10
                     y: 6
@@ -2565,6 +2579,7 @@ Item {
         contentItem: Column {
             spacing: 14
             Text {
+                textFormat: Text.PlainText
                 text: "Delete “" + (deleter.target.title || "") + "”?" + (deleter.target.board ? " What is on it moves to " + cv.rootName + "." : "")
                 color: cv.fg
                 font.family: cv.proseFont; font.pixelSize: 14
@@ -2704,6 +2719,7 @@ Item {
                 shown: midLine.shown
             }
             Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 visible: !!midLine.modelData.h
                 text: midLine.modelData.h || ""
@@ -2713,6 +2729,7 @@ Item {
                 renderType: Text.QtRendering
             }
             Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 visible: !!midLine.modelData.first
                 text: midLine.modelData.first || ""
@@ -2737,6 +2754,7 @@ Item {
             shown: nearLine.shown
           }
           Text {
+              textFormat: Text.PlainText
             readonly property var modelData: nearLine.modelData
             readonly property bool head: modelData.kind === "h1" || modelData.kind === "h2"
             visible: modelData.kind !== "img"
@@ -2846,6 +2864,7 @@ Item {
                     Glyph { width: 11; height: 11; d: "M1.5 2.5h8v5h-4l-2 2v-2h-2z"; box: 11; stroke: 1.1
                             anchors.verticalCenter: parent.verticalCenter }
                     Text {
+                        textFormat: Text.PlainText
                         text: mf.c.p.comments
                         color: cv.muted
                         font.family: cv.proseFont; font.pixelSize: 11
@@ -2871,6 +2890,7 @@ Item {
                 spacing: 8
                 Beads { c: nf.c; size: 8; anchors.verticalCenter: parent.verticalCenter }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: {
                         var parts = [], n = nf.c.peers.length, k = nf.c.p.comments
@@ -2941,6 +2961,7 @@ Item {
         opacity: enabled ? 1 : 0.45
         color: (cbArea.containsMouse && enabled) || current ? cv.soft : "transparent"
         Text {
+            textFormat: Text.PlainText
             id: cbText
             anchors.centerIn: parent
             text: cb.text
@@ -2974,6 +2995,7 @@ Item {
         opacity: hud.open ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 110 } }
         Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             visible: hr.glyph === ""
             text: hr.text
@@ -3024,6 +3046,7 @@ Item {
         border.width: 1
         border.color: cv.flagLine
         Text {
+            textFormat: Text.PlainText
             id: fbText
             anchors.centerIn: parent
             text: fb.text

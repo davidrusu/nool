@@ -8,7 +8,8 @@
 //! events back ([`Delivery::message`], [`Delivery::connection`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
 use logos_sdk::failure::{ErrorCode, Failure};
 use logos_sdk::provider::{decode_request, encode_checked_response};
@@ -22,7 +23,12 @@ pub(crate) struct Delivery {
     started: AtomicBool,
     next_request: AtomicU64,
     starter: Mutex<Option<std::thread::JoinHandle<()>>>,
+    stopping: Mutex<bool>,
+    stopped: Condvar,
 }
+
+/// The waits between attempts at starting the node; the last repeats.
+const RETRY: [u64; 4] = [5, 15, 30, 60];
 
 struct State {
     node: dt::NodeStatus,
@@ -53,6 +59,8 @@ impl Delivery {
             started: AtomicBool::new(false),
             next_request: AtomicU64::new(1),
             starter: Mutex::new(None),
+            stopping: Mutex::new(false),
+            stopped: Condvar::new(),
         }
     }
 
@@ -60,7 +68,9 @@ impl Delivery {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Starts the node once, in the background.
+    /// Starts the node once, in the background, trying until it runs: it may only be slow (a
+    /// start that answers late finds the node running at the next attempt), or its module not up
+    /// yet, and nothing else would ever try again.
     pub(crate) fn ensure_started(&self, inner: &Inner) {
         if self.started.swap(true, Ordering::AcqRel) {
             return;
@@ -70,11 +80,15 @@ impl Delivery {
         let handle = std::thread::Builder::new().name("nool-host-delivery-start".into()).spawn(move || {
             // SAFETY: `Inner` outlives this thread: `Host::stop` joins it before the host goes.
             let inner = unsafe { &*(ptr as *const Inner) };
-            match inner.hooks().delivery("start", "", &[]) {
-                Ok(()) => inner.delivery.set_node(inner, dt::NodeStatus::Running, None),
-                Err(e) => {
-                    inner.log(&format!("nool-host: delivery start failed: {e}"));
-                    inner.delivery.set_node(inner, dt::NodeStatus::Failed, Some(e));
+            for attempt in 0.. {
+                let Err(e) = inner.hooks().delivery("start", "", &[]) else {
+                    return inner.delivery.set_node(inner, dt::NodeStatus::Running, None);
+                };
+                let wait = RETRY[RETRY.len().min(attempt + 1) - 1];
+                inner.log(&format!("nool-host: delivery start failed: {e}; again in {wait} s"));
+                inner.delivery.set_node(inner, dt::NodeStatus::Failed, Some(e));
+                if inner.delivery.wait_stopping(Duration::from_secs(wait)) {
+                    return;
                 }
             }
         });
@@ -84,7 +98,19 @@ impl Delivery {
         }
     }
 
+    /// Waits; true at once when the host stops.
+    fn wait_stopping(&self, wait: Duration) -> bool {
+        let stopping = self.stopping.lock().unwrap_or_else(|p| p.into_inner());
+        let (stopping, _) = self
+            .stopped
+            .wait_timeout_while(stopping, wait, |s| !*s)
+            .unwrap_or_else(|p| p.into_inner());
+        *stopping
+    }
+
     pub(crate) fn join_starter(&self) {
+        *self.stopping.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        self.stopped.notify_all();
         let h = self.starter.lock().unwrap_or_else(|p| p.into_inner()).take();
         if let Some(h) = h {
             let _ = h.join();

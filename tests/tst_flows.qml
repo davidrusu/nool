@@ -174,6 +174,7 @@ Item {
         }
         function mark_block_range(a) { return rec("mark_block_range", a, function() { return {} }) }
         function rename_page(a) { return rec("rename_page", a, function() { backend.pageTitle = a.title; return {} }) }
+        function canvas_rename(a) { return rec("canvas_rename", a, function() { backend.pageTitle = a.title; return {} }) }
         function title_enter(a) {
             return rec("title_enter", a, function() {
                 if (top.failTitleEnter) return { error: "no page" }
@@ -224,7 +225,7 @@ Item {
             settle()
             compare(top.texts(), ["Hello", "body"])
             compare(top.title().text, "Home")
-            compare(called("rename_page").length, 0)
+            compare(called("canvas_rename").length, 0)
             compare(top.focused().n, "2"); compare(top.focused().caret, 5)
         }
         function test_title_enter_reuses_an_empty_first_block() {
@@ -698,7 +699,7 @@ Item {
             t.remove(0, t.length)
             t.insert(0, "Guide\n\n# Intro\n\nBody")
             settle()
-            compare(called("rename_page"), ['rename_page {"title":"Guide"}'])
+            compare(called("canvas_rename"), ['canvas_rename {"node":"p1","title":"Guide"}'])
             var p = called("paste_markdown")
             compare(p.length, 1)
             compare(JSON.parse(p[0].slice("paste_markdown ".length)).md, "# Intro\n\nBody")
@@ -713,9 +714,9 @@ Item {
             t.remove(0, t.length)
             t.insert(0, "é".repeat(600))
             settle()
-            var r = called("rename_page")
+            var r = called("canvas_rename")
             compare(r.length, 1)
-            compare(JSON.parse(r[0].slice("rename_page ".length)).title, "é".repeat(512))
+            compare(JSON.parse(r[0].slice("canvas_rename ".length)).title, "é".repeat(512))
         }
         // A title longer than the column wraps instead of scrolling its start away.
         function test_a_long_title_wraps() {
@@ -723,7 +724,7 @@ Item {
             var t = top.title()
             tryVerify(function() { return t.text === backend.pageTitle })
             verify(t.lineCount > 1, "lines " + t.lineCount)
-            compare(called("rename_page").length, 0)
+            compare(called("canvas_rename").length, 0)
         }
     }
 }

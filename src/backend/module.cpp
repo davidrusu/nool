@@ -158,6 +158,8 @@ std::optional<OkOf<Resp>> ok_of(Result<Resp> r, Err& e) {
 
 // At most `max` bytes of UTF-8, cut on a character boundary.
 std::string clip(std::string s, std::size_t max) {
+    // Peers' text: the wire refuses a NUL, and with it everything sent alongside.
+    std::replace(s.begin(), s.end(), '\0', ' ');
     if (s.size() <= max) return s;
     std::size_t n = max;
     while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
@@ -206,7 +208,14 @@ std::vector<ui::Span> to_ui(const std::vector<hw::Span>& spans) {
     return out;
 }
 
-ui::Embed to_ui(const hw::Kb_embed& e) {
+// The last edit seq of this view applied to a table cell.
+using Seqs = std::map<std::string, std::uint64_t>;
+std::uint64_t seq_of(const Seqs& seqs, const std::string& obj) {
+    const auto it = seqs.find(obj);
+    return it == seqs.end() ? 0 : it->second;
+}
+
+ui::Embed to_ui(const hw::Kb_embed& e, const Seqs& seqs) {
     ui::Embed u;
     if (const auto* p = std::get_if<hw::Kb_embed_AR_Page>(&e.arm)) {
         u.idx = p->index;
@@ -224,6 +233,8 @@ ui::Embed to_ui(const hw::Kb_embed& e) {
                 ui::Cell uc;
                 uc.obj = hex(c.obj);
                 uc.text = c.text;
+                uc.rev = c.rev;
+                uc.seq = seq_of(seqs, uc.obj);
                 cells.push_back(std::move(uc));
             }
             rows.push_back(std::move(cells));
@@ -242,10 +253,10 @@ ui::Embed to_ui(const hw::Kb_embed& e) {
     return u;
 }
 
-std::vector<ui::Embed> to_ui(const std::vector<hw::Kb_embed>& embeds) {
+std::vector<ui::Embed> to_ui(const std::vector<hw::Kb_embed>& embeds, const Seqs& seqs) {
     std::vector<ui::Embed> out;
     out.reserve(embeds.size());
-    for (const auto& e : embeds) out.push_back(to_ui(e));
+    for (const auto& e : embeds) out.push_back(to_ui(e, seqs));
     return out;
 }
 
@@ -259,7 +270,7 @@ void place_of(ui::Node& n, const hw::Kb_block& b) {
     n.conflicted = b.conflicted;
 }
 
-ui::Node to_ui(const hw::Kb_node& n) {
+ui::Node to_ui(const hw::Kb_node& n, const Seqs& seqs) {
     ui::Node u;
     if (const auto* l = std::get_if<hw::Kb_node_AR_Map_leaf>(&n.arm)) {
         const auto& leaf = l->leaf;
@@ -268,15 +279,16 @@ ui::Node to_ui(const hw::Kb_node& n) {
         if (!leaf.kind.empty()) u.kind = clip(leaf.kind, 256);
         if (leaf.number > 0) u.num = leaf.number;
         u.text = leaf.text;
+        u.rev = leaf.rev;
         u.spans = to_ui(leaf.spans);
-        u.embeds = to_ui(leaf.embeds);
+        u.embeds = to_ui(leaf.embeds, seqs);
     } else {
         const auto& c = std::get<hw::Kb_node_AR_Map_children_container>(n.arm);
         place_of(u, c.container);
         u.t = ui::Node_T::Cont;
         std::vector<ui::Node> kids;
         kids.reserve(c.children.size());
-        for (const auto& k : c.children) kids.push_back(to_ui(k));
+        for (const auto& k : c.children) kids.push_back(to_ui(k, seqs));
         u.children = std::move(kids);
     }
     return u;
@@ -289,6 +301,7 @@ std::vector<ui::Node> structure_of(const std::vector<ui::Node>& layout) {
     std::vector<ui::Node> out = layout;
     for (auto& n : out) {
         n.text.reset();
+        n.rev.reset();
         n.spans.reset();
         n.embeds.reset();
         n.atom.clear();
@@ -768,7 +781,12 @@ public:
                 q.pos = r.pos;
                 q.removed = r.removed;
                 q.inserted = r.inserted;
-                if (ok_of(c->kb_edit(q), e)) return true;  // the hub's frame echo refreshes the view
+                q.base = base_of(r.object, r.base);
+                if (auto ok = ok_of(c->kb_edit(q), e)) {
+                    if (r.base) chain_[r.object] = {*r.base, ok->rev};
+                    return true;  // the hub's frame echo refreshes the view
+                }
+                chain_.erase(r.object);
                 rebuild_blocks_locked(*c);
             }
             // The editor's shadow advanced but the hub did not: push the hub's text (or the last
@@ -778,6 +796,7 @@ public:
                 ui::Block_updated_event ev;
                 ev.object = r.object;
                 ev.text = it->second.text;
+                ev.rev = it->second.rev;
                 ev.spans = it->second.spans;
                 ev.embeds = it->second.embeds;
                 ev.forced = true;
@@ -796,6 +815,7 @@ public:
             q.page = *page_;
             q.block = b;
             q.caret = r.caret;
+            q.base = base_of(r.object, r.base);
             auto ok = ok_of(c.kb_split_block(q), e);
             return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
         });
@@ -832,6 +852,7 @@ public:
             q.end = r.end;
             q.kind = r.kind;
             q.value = r.value;
+            q.base = base_of(r.object, r.base);
             return done(ok_of(c.kb_mark(q), e));
         });
     }
@@ -844,6 +865,7 @@ public:
             q.start = r.start;
             q.end = r.end;
             q.kind = r.kind;
+            q.base = base_of(r.object, r.base);
             return done(ok_of(c.kb_unmark(q), e));
         });
     }
@@ -957,6 +979,7 @@ public:
             q.page = *page_;
             q.block = b;
             q.caret = r.pos;
+            q.base = base_of(r.object, r.base);
             q.md = r.md;
             auto ok = ok_of(c.kb_paste_markdown(q), e);
             return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
@@ -971,6 +994,7 @@ public:
             q.space = space_;
             q.block = b;
             q.pos = r.pos;
+            q.base = base_of(r.object, r.base);
             return done(ok_of(c.kb_insert_table(q), e));
         });
     }
@@ -1002,6 +1026,7 @@ public:
             q.block = b;
             q.pos = r.pos;
             q.target = *target;
+            q.base = base_of(r.object, r.base);
             return done(ok_of(c.kb_insert_page_link(q), e));
         });
     }
@@ -1150,6 +1175,7 @@ public:
             q.block = b;
             q.start = r.start;
             q.end = r.end;
+            q.base = base_of(r.object, r.base);
             return done(ok_of(c.kb_add_comment(q), e));
         });
     }
@@ -1206,6 +1232,7 @@ public:
 private:
     struct Content {
         std::string text;
+        std::uint64_t rev = 0;
         std::vector<ui::Span> spans;
         std::vector<ui::Embed> embeds;
         bool operator==(const Content&) const = default;
@@ -1532,9 +1559,25 @@ private:
 
     // -- re-reads --
 
+    // The hub's version behind a position from the view.
+    std::optional<std::uint64_t> base_of(const std::string& obj, const std::optional<std::uint64_t>& took) const {
+        if (!took) return std::nullopt;
+        const auto it = chain_.find(obj);
+        return it != chain_.end() && it->second.took == *took ? it->second.now : *took;
+    }
+
     void rebuild_locked(HubClient& c) {
         rebuild_pages_locked(c);
         rebuild_blocks_locked(c);
+    }
+
+    // The hub is there and cannot answer a read: say so, once, or the view is stale unawares.
+    void unread(const char* what, const Err& e) {
+        std::fprintf(stderr, "nool_backend: reading %s: %s %s\n", what, e.code.c_str(), e.detail.c_str());
+        if (std::exchange(told_unread_, true)) return;
+        ui::Error_event ev;
+        ev.message = clip(std::string("Could not read ") + what + ": " + (e.detail.empty() ? e.code : e.detail), 1024);
+        emit(std::move(ev));
     }
 
     void rebuild_pages_locked(HubClient& c) {
@@ -1544,7 +1587,7 @@ private:
         q.space = space_;
         Err e;
         auto ok = ok_of(c.kb_page_tree(q), e);
-        if (!ok) return;
+        if (!ok) return unread("the page list", e);
         hub_pages_ = std::move(ok->pages);
         std::vector<ui::Page_row> rows;
         rows.reserve(hub_pages_.size());
@@ -1606,9 +1649,10 @@ private:
         q.page = *page_;
         Timer read("  kb_page_blocks");
         auto ok = ok_of(c.kb_page_blocks(q), e);
-        if (!ok) return;
+        if (!ok) return unread("the page", e);
         read.detail = std::to_string(ok->page.leaves.size()) + " leaves";
         read.stop();
+        told_unread_ = false;
         const auto& pg = ok->page;
         set(view_.page_title, patch_.page_title, pg.title);
         set(view_.title_conflict, patch_.title_conflict, pg.title_conflict);
@@ -1617,7 +1661,7 @@ private:
         // so the view's delegates survive it. The snapshot copy stays current for new views.
         std::vector<ui::Node> layout;
         layout.reserve(pg.tree.size());
-        for (const auto& n : pg.tree) layout.push_back(to_ui(n));
+        for (const auto& n : pg.tree) layout.push_back(to_ui(n, applied_seq_));
         auto structure = structure_of(layout);
         if (structure != structure_) {
             structure_ = std::move(structure);
@@ -1628,19 +1672,19 @@ private:
 
         std::map<std::string, Content> next;
         for (const auto& leaf : pg.leaves) {
-            Content content{leaf.text, to_ui(leaf.spans), to_ui(leaf.embeds)};
+            Content content{leaf.text, leaf.rev, to_ui(leaf.spans), to_ui(leaf.embeds, applied_seq_)};
             const std::string obj = hex(leaf.block.obj);
             const auto it = content_.find(obj);
             const bool changed = it != content_.end() && !(it->second == content);
             // Also when only our edit seq moved (typed and deleted within one read; a block
             // edited before a read first saw it): the view waits for a push covering it.
-            const auto as = applied_seq_.find(obj);
-            const std::uint64_t applied = as == applied_seq_.end() ? 0 : as->second;
+            const std::uint64_t applied = seq_of(applied_seq_, obj);
             auto& reported = reported_seq_[obj];
             if (changed || applied > reported) {
                 ui::Block_updated_event ev;
                 ev.object = obj;
                 ev.text = content.text;
+                ev.rev = content.rev;
                 ev.spans = content.spans;
                 ev.embeds = content.embeds;
                 ev.forced = false;
@@ -1867,6 +1911,7 @@ private:
     bool patched_ = false;
     std::optional<ui::Focus_block_event> pending_focus_;
     bool pending_title_focus_ = false;
+    bool told_unread_ = false;
     std::vector<hw::Kb_page> hub_pages_;
     std::vector<ui::Page_row> rows_;
     std::uint64_t rev_ = 0;
@@ -1874,8 +1919,15 @@ private:
     std::map<std::string, Content> content_;  // by block object hex
     // This view's edit seqs per block object: the last processed, the last a push reported.
     // Kept across pages: the view's numbering is per session.
-    std::map<std::string, std::uint64_t> applied_seq_;
-    std::map<std::string, std::uint64_t> reported_seq_;
+    Seqs applied_seq_;
+    Seqs reported_seq_;
+    // Per block object: the version the view last took, and the hub's number for that version
+    // with this view's edits since. The view need not hear that number to type on.
+    struct Chain {
+        std::uint64_t took = 0;
+        std::uint64_t now = 0;
+    };
+    std::map<std::string, Chain> chain_;
     std::map<std::string, Upload> uploads_;
     std::string sid_;
     std::string handle_;

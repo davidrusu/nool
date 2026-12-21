@@ -9,6 +9,7 @@
 
 var m = {
     lastEditSeq: {},
+    tookRev: {},
     imagePending: {},
     imageCache: {},
     originals: {},
