@@ -16,6 +16,7 @@ class Nool
     PROP(QVariant comments READONLY)
     PROP(QVariant recentSpaces READONLY)
     PROP(QVariant presence READONLY)
+    PROP(QVariant catchingUp READONLY)
     // The hub link is up and the view may call (logos-core-nim's isViewModuleReady).
     PROP(bool hostReady=false READONLY)
     // The page list as rows: 0.4.x's model replica drops rows that land while it starts.

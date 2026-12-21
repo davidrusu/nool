@@ -861,11 +861,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797801546,
-        "narHash": "sha256-9EDEIjXYwIY5CjOCRawqBxVmwg1LbWtp609Ff+VRgxw=",
+        "lastModified": 1797836757,
+        "narHash": "sha256-xryGfWE99qzi2Y0gy1NIQUFeqdc0/HEPFxmHRQxZb28=",
         "owner": "davidrusu",
         "repo": "nool-module",
-        "rev": "1cc8f30d1ce6cada56e743c944cefaede73079d8",
+        "rev": "933255b1e4c30cf382633bd5d9b349a714e0c707",
         "type": "github"
       },
       "original": {

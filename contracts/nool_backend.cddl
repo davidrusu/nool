@@ -128,6 +128,8 @@ nool_view.get_view_state_response = {
   ; Every space this hub has joined: the landing page's rejoin list.
   recent_spaces: [* tstr .size (1..64)],
   presence: [* nool_view.peer],
+  ; The open space is still arriving from a peer (the hub's space_status `catching_up`).
+  catching_up: bool,
 }
 
 nool_view.view_state_changed_event = {
@@ -142,6 +144,7 @@ nool_view.view_state_changed_event = {
   ? comments: [* nool_view.thread],
   ? recent_spaces: [* tstr .size (1..64)],
   ? presence: [* nool_view.peer],
+  ? catching_up: bool,
 }
 
 ; -- the page list (sidebar) --

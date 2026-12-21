@@ -685,6 +685,8 @@ Rectangle {
 
     // ── presence (live peers; ephemeral, delivery-layer) ──────────────────
     readonly property var presence: (d.ready && d.backend && d.backend.presence) || []
+    // The open space is still arriving from a peer.
+    readonly property bool catchingUp: !!(d.ready && d.backend && d.backend.catchingUp)
     // A blank page's first line: one of a few, stable per page.
     readonly property var blankLines: [
         "type, or / for headings, lists and code",
@@ -1436,6 +1438,92 @@ Rectangle {
     }
 
     // Three hopping beads: the only loader. Gives up after 12 hops (~11s).
+    // A short line that waves while `running`, and lies flat and still when not.
+    component Wave: Shape {
+        id: wave
+        property bool running: false
+        property color tint: root.th.accent3
+        property real phase: 0
+        property real amp: running ? 2.2 : 0
+        Behavior on amp { NumberAnimation { duration: 400; easing.type: Easing.InOutQuad } }
+        width: 14; height: 8
+        preferredRendererType: Shape.CurveRenderer
+        NumberAnimation on phase {
+            running: wave.running && wave.visible
+            from: 0; to: 2 * Math.PI; duration: 1100; loops: Animation.Infinite
+        }
+        ShapePath {
+            strokeColor: wave.tint
+            strokeWidth: 1.6
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathPolyline {
+                path: {
+                    var pts = [], n = 16
+                    for (var i = 0; i <= n; i++) {
+                        var x = 1 + i * (wave.width - 2) / n
+                        pts.push(Qt.point(x, wave.height / 2
+                                 + wave.amp * Math.sin(wave.phase + i / n * 2 * Math.PI * 1.25)))
+                    }
+                    return pts
+                }
+            }
+        }
+    }
+
+    // A live peer's caret in `editor`, with their name popping up as it moves. `rev`
+    // changes whenever the editor's text may have reflowed.
+    component RemoteCaret: Item {
+        id: pc
+        required property var modelData
+        property Item editor
+        property int rev: 0
+        // Where the editor's own coordinates start in this caret's parent.
+        property real ox: editor ? editor.x : 0
+        property real oy: editor ? editor.y : 0
+        readonly property var r:
+            (pc.rev, pc.editor.width,
+             pc.editor.positionToRectangle(
+                 Math.min(modelData.caret || 0,
+                          pc.editor.length)))
+        readonly property string who: modelData.name || "peer"
+        readonly property color tint: root.peerCaretTint(who)
+        x: pc.ox + r.x - 1
+        y: pc.oy + r.y
+        width: 2; height: r.height
+        z: 6
+        onXChanged: wake()
+        onYChanged: wake()
+        Component.onCompleted: wake()
+        function wake() { tagAnim.restart() }
+        Rectangle { width: 2; height: parent.height; radius: 1; color: pc.tint }
+        Rectangle { x: -2; y: -3; width: 6; height: 6; radius: 3; color: pc.tint }
+        Rectangle {
+            id: tag
+            readonly property bool flip: pc.x + width > pc.ox + pc.editor.width
+            x: flip ? -width + 4 : -2
+            y: -height - 3
+            width: tagText.implicitWidth + 10; height: 16; radius: 4
+            color: root.peerTint(pc.who)
+            opacity: 0; visible: opacity > 0
+            transformOrigin: flip ? Item.BottomRight : Item.BottomLeft
+            Text { id: tagText; anchors.centerIn: parent; text: pc.who
+                   color: "#ffffff"; font.pixelSize: 10; font.weight: Font.Medium }
+        }
+        SequentialAnimation {
+            id: tagAnim
+            ParallelAnimation {
+                NumberAnimation { target: tag; property: "opacity"; to: 1; duration: 100 }
+                NumberAnimation { target: tag; property: "scale"; from: 0.8; to: 1
+                                  duration: 180; easing.type: Easing.OutBack }
+            }
+            PauseAnimation { duration: 1600 }
+            NumberAnimation { target: tag; property: "opacity"; to: 0; duration: 300 }
+        }
+        HoverHandler { margin: 4; onHoveredChanged: if (hovered) pc.wake() }
+    }
+
     component Beads: Row {
         id: beads
         property bool running: false
@@ -2201,9 +2289,17 @@ Rectangle {
                     Layout.leftMargin: 4
                     implicitWidth: spaceChipLabel.implicitWidth + 32
                     implicitHeight: 24
+                    // The space's dot; a waving line in its place while the space catches up.
                     Rectangle { x: 10; width: 6; height: 6; radius: 3
                                 anchors.verticalCenter: parent.verticalCenter
-                                color: root.peerTint(root.joinedSpace) }
+                                color: root.peerTint(root.joinedSpace)
+                                opacity: root.catchingUp ? 0 : 1
+                                Behavior on opacity { NumberAnimation { duration: 300 } } }
+                    Wave { x: 5; anchors.verticalCenter: parent.verticalCenter
+                           running: root.catchingUp
+                           opacity: root.catchingUp ? 1 : 0
+                           visible: opacity > 0
+                           Behavior on opacity { NumberAnimation { duration: 300 } } }
                     radius: 12
                     color: spaceChipArea.containsMouse ? root.th.hover : root.th.card
                     Behavior on color { ColorAnimation { duration: 120 } }
@@ -2225,7 +2321,7 @@ Rectangle {
                     }
                     ToolTip.visible: spaceChipArea.containsMouse
                     ToolTip.delay: 600
-                    ToolTip.text: "switch space"
+                    ToolTip.text: root.catchingUp ? "catching up with others in this space…" : "switch space"
                     // A space joined by hand gets a little burst.
                     Sparkle { id: joinSpark; x: 8; y: parent.height / 2 }
                     NumberAnimation { id: chipPop; target: spaceChipHeader; property: "scale"
@@ -3133,6 +3229,21 @@ Rectangle {
                         onActiveFocusChanged: if (!activeFocus) {
                             commit()
                             show(backendTitle)
+                        } else {
+                            root.queueAnnounce(root.currentPage, cursorPosition)
+                        }
+                        // In the title, the "block" a peer sees is the page itself.
+                        onCursorPositionChanged: if (activeFocus)
+                            root.queueAnnounce(root.currentPage, cursorPosition)
+                        Repeater {
+                            model: root.presence.filter(function(p) {
+                                return p.block === root.currentPage && p.page === root.currentPage
+                            })
+                            delegate: RemoteCaret {
+                                editor: titleField
+                                ox: 0; oy: 0  // inside the title itself
+                                rev: titleField.length
+                            }
                         }
                         function commit() {
                             titleDebounce.stop()
@@ -4895,50 +5006,9 @@ Rectangle {
                                 return p.block === leafRoot.origin
                                        && p.page === root.currentPage
                             })
-                            delegate: Item {
-                                id: pc
-                                required property var modelData
-                                readonly property var r:
-                                    (leafRoot.textRev, blockEditor.width,
-                                     leafRoot.renderRev,
-                                     blockEditor.positionToRectangle(
-                                         Math.min(modelData.caret || 0,
-                                                  blockEditor.length)))
-                                readonly property string who: modelData.name || "peer"
-                                readonly property color tint: root.peerCaretTint(who)
-                                x: blockEditor.x + r.x - 1
-                                y: blockEditor.y + r.y
-                                width: 2; height: r.height
-                                z: 6
-                                onXChanged: wake()
-                                onYChanged: wake()
-                                Component.onCompleted: wake()
-                                function wake() { tagAnim.restart() }
-                                Rectangle { width: 2; height: parent.height; radius: 1; color: pc.tint }
-                                Rectangle { x: -2; y: -3; width: 6; height: 6; radius: 3; color: pc.tint }
-                                Rectangle {
-                                    id: tag
-                                    readonly property bool flip: pc.x + width > blockEditor.width
-                                    x: flip ? -width + 4 : -2
-                                    y: -height - 3
-                                    width: tagText.implicitWidth + 10; height: 16; radius: 4
-                                    color: root.peerTint(pc.who)
-                                    opacity: 0; visible: opacity > 0
-                                    transformOrigin: flip ? Item.BottomRight : Item.BottomLeft
-                                    Text { id: tagText; anchors.centerIn: parent; text: pc.who
-                                           color: "#ffffff"; font.pixelSize: 10; font.weight: Font.Medium }
-                                }
-                                SequentialAnimation {
-                                    id: tagAnim
-                                    ParallelAnimation {
-                                        NumberAnimation { target: tag; property: "opacity"; to: 1; duration: 100 }
-                                        NumberAnimation { target: tag; property: "scale"; from: 0.8; to: 1
-                                                          duration: 180; easing.type: Easing.OutBack }
-                                    }
-                                    PauseAnimation { duration: 1600 }
-                                    NumberAnimation { target: tag; property: "opacity"; to: 0; duration: 300 }
-                                }
-                                HoverHandler { margin: 4; onHoveredChanged: if (hovered) pc.wake() }
+                            delegate: RemoteCaret {
+                                editor: blockEditor
+                                rev: leafRoot.textRev + leafRoot.renderRev
                             }
                         }
 

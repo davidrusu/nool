@@ -419,6 +419,7 @@ public:
             close_page_locked();
             set_space_locked(space);
             set(view_.status_message, patch_.status_message, "Joined " + space);
+            set(view_.catching_up, patch_.catching_up, true);  // the hub says hello on a join
             refresh_spaces_locked(*c);
             rebuild_pages_locked(*c);
             if (!hub_pages_.empty()) open_page_locked(*c, hub_pages_.front().obj);
@@ -440,6 +441,7 @@ public:
             publish_rows_locked({});
             last_presence_.clear();
             set(view_.presence, patch_.presence, {});
+            set(view_.catching_up, patch_.catching_up, false);
             refresh_spaces_locked(*c);
             return true;
         });
@@ -1711,11 +1713,19 @@ private:
     void presence_tick_locked(HubClient& c) {
         if (space_.empty()) {
             set(view_.presence, patch_.presence, {});
+            set(view_.catching_up, patch_.catching_up, false);
             return;
         }
         Err e;
         if (!last_presence_.empty()) announce_locked(c, e);  // outlive the hub's presence TTL
         read_status_locked(c, false);
+        {
+            hw::Space_status_request q;
+            q.space = space_;
+            Err se;
+            if (auto ok = ok_of(c.space_status(q), se))
+                set(view_.catching_up, patch_.catching_up, ok->status.catching_up);
+        }
         hw::Presence_request q;
         q.space = space_;
         auto ok = ok_of(c.presence(q), e);

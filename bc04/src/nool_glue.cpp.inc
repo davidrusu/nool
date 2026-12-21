@@ -67,6 +67,7 @@ void NoolBackend::setStateField(const QString& field, const QVariant& value)
     if (field == QLatin1String("comments")) { setComments(value); return; }
     if (field == QLatin1String("recent_spaces")) { setRecentSpaces(value); return; }
     if (field == QLatin1String("presence")) { setPresence(value); return; }
+    if (field == QLatin1String("catching_up")) { setCatchingUp(value); return; }
 }
 
 // A backend event (its qualified id) onto its signal; false for one the view does not take.
