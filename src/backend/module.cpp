@@ -523,7 +523,7 @@ public:
             q.title = r.title;
             if (!handle_.empty()) q.author = handle_;
             if (!ok_of(c->kb_set_title(q), e)) return false;
-            set(view_.page_title, patch_.page_title, r.title.empty() ? std::string("Untitled") : r.title);
+            set(view_.page_title, patch_.page_title, r.title);
             rebuild_pages_locked(*c);
             return true;
         });
@@ -709,7 +709,7 @@ public:
             sign(q);
             if (!ok_of(c->kb_set_title(q), e)) return false;
             if (page_ == *node)
-                set(view_.page_title, patch_.page_title, r.title.empty() ? std::string("Untitled") : r.title);
+                set(view_.page_title, patch_.page_title, r.title);
             rebuild_pages_locked(*c);
             return true;
         });
@@ -1039,11 +1039,14 @@ public:
         {
             std::lock_guard<std::mutex> l(op_mu_);
             std::optional<HubClient> c;
-            if (need_page(e)) c = hub_locked(e);
+            std::optional<Id> page;
+            if (r.page) page = id_arg(*r.page, e);
+            else if (need_page(e)) page = *page_;
+            if (page) c = hub_locked(e);
             if (c) {
                 hw::Kb_page_dag_request q;
                 q.space = space_;
-                q.page = *page_;
+                q.page = *page;
                 q.max_nodes = r.max_nodes ? r.max_nodes : std::optional<std::uint32_t>(kDagDefaultNodes);
                 if (auto ok = ok_of(c->kb_page_dag(q), e)) raw = std::move(ok->dag);
             }
@@ -1056,9 +1059,50 @@ public:
             e.detail = why;
             return ui_fail<ui::Page_dag_response>(e);
         }
+        const bool outline = r.outline && *r.outline;
+        add_levels(*raw, *dag, outline ? std::max(dag->width, dag->height) / 40 : 0);
+        if (outline) {
+            dag->objects.clear();
+            dag->nodes.clear();
+            dag->edges.clear();
+        }
         ui::Page_dag_response_AR_Map_dag arm;
         arm.dag = std::move(*dag);
         return ui_ok<ui::Page_dag_response>(std::move(arm));
+    }
+
+    Result<ui::Space_dag_response> space_dag(Invocation&, const ui::Space_dag_request&) override {
+        Err e;
+        std::optional<hw::Kb_space_dag_response_AR_Map_pages> raw;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            if (auto c = hub_locked(e)) {
+                hw::Kb_space_dag_request q;
+                q.space = space_;
+                if (auto ok = ok_of(c->kb_space_dag(q), e)) raw = std::move(*ok);
+            }
+        }
+        if (!raw) return ui_fail<ui::Space_dag_response>(e);
+        ui::Space_dag_response_AR_Map_pages arm;
+        arm.pages.reserve(raw->pages.size());
+        for (auto& p : raw->pages) {
+            ui::Space_dag_page d;
+            d.obj = hex(p.obj);
+            d.title = std::move(p.title);
+            d.board = p.board;
+            d.parent = p.parent;
+            d.refs = std::move(p.refs);
+            d.links = std::move(p.links);
+            d.objects = p.objects;
+            for (auto& l : p.layers) {
+                ui::Space_dag_layer n;
+                n.layer = std::move(l.layer);
+                n.ops = l.ops;
+                d.layers.push_back(std::move(n));
+            }
+            arm.pages.push_back(std::move(d));
+        }
+        return ui_ok<ui::Space_dag_response>(std::move(arm));
     }
 
     Result<ui::Request_image_response> request_image(Invocation&, const ui::Request_image_request& r) override {

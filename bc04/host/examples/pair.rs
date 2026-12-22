@@ -135,7 +135,7 @@ fn main() {
 
     edit(1, None, 0, 0, "the quick brown fox");
     std::thread::sleep(Duration::from_secs(2));
-    call(host(2), "open_page", &[("page", page)]);
+    call(host(2), "open_page", &[("page", page.clone())]);
     edit(1, None, 19, 0, ".");
     let (_, base) = until(2, &object, |t| t == "the quick brown fox.");
 
@@ -161,6 +161,38 @@ fn main() {
         until(who, &object, |t| t == want);
     }
     println!("deleting {} characters: {took:?}, with the peer after {:?}: ok", long.len(), t0.elapsed());
+    // The DAG views: every page with its counts, and one page's graph by its id.
+    let seen = call(host(2), "space_dag", &[]);
+    let Some(Value::Array(pages)) = get(&seen, "pages") else { panic!("space_dag: {seen:?}") };
+    let obj = get(&pages[0], "obj").and_then(text).expect("obj");
+    // Every level from further off stands for the same edits, down to one node.
+    let ops_of = |dag: &Value| -> Vec<Vec<u64>> {
+        let Some(Value::Array(levels)) = get(dag, "levels") else { panic!("no levels") };
+        levels.iter().map(|l| match get(l, "ops") {
+            Some(Value::Array(a)) => a.iter().map(|v| if let Value::Uint(n) = v { *n } else { 0 }).collect(),
+            _ => panic!("no ops"),
+        }).collect()
+    };
+    let whole = call(host(2), "page_dag", &[("page", Value::text(&obj))]);
+    let levels = ops_of(get(&whole, "dag").unwrap());
+    let total = levels[0].iter().sum::<u64>();
+    assert!(total > 60_000 && levels.iter().all(|l| l.iter().sum::<u64>() == total), "{levels:?}");
+    assert!(levels.windows(2).all(|w| w[1].len() <= w[0].len()) && levels.last().unwrap().len() == 1);
+    let far = call(host(2), "page_dag", &[("page", Value::text(&obj)), ("outline", Value::Bool(true))]);
+    let far = ops_of(get(&far, "dag").unwrap());
+    assert!(levels.ends_with(&far));
+    println!("DAG of {} pages: ok", pages.len());
+    // A title left empty stays empty: what to show for it is the view's to say.
+    let titled = |who: usize| {
+        let state = call(host(who), "get_view_state", &[]);
+        get(&state, "page_title").and_then(text).expect("a title")
+    };
+    for title in ["a", ""] {
+        call(host(1), "canvas_rename", &[("node", page.clone()), ("title", Value::text(title))]);
+        assert_eq!(titled(1), title);
+    }
+    println!("empty title: ok");
+
     for h in hosts {
         unsafe { drop(Box::from_raw(h as *mut Host)) };
     }

@@ -35,6 +35,7 @@ QVariant NoolBackend::upload_finalize(QVariantMap args) { return forward("upload
 QVariant NoolBackend::upload_cancel(QVariantMap args) { return forward("upload_cancel", args); }
 QVariant NoolBackend::request_image(QVariantMap args) { return forward("request_image", args); }
 QVariant NoolBackend::page_dag(QVariantMap args) { return forward("page_dag", args); }
+QVariant NoolBackend::space_dag(QVariantMap args) { return forward("space_dag", args); }
 QVariant NoolBackend::add_comment(QVariantMap args) { return forward("add_comment", args); }
 QVariant NoolBackend::reply_comment(QVariantMap args) { return forward("reply_comment", args); }
 QVariant NoolBackend::resolve_comment(QVariantMap args) { return forward("resolve_comment", args); }

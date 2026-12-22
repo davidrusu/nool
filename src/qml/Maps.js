@@ -16,6 +16,8 @@ var m = {
     mathCache: {},
     blockAuthority: {},
     pageRowRegistry: new Map(),
+    spaceGraphs: new Map(),
+    spaceOutlines: new Map(),
     knownPages: {},
     replyDrafts: {},
     leafRegistry: {},

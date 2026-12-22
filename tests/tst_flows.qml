@@ -9,6 +9,9 @@ Item {
     width: 1100; height: 800
     property int lat: 40
     property bool dropSplits: false
+    // Called while a split or join lands: once the layout is out, and once the caret is.
+    property var midway: null
+    function reached(step) { if (midway) midway(step) }
     property bool failTitleEnter: false
     property var blocks: []       // [{id, text, kind}]
     property int nextId: 1
@@ -21,11 +24,17 @@ Item {
     function setDoc(texts) { nextId = 1; blocks = texts.map(function(t) { return mk(t) }); publish() }
     function texts() { return blocks.map(function(b) { return b.text }) }
     property var lastText: ({})
+    // How long a layout is on its way after everything else it came with.
+    property int lateLayout: 0
+    Timer { id: lateTimer; interval: top.lateLayout; onTriggered: top.lay() }
     function publish() {
         for (var i = 0; i < blocks.length; i++) {
             var b = blocks[i]
             if (lastText[b.id] !== b.text) push(b, applied[b.id] || 0, false)
         }
+        if (lateLayout > 0) lateTimer.restart(); else lay()
+    }
+    function lay() {
         backend.layout = blocks.map(function(b) {
             return { t: "leaf", origin: gid(b.id), obj: oid(b.id), atom: "a", parent_origin: "", parent_obj: "", depth: 1,
                      conflicted: false, kind: b.kind || undefined, num: 0, text: b.text, spans: top.spansOf(b), embeds: top.embedsOf(b) }
@@ -114,7 +123,9 @@ Item {
                 b.text = b.text.substring(0, a.caret)
                 top.blocks.splice(i + 1, 0, nb)
                 top.publish()
+                top.reached("layout")
                 backend.focusBlock({ object: top.oid(nb.id), caret: 0 })
+                top.reached("focus")
                 return {}
             })
         }
@@ -125,7 +136,9 @@ Item {
                 p.text += top.blocks[i].text
                 top.blocks.splice(i, 1)
                 top.publish()
+                top.reached("layout")
                 backend.focusBlock({ object: top.oid(p.id), caret: at })
+                top.reached("focus")
                 return {}
             })
         }
@@ -172,6 +185,13 @@ Item {
                                 total: nodes.length, truncated: false } }
             })
         }
+        function space_dag(a) {
+            return rec("space_dag", a, function() {
+                return { pages: [{ obj: "p1", title: "Home", board: true, refs: [], links: [], layers: [{ layer: "text", ops: 9 }], objects: 2 },
+                                 { obj: "p3", title: "Quota", board: false, parent: 0, refs: [], links: [0], objects: 4,
+                                   layers: [{ layer: "text", ops: 400 }, { layer: "kind", ops: 3 }] }] }
+            })
+        }
         function mark_block_range(a) { return rec("mark_block_range", a, function() { return {} }) }
         function rename_page(a) { return rec("rename_page", a, function() { backend.pageTitle = a.title; return {} }) }
         function canvas_rename(a) { return rec("canvas_rename", a, function() { backend.pageTitle = a.title; return {} }) }
@@ -203,7 +223,7 @@ Item {
     TestCase {
         name: "flows"
         when: windowShown
-        function init() { top.lat = 40; top.calls = []; top.failTitleEnter = false; backend.pageTitle = "Home" }
+        function init() { top.midway = null; top.lat = 40; top.calls = []; top.failTitleEnter = false; backend.pageTitle = "Home" }
         function focusTitleEnd() {
             var t = top.title(); t.forceActiveFocus(); t.cursorPosition = t.text.length
             top.calls = []
@@ -266,6 +286,27 @@ Item {
             verify(!dv.visible)
         }
 
+        function test_the_space_dag_opens_from_the_canvas_and_leads_to_pages() {
+            top.setDoc(["ab"]); wait(150)
+            var v = view.item, sd = findChild(v, "spaceDagView"), tool = findChild(v, "spaceDagTool")
+            verify(!tool.visible)
+            v.canvasOpen = true; wait(100)
+            verify(tool.visible && !sd.visible)
+            mouseClick(tool)
+            tryVerify(function() { return sd.visible && sd.map !== null && sd.map.pages.length === 2 }, 2000)
+            // Large enough on screen: the page's own graph is read, by its id.
+            sd.flyTo(1)
+            tryVerify(function() { return called("page_dag").some(function(c) { return c.indexOf('"p3"') > 0 }) }, 2000)
+            // Esc goes back to the boards, not out of them.
+            sd.forceActiveFocus(); keyClick(Qt.Key_Escape); wait(50)
+            verify(!sd.visible && v.canvasOpen)
+            v.spaceDagOpen = true; wait(50)
+            sd.openPageDag("p3"); wait(100)
+            verify(!v.canvasOpen && !v.spaceDagOpen && v.dagOpen)
+            verify(called("open_page").some(function(c) { return c.indexOf('"p3"') > 0 }))
+            v.dagOpen = false
+        }
+
         function test_the_dag_view_zooms_about_the_pointer_and_pans() {
             top.setDoc(["ab", "c"]); wait(150)
             var v = view.item, dv = findChild(v, "dagView")
@@ -323,6 +364,17 @@ Item {
             v.dagOpen = false
         }
 
+        function test_an_emptied_title_keeps_its_hint() {
+            var t = top.title()
+            t.forceActiveFocus(); t.selectAll()
+            keyClick(Qt.Key_Backspace); keyClick("a"); wait(20); keyClick(Qt.Key_Backspace)
+            wait(800)  // past the save and its answer
+            compare(t.text, "")
+            compare(t.placeholderText, "untitled")
+            compare(backend.pageTitle, "")
+            keyClick("b"); wait(500)
+            compare(t.text, "b")
+        }
         function test_title_enter_failing_keeps_the_typing_in_the_title() {
             top.failTitleEnter = true
             top.setDoc(["body"]); wait(150)
@@ -367,6 +419,87 @@ Item {
             settle()
             compare(top.texts(), ["acd"])
             compare(top.focused().n, "1"); compare(top.focused().caret, 1)
+        }
+        // A key at the very moment a block goes, before the caret is anywhere else; not a matter
+        // of how long that takes.
+        // "turn n": n times round the event loop after the caret was sent on its way.
+        function pressAt(step, press) {
+            var turns = step.indexOf("turn") === 0 ? Number(step.split(" ")[1]) : 0
+            function after(n) { if (n === 0) press(); else Qt.callLater(after, n - 1) }
+            top.midway = function(at) {
+                if (at !== (turns ? "focus" : step)) return
+                top.midway = null
+                after(turns)
+            }
+        }
+        function test_keys_at_every_step_of_a_join_or_split_data() {
+            return ["layout", "focus", "turn 1", "turn 2", "turn 3", "turn 4", "turn 6", "turn 9"].map(function(s) { return { tag: s } })
+        }
+        function test_keys_at_every_step_of_a_join_or_split(row) {
+            startAt(["ab", "", "", "cd"], "4", 0)
+            pressAt(row.tag, function() { for (var i = 0; i < 3; i++) keyClick(Qt.Key_Backspace) })
+            keyClick(Qt.Key_Backspace); settle()
+            verify(top.midway === null, "the moment came")
+            compare(top.texts(), ["acd"])
+            compare(top.focused().n, "1"); compare(top.focused().caret, 1)
+            startAt(["ab", "cd"], "2", 0)
+            pressAt(row.tag, function() { typeStr("XY") })
+            keyClick(Qt.Key_Backspace); settle()
+            compare(top.texts(), ["abXYcd"])
+            startAt(["abcd"], "1", 2)
+            pressAt(row.tag, function() { typeStr("XY"); keyClick(Qt.Key_Return); typeStr("Z") })
+            keyClick(Qt.Key_Return); settle()
+            compare(top.texts(), ["ab", "XY", "Zcd"])
+            compare(top.focused().caret, 1)
+        }
+        // Focus that drops out of the page altogether is caught while a join is under way, and
+        // left alone otherwise.
+        function test_focus_that_leaves_the_page_mid_join_is_caught() {
+            startAt(["ab", "cd"], "2", 0)
+            keyClick(Qt.Key_Backspace)
+            view.forceActiveFocus(); view.item.Window.activeFocusItem.focus = false
+            typeStr("X"); settle()
+            compare(top.texts(), ["abXcd"])
+            view.forceActiveFocus()
+            top.editor("1").focus = false
+            wait(20)
+            verify(!findChild(view.item, "keyHolder").activeFocus)
+        }
+        function test_no_answer_gives_the_focus_back() {
+            startAt(["ab"], "1", 2)
+            top.dropSplits = true
+            keyClick(Qt.Key_Return)
+            top.editor("1").focus = false; view.forceActiveFocus()
+            typeStr("cd"); wait(800)
+            top.dropSplits = false
+            compare(top.texts(), ["abcd"])
+            compare(top.focused().n, "1")
+            typeStr("e"); settle()
+            compare(top.texts(), ["abcde"])
+        }
+        // The caret waits for its block, however long the layout takes to come.
+        function test_a_block_that_comes_late_still_gets_the_keys() {
+            startAt(["abcd"], "1", 2)
+            top.lateLayout = 700
+            keyClick(Qt.Key_Return); typeStr("XY")
+            wait(500)
+            typeStr("Z")
+            wait(700)
+            top.lateLayout = 0
+            compare(top.texts(), ["ab", "XYZcd"])
+            compare(top.focused().n, "2"); compare(top.focused().caret, 3)
+        }
+        // Once the caret has landed, keys go where the focus goes, not to a join long over.
+        function test_the_hidden_key_holder_lets_go() {
+            startAt(["ab", "cd"], "2", 0)
+            keyClick(Qt.Key_Backspace); settle()
+            top.title().forceActiveFocus()
+            top.title().cursorPosition = top.title().text.length
+            wait(20)
+            verify(top.title().activeFocus)
+            typeStr("!"); wait(500)
+            compare(top.texts(), ["abcd"])
+            compare(top.title().text, "Home!")
         }
         function test_keys_in_the_gap_after_a_join_still_land() {
             // The join destroys the focused block; until the caret lands in

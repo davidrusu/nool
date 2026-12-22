@@ -34,6 +34,7 @@
     QVariant upload_cancel(QVariantMap args) override;
     QVariant request_image(QVariantMap args) override;
     QVariant page_dag(QVariantMap args) override;
+    QVariant space_dag(QVariantMap args) override;
     QVariant add_comment(QVariantMap args) override;
     QVariant reply_comment(QVariantMap args) override;
     QVariant resolve_comment(QVariantMap args) override;

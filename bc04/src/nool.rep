@@ -69,6 +69,7 @@ class Nool
     SLOT(QVariant upload_cancel(QVariantMap args))
     SLOT(QVariant request_image(QVariantMap args))
     SLOT(QVariant page_dag(QVariantMap args))
+    SLOT(QVariant space_dag(QVariantMap args))
     SLOT(QVariant add_comment(QVariantMap args))
     SLOT(QVariant reply_comment(QVariantMap args))
     SLOT(QVariant resolve_comment(QVariantMap args))

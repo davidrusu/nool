@@ -1031,7 +1031,8 @@ Item {
         lens.grow(screenRect(p))
     }
     // Back from the editor: land on the page's card close up, the lens shrinking onto it.
-    function arrive(page) {
+    // `from`: the frame the page had drawn in to by then (LeaveFrame), where the lens starts.
+    function arrive(page, from) {
         forceActiveFocus()
         // A board opened as a page (its notes): land on the board itself.
         if (boards[page] && boards[page].ws !== undefined && page !== rootId) {
@@ -1050,7 +1051,7 @@ Item {
         focusKey = key
         setCam(resolve({ k: "card", key: key }), { k: "card", key: key })
         updateChrome()
-        lens.shrink(key)
+        lens.shrink(key, from)
         refresh()
     }
     // From the canvas itself: the camera goes to the board, or to the document's card.
@@ -2421,11 +2422,13 @@ Item {
         // that zoomed out of the editor carries on through the card.
         property string ontoKey: ""
         property real t: 0
-        function shrink(key) {
+        property real inset: 0
+        function shrink(key, from) {
             growAnim.stop()
             ontoKey = key
+            inset = from ? from.inset : 0
             t = 0
-            radius = 0
+            radius = from ? from.corner : 0
             opacity = 1
             growing = false
             visible = true
@@ -2436,9 +2439,10 @@ Item {
             var p = cv.byKey[ontoKey]
             if (growing || !visible || !p) return
             var r = cv.screenRect(p)
-            x = r.x * t; y = r.y * t
-            width = cv.width + (r.w - cv.width) * t
-            height = cv.height + (r.h - cv.height) * t
+            x = inset + (r.x - inset) * t; y = inset + (r.y - inset) * t
+            var w = cv.width - 2 * inset, h = cv.height - 2 * inset
+            width = w + (r.w - w) * t
+            height = h + (r.h - h) * t
         }
         onTChanged: track()
         ParallelAnimation {

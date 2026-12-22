@@ -89,6 +89,46 @@ Item {
             v().canvasOpen = false
             wait(50)
         }
+        // The way out shows from the first notch, goes back the way it came, and is let go of
+        // by a rest; what pops is the frame where it stood.
+        function test_0_the_page_draws_in_before_it_goes() {
+            reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])
+            var f = findChild(v(), "leaveFrame")
+            function scroll(dy) { mouseWheel(top, 500, 400, 0, dy, Qt.NoButton, Qt.ControlModifier) }
+            verify(!f.visible)
+            scroll(-60); wait(150)
+            verify(f.visible); var small = f.inset
+            verify(small > 5, "seen at once: " + small)
+            scroll(-60); wait(150)
+            verify(f.inset > small * 1.5)
+            scroll(60); wait(300)
+            fuzzyCompare(f.inset, small, 1)
+            verify(!v().canvasOpen)
+            tryVerify(function() { return !f.visible }, 2000)
+            compare(v().leaving, 0)
+            scroll(-60)  // a rest starts over
+            verify(!v().canvasOpen)
+            scroll(-60); wait(150)
+            scroll(-60)
+            verify(v().canvasOpen && !f.visible)
+            compare(v().leaving, 0)
+            v().canvasOpen = false
+            wait(250)
+            verify(!f.visible)
+        }
+        function test_0_a_pinch_draws_the_page_in() {
+            reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])
+            var f = findChild(v(), "leaveFrame"), area = findChild(v(), "docScroll")
+            var t = touchEvent(area), x = area.width / 2, y = 300
+            function apart(d) { t.move(0, area, x - d, y).move(1, area, x + d, y).commit(); wait(12) }
+            t.press(0, area, x - 150, y).press(1, area, x + 150, y).commit()
+            for (var i = 0; i <= 25; i++) apart(150 - i)
+            wait(120)
+            verify(f.visible && f.p > 0.1 && f.p < 1, "part way: " + f.p)
+            t.release(0, area, x - 125, y).release(1, area, x + 125, y).commit()
+            tryVerify(function() { return !f.visible }, 1000)
+            verify(!v().canvasOpen)
+        }
         // A drop leaves the page where it is, wherever the caret was left.
         function test_1_a_drop_does_not_scroll_data() {
             var rows = []

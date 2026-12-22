@@ -20,6 +20,7 @@ option(LOGOS_SHARED_RUNTIME "Link liblogos_sdk dynamically" OFF)
 add_library(nool_backend SHARED
     "${LOGOS_GENERATED_DIR}/nool_backend_module.cpp"
     src/backend/dag_layout.cpp
+    src/backend/dag_levels.cpp
     src/backend/hub.cpp
     src/backend/module.cpp
 )

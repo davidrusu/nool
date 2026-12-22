@@ -2,6 +2,7 @@
 # Headless view tests: the real NoolView.qml against mock backends.
 #   tst_flows  keyboard flows against a mock hub that really edits
 #   tst_view   peer edits during drags/typing, re-render cost, surrogates
+#   tst_spacedag  the space's DAG: layout, detail by size, what is read when
 #   tst_peer   editing text a peer is changing, against a mock hub with versions
 set -euo pipefail
 cd "$(dirname "$0")"

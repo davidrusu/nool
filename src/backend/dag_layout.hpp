@@ -5,6 +5,7 @@
 #include "nool_backend.hpp"
 #include "hub.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -13,5 +14,9 @@ namespace hwui {
 // The laid-out DAG, or nullopt with `error` set. Thread-safe (graphviz itself is not: calls
 // are serialised).
 std::optional<::nool_view::Dag> layout_dag(const ::nool::Kb_dag& dag, std::string& error);
+
+// Adds the drawing from further off to a laid-out DAG: its levels (nool_view.dag_level), from
+// `from_cell` points on.
+void add_levels(const ::nool::Kb_dag& in, ::nool_view::Dag& dag, std::uint32_t from_cell);
 
 }  // namespace hwui

@@ -476,10 +476,27 @@ nool_view.dag_edge = {
   path: [* uint32],
 }
 
+; The same drawing from further off (dag_levels.cpp): what belongs together and comes closer
+; than `cell` points is one node, where it was. Ops merge along their object; then an object
+; with the one that leads to it or with its neighbours there; so `cell` doubles until all is one
+; node. `boxes` is x, y, w, h per node; `links` two node indices per link; `groups` x, y, w, h
+; around each object, or objects made one; layers are indices into the dag's `layers`.
+nool_view.dag_level = {
+  cell: uint32,
+  boxes: [* uint32],
+  ops: [* uint32],
+  layer: [* uint32],
+  links: [* uint32],
+  groups: [* uint32],
+  group_layer: [* uint32],
+}
+
 nool_view.dag = {
   objects: [* nool_view.dag_object],
   nodes: [* nool_view.dag_node],
   edges: [* nool_view.dag_edge],
+  layers: [* tstr .size (1..16)],
+  levels: [* nool_view.dag_level],
   width: uint32,
   height: uint32,
   total: uint32,
@@ -487,9 +504,31 @@ nool_view.dag = {
 }
 
 ; Dot is superlinear: the default draws the first 1500 nodes (a typing run is one node).
-nool_view.page_dag_request = { ? max_nodes: uint32 }
+; `page`: another page than the open one.
+; `outline`: only the levels for a drawing some 40 cells wide or less, no objects, nodes or edges.
+nool_view.page_dag_request = { ? page: nool_view.hex, ? max_nodes: uint32, ? outline: bool }
 nool_view.page_dag_response =
   { dag: nool_view.dag } /
+  { failure: nool_view.failure }
+
+; The whole space's DAG from afar (nool_module kb_space_dag): every page and board, with how
+; many ops of each layer it is made of. `parent`, `refs` and `links` are indices into `pages`.
+nool_view.space_dag_layer = { layer: tstr .size (1..16), ops: uint32 }
+
+nool_view.space_dag_page = {
+  obj: nool_view.hex,
+  title: tstr .size (0..256),
+  board: bool,
+  ? parent: uint32,
+  refs: [* uint32],
+  links: [* uint32],
+  objects: uint32,
+  layers: [* nool_view.space_dag_layer],
+}
+
+nool_view.space_dag_request = {}
+nool_view.space_dag_response =
+  { pages: [* nool_view.space_dag_page] } /
   { failure: nool_view.failure }
 
 ; -- comments (comment:<tag> marks; the tag is the thread's origin) --

@@ -57,9 +57,23 @@ Rectangle {
     function zoomOutToCanvas() {
         if (canvasOpen || joinedSpace === "")
             return
+        var at = { inset: leaveFrame.inset, corner: leaveFrame.corner }
         dagOpen = false
         canvasOpen = true
-        canvasView.arrive(currentPage)
+        leaving = 0
+        canvasView.arrive(currentPage, at)
+    }
+    // How far a scroll or pinch has zoomed out of the page, 0..1: at 1 it goes (LeaveFrame).
+    property real leaving: 0
+    function leaveBy(much) {
+        leaving = Math.max(0, Math.min(1, much))
+        if (leaving >= 1) zoomOutToCanvas()
+    }
+    // A wheel has no end of its own: at rest short of the way out, the page settles back.
+    Timer {
+        id: leaveRest
+        interval: 450
+        onTriggered: root.leaving = 0
     }
     // A peer's page: the canvas zooms to it; the editor just opens it.
     function followPeer(peer) {
@@ -71,7 +85,10 @@ Rectangle {
         target: d.backend
         ignoreUnknownSignals: true
         // Read later, never inside the event.
-        function onCanvasChanged(ev) { if (root.canvasOpen) canvasView.requestRefresh() }
+        function onCanvasChanged(ev) {
+            if (root.canvasOpen) canvasView.requestRefresh()
+            if (root.spaceDagOpen && !spaceDagRefresh.running) spaceDagRefresh.start()
+        }
     }
 
     // The op-DAG visualizer replaces the document while open (DagView.qml).
@@ -119,6 +136,30 @@ Rectangle {
         function onBlockUpdated(ev) { dagRefresh.restart() }
         function onPageTitleChanged() { dagRefresh.restart() }
         function onCurrentPageChanged() { root.refreshDag() }
+    }
+
+    // The whole space's DAG, over the canvas (SpaceDagView.qml). Read again after changes, but
+    // no more than every ten seconds: it reads every page (a quarter of a second for four million
+    // edits), and a space being synced changes all the time.
+    property bool spaceDagOpen: false
+    onSpaceDagOpenChanged: if (spaceDagOpen) refreshSpaceDag(); else if (canvasOpen) canvasView.forceActiveFocus()
+    onCanvasOpenChanged: if (!canvasOpen) spaceDagOpen = false
+    function refreshSpaceDag() {
+        if (!spaceDagOpen || spaceDagView.loading) return
+        spaceDagView.loading = true
+        hub.direct("space_dag", {}, function(r) {
+            spaceDagView.loading = false
+            spaceDagView.error = ""
+            spaceDagView.pages = r && r.pages ? r.pages : []
+        }, function(e) {
+            spaceDagView.loading = false
+            spaceDagView.error = "couldn't draw the space's graph: " + root.errText(e)
+        })
+    }
+    Timer {
+        id: spaceDagRefresh
+        interval: 10000
+        onTriggered: root.refreshSpaceDag()
     }
 
     // ── handle ────────────────────────────────────────────────────────────
@@ -1951,6 +1992,12 @@ Rectangle {
         }
         return rows
     }
+    function leaveCanvasFor(obj, dag) {
+        canvasOpen = false
+        if (obj !== currentPage) hub.openPage(obj)
+        dagOpen = dag
+        if (!dag) Qt.callLater(focusEditor)
+    }
     // A board shows on the canvas; a document opens, or with `onCanvas` shows as its card.
     function showFound(row, onCanvas) {
         if (!isBoard(row) && !onCanvas) {
@@ -1959,6 +2006,7 @@ Rectangle {
             if (row.obj !== currentPage) hub.openPage(row.obj)
             Qt.callLater(focusEditor)
         } else if (canvasOpen) {
+            spaceDagOpen = false
             canvasView.showDoc(row.obj)
         } else {
             dagOpen = false
@@ -2181,9 +2229,9 @@ Rectangle {
         function onFocusBlock(ev) {
             if (!ev || !ev.object)
                 return
-            focusTimer.targetObject = ev.object
-            focusTimer.targetCaret = ev.caret || 0
-            focusTimer.restart()
+            root.awaited = { obj: ev.object, caret: ev.caret || 0 }
+            awaitedTimeout.restart()
+            Qt.callLater(root.landCaret)  // after the layout it came with
         }
         function onFocusTitle(ev) {
             titleField.forceActiveFocus()
@@ -2201,12 +2249,38 @@ Rectangle {
         property string src: ""
         property string keys: ""
     }
+    // Takes the keys while no block can. The block that had the focus may go before the caret
+    // lands in the next, and the focus with it, out of the page and past any handler here;
+    // this is never rebuilt, so it stays.
+    Item {
+        id: keyHolder
+        objectName: "keyHolder"
+        Keys.onPressed: function(event) { root.holdKey(event) }
+    }
+    Window.onActiveFocusItemChanged: holdFocus()
+    function holdFocus() {
+        if (pendingKeys.src === "" || placingCaret || canvasOpen || dagOpen) return
+        var it = Window.activeFocusItem
+        if (it !== keyHolder && (!it || it.cursorPosition === undefined)) keyHolder.forceActiveFocus()
+    }
+    // Buffers a key pressed during a split or join; shortcuts are not text.
+    function holdKey(event) {
+        if (pendingKeys.src === "" || (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) return
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+            pendingKeys.keys += "\n"
+        else if (event.key === Qt.Key_Backspace)
+            pendingKeys.keys += "\b"
+        else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
+            pendingKeys.keys += event.text
+        else return
+        event.accepted = true
+    }
     // Backstop only: the hub's answer normally settles the buffer
-    // (root.structural).
+    // (root.structural). Not while a block the caret goes to is on its way.
     Timer {
         id: pendingTimeout
         interval: 5000
-        onTriggered: root.replayPending(null, true)
+        onTriggered: if (!root.awaited) root.replayPending(null, true)
     }
     // Sends a split/join with `keys` already buffered behind it. A failed
     // call replays the buffer in place at once; a successful one that moved
@@ -2249,6 +2323,11 @@ Rectangle {
         }
         if (!target)
             target = Maps.m.leafRegistry[src]
+        // Nothing took the caret from the holder, and it gives up here.
+        if (keyHolder.activeFocus) {
+            if (target) target.focusAt(target.caretPos())
+            else focusEditor()
+        }
         if (target && keys !== "")
             target.replayKeys(keys, inPlace)
     }
@@ -2265,34 +2344,34 @@ Rectangle {
         return flatLeaves.length > 0 && flatLeaves[0].obj === object
     }
 
-    // Delegates are created asynchronously after a layout change; retry briefly.
+    // Where the hub wants the caret: { obj, caret }. It lands at once if the block is there, else
+    // when it is (its onNodeChanged), and takes the buffered keys along.
+    property var awaited: null
+    property bool placingCaret: false
+    function landCaret() {
+        if (!awaited || !Maps.m.leafRegistry[awaited.obj]) return
+        var to = awaited
+        awaited = null
+        awaitedTimeout.stop()
+        placingCaret = true
+        keepScroll = to.obj === droppedObj
+        focusBlockAt(to.obj, to.caret)
+        keepScroll = false
+        placingCaret = false
+        droppedObj = ""
+        if (pendingKeys.src !== "")
+            replayPending(Maps.m.leafRegistry[to.obj], false)
+    }
+    // A block that never comes (a peer deleted it meanwhile).
     Timer {
-        id: focusTimer
-        property string targetObject: ""
-        property int targetCaret: 0
-        property int tries: 0
-        interval: 16
-        repeat: true
+        id: awaitedTimeout
+        interval: 5000
         onTriggered: {
-            root.keepScroll = targetObject === root.droppedObj
-            var there = root.focusBlockAt(targetObject, targetCaret)
-            root.keepScroll = false
-            if (there) {
-                root.droppedObj = ""
-                if (pendingKeys.src !== "")
-                    root.replayPending(Maps.m.leafRegistry[targetObject], false)
-                tries = 0
-                stop()
-            } else if (tries > 20) {
-                if (pendingKeys.src !== "")
-                    root.replayPending(null, true)
-                tries = 0
-                stop()
-            } else {
-                tries++
-            }
+            root.awaited = null
+            root.droppedObj = ""
+            if (pendingKeys.src !== "")
+                root.replayPending(null, true)
         }
-        onRunningChanged: if (running) tries = 0
     }
 
     ColumnLayout {
@@ -2516,7 +2595,17 @@ Rectangle {
                     ToolTip.text: "every change to boards and their layout, across the space"
                 }
                 KbTool {
-                    text: "history"
+                    objectName: "spaceDagTool"
+                    text: "DAG"
+                    visible: root.joinedSpace !== "" && root.canvasOpen
+                    active: root.spaceDagOpen
+                    onClicked: root.spaceDagOpen = !root.spaceDagOpen
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: root.spaceDagOpen ? "back to the boards" : "every edit in the space, drawn as a graph"
+                }
+                KbTool {
+                    text: "DAG"
                     visible: root.joinedSpace !== "" && root.currentPage !== "" && !root.canvasOpen
                     active: root.dagOpen
                     onClicked: root.dagOpen = !root.dagOpen
@@ -2898,6 +2987,35 @@ Rectangle {
             onNotify: function(message) { toast.show(message, canvasView.accent) }
         }
 
+        SpaceDagView {
+            id: spaceDagView
+            objectName: "spaceDagView"
+            anchors.fill: parent
+            z: 3
+            visible: root.spaceDagOpen
+            th: root.th
+            light: root.light
+            space: root.joinedSpace
+            readPage: function(obj, outline, ok, failed) {
+                hub.direct("page_dag", { page: obj, outline: outline }, function(r) { ok(r && r.dag ? r.dag : null) }, failed)
+            }
+            onRefreshRequested: root.refreshSpaceDag()
+            onCloseRequested: root.spaceDagOpen = false
+            onOpenPage: function(obj) { root.leaveCanvasFor(obj, false) }
+            onOpenPageDag: function(obj) { root.leaveCanvasFor(obj, true) }
+        }
+
+        LeaveFrame {
+            id: leaveFrame
+            objectName: "leaveFrame"
+            anchors.fill: parent
+            z: 1
+            visible: p > 0.001 && !root.canvasOpen
+            pull: root.leaving
+            outside: canvasView.outside
+            shade: canvasView.shadowLift
+        }
+
         RowLayout {
             id: workspace
             anchors.fill: parent
@@ -3179,20 +3297,8 @@ Rectangle {
             ScrollView {
                 id: docScroll
                 objectName: "docScroll"
-                // A split/join destroys the block that had focus; until the
-                // caret lands in its successor, keys fall here. They belong
-                // to the pending buffer, not the floor.
-                Keys.onPressed: function(event) {
-                    if (pendingKeys.src === "") return
-                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                        pendingKeys.keys += "\n"
-                    else if (event.key === Qt.Key_Backspace)
-                        pendingKeys.keys += "\b"
-                    else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
-                        pendingKeys.keys += event.text
-                    else return
-                    event.accepted = true
-                }
+                // Keys that come here with a split or join under way are its (root.holdKey).
+                Keys.onPressed: function(event) { root.holdKey(event) }
                 visible: !root.dagOpen
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -3205,11 +3311,10 @@ Rectangle {
                     parent: docScroll.contentItem
                     target: null
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    property real out: 0
                     onWheel: function(w) {
                         var dy = w.pixelDelta.y !== 0 ? w.pixelDelta.y / 80 : w.angleDelta.y / 120
-                        out = dy < 0 ? out - dy : dy > 0 ? 0 : out
-                        if (out >= 1.5) { out = 0; root.zoomOutToCanvas() }
+                        leaveRest.restart()
+                        root.leaveBy(root.leaving - dy / 1.5)
                     }
                 }
                 ZoomOutWheel { acceptedModifiers: Qt.ControlModifier }
@@ -3217,7 +3322,8 @@ Rectangle {
                 PinchHandler {
                     parent: docScroll.contentItem
                     target: null
-                    onActiveScaleChanged: if (active && activeScale < 0.8) root.zoomOutToCanvas()
+                    onActiveScaleChanged: if (active) root.leaveBy((1 - activeScale) / 0.2)
+                    onActiveChanged: if (!active) root.leaving = 0
                 }
 
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
@@ -3355,13 +3461,8 @@ Rectangle {
                         // follow the caret there instead of landing in the title.
                         Keys.onPressed: function(event) {
                             if (pendingKeys.src !== root.titleSrc) return
+                            root.holdKey(event)
                             event.accepted = true
-                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                pendingKeys.keys += "\n"
-                            else if (event.key === Qt.Key_Backspace)
-                                pendingKeys.keys += "\b"
-                            else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
-                                pendingKeys.keys += event.text
                         }
                         Keys.onEnterPressed: function(event) { Keys.returnPressed(event) }  // the keypad's
                         Keys.onReturnPressed: function(event) {
@@ -4277,6 +4378,8 @@ Rectangle {
                 if (!node)
                     return
                 Maps.m.leafRegistry[node.obj] = leafRoot
+                if (root.awaited && root.awaited.obj === node.obj)
+                    Qt.callLater(root.landCaret)
                 // A structural change hands every pooled leaf a new node;
                 // only an unseeded editor renders here, the rest sync (a
                 // no-op when the editor already shows this text).
