@@ -1,4 +1,5 @@
 import QtQuick
+import "Emacs.js" as Emacs
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Shapes
@@ -61,11 +62,11 @@ Item {
     readonly property color line2: light ? "#dad5cd" : "#403b36"
     readonly property color soft: light ? "#f8f5f1" : "#1d1b19"
     readonly property color outside: light ? "#f6f3ee" : "#0c0b0a"
-    readonly property color wash1: light ? "#faf7f2" : "#1d1c1a"
-    readonly property color wash2: light ? "#f3ede4" : "#282624"
-    readonly property color wash3: light ? "#ebe3d7" : "#33302d"
-    readonly property color wash4: light ? "#e5dccf" : "#3c3935"
-    readonly property color wash5: light ? "#dfd5c7" : "#45413c"
+    readonly property color wash1: light ? "#faf7f2" : "#23211e"
+    readonly property color wash2: light ? "#f3ede4" : "#2d2a27"
+    readonly property color wash3: light ? "#ebe3d7" : "#373430"
+    readonly property color wash4: light ? "#e5dccf" : "#403c38"
+    readonly property color wash5: light ? "#dfd5c7" : "#49453f"
     // How many boards deep the board in view shows, cards and all.
     readonly property int depthShown: 5
     readonly property color cardLine: light ? "#e9e4dc" : "#3d3935"
@@ -216,15 +217,16 @@ Item {
     // hand: a new size (the first layout, a resized window) frames that place again.
     property var restView: null
     Timer { id: resizeTimer; interval: 30; onTriggered: cv.reframe() }
-    function resized() { if (!camSet) Qt.callLater(fitAuto); else resizeTimer.restart() }
+    function resized() { Qt.callLater(moved); if (!camSet) Qt.callLater(fitAuto); else resizeTimer.restart() }
     function reframe() {
         if (!restView || !boards[rootId] || dragKey !== "" || lens.visible || camAnim.running) return
         setCam(resolve(restView), restView)
         updateChrome()
     }
-    onZoomChanged: Qt.callLater(updateChrome)
-    onTxChanged: Qt.callLater(updateChrome)
-    onTyChanged: Qt.callLater(updateChrome)
+    onZoomChanged: Qt.callLater(moved)
+    onTxChanged: Qt.callLater(moved)
+    onTyChanged: Qt.callLater(moved)
+    function moved() { look(); updateChrome() }
     onHistoryOpenChanged: { if (historyOpen) loadHistory(); else histHover = "" }
 
     // ── reading ───────────────────────────────────────────────────────────
@@ -300,6 +302,8 @@ Item {
     }
     function setModel(m) {
         if (dragKey !== "") { pendingModel = m; return }
+        // Read again and nothing changed, as on the way back from a page: laid out already.
+        if (m && model && rootId !== "" && JSON.stringify(m) === JSON.stringify(model)) { afterBuild(); return }
         model = m
         rebuild()
     }
@@ -579,6 +583,7 @@ Item {
                     p.bars = kept ? old.bars : barsOf(p.outline)
                     p.heads = kept ? old.heads : headsOf(p.outline)
                     p.lines = kept ? old.lines : linesOf(p.outline)
+                    p.pictured = text.indexOf('"kind":"img"') >= 0
                     p.text = text
                     p.all = all
                 }
@@ -624,6 +629,103 @@ Item {
         flagItems = flags
         docCount = docs
         afterBuild()
+    }
+
+    // ── cards with pictures ──
+    // One layout for every zoom level, so a picture keeps its size and place while the text
+    // around it goes from words to bars. Card units, from the card's top left.
+    readonly property int faceX: 40
+    readonly property int faceY: 36
+    readonly property int faceEnd: cardH - 92   // clear of the foot, at every level
+    // A picture's height over its width, once it has loaded; `shapesRev` steps then.
+    property var shapes: ({})
+    property int shapesRev: 0
+    function shapeSeen(artifact, ratio) {
+        if (!(ratio > 0) || shapes[artifact] === ratio) return
+        shapes[artifact] = ratio
+        shapesRev++
+    }
+    // Measures text as the close view sets it.
+    Text { id: ruler; visible: false; textFormat: Text.PlainText; wrapMode: Text.Wrap; renderType: Text.QtRendering }
+    function heightOf(text, width, size, weight, lines, lead, family) {
+        ruler.width = width
+        ruler.font.family = family || proseFont
+        ruler.font.pixelSize = size
+        ruler.font.weight = weight
+        ruler.maximumLineCount = lines
+        ruler.lineHeight = lead
+        ruler.text = text
+        return ruler.implicitHeight
+    }
+    function nearHeight(l, width) {
+        var head = l.kind === "h1" || l.kind === "h2"
+        return (head ? 18 : 4) + heightOf((l.kind === "li" ? "•  " : "") + (l.text || ""), width,
+                                          l.kind === "h1" ? 16 : l.kind === "h2" ? 14 : l.kind === "code" ? 11 : 13,
+                                          head ? 650 : Font.Normal, head ? 2 : 4, head ? 1.2 : 1.55, l.kind === "code" ? "Menlo" : proseFont)
+    }
+    // {title: its height, pics: [{artifact, x, y, w, h}], zones: [{x, y, w, h, lines, mid, bars}]}
+    function faceOf(p) {
+        var width = cardW - 2 * faceX
+        var title = heightOf(p.title, width, 38, 650, 2, 1, proseFont)
+        var face = { title: title, pics: [], zones: [] }
+        // Room a picture is always left, where there is text enough to push it off the card.
+        var least = 130
+        function hasPicture(l) { return l.kind === "img" || (l.children || []).some(hasPicture) }
+        function zone(lines, x, y, w, h) {
+            if (lines.length === 0 || h <= 8) return
+            // Close up, a line that would be cut by what is below is left out.
+            var used = 0, whole = lines.filter(function(l) { used += nearHeight(l, w); return used <= h + 5 })
+            face.zones.push({ x: x, y: y, w: w, h: h, lines: whole, mid: midFit(headsOf(lines), w, h), bars: barsOf(lines) })
+        }
+        function place(items, x, y, w) {
+            var from = y, lines = []
+            for (var i = 0; i < items.length; i++) {
+                var l = items[i]
+                if (l.kind === "row") {
+                    var cols = l.children || [], n = Math.max(1, cols.length), cw = (w - 20 * (n - 1)) / n
+                    if (hasPicture(l)) y = Math.max(from, Math.min(y, faceEnd - least))
+                    zone(lines, x, from, w, y - from)
+                    lines = []
+                    var end = y
+                    for (var c = 0; c < cols.length; c++)
+                        end = Math.max(end, place(cols[c].kind === "col" ? cols[c].children || [] : [cols[c]], x + c * (cw + 20), y, cw))
+                    from = y = end
+                } else if (l.kind === "img") {
+                    var top = Math.max(from, Math.min(y + 10, faceEnd - least + 10))
+                    var room = faceEnd - top
+                    if (!l.artifact || room < 60) continue
+                    zone(lines, x, from, w, top - from - 4)
+                    lines = []
+                    var ratio = shapes[l.artifact] || 0
+                    var h = Math.min(260, room, w * (ratio || 0.45))
+                    face.pics.push({ artifact: l.artifact, x: x, y: top, w: ratio ? h / ratio : w, h: h })
+                    from = y = top + h + 8
+                } else {
+                    lines.push(l)
+                    y += nearHeight(l, w)
+                }
+            }
+            zone(lines, x, from, w, Math.min(y, faceEnd) - from)
+            return Math.min(y, faceEnd)
+        }
+        place(p.outline, faceX, faceY + title + 10, width)
+        return face
+    }
+    // What of a zone's headings and first lines fits at the board's size, and where: {y, text, head, n}.
+    function midFit(heads, w, h) {
+        var out = [], y = 0
+        function add(text, head) {
+            var gap = out.length === 0 ? 2 : head ? 16 : 5, line = head ? 30 : 29
+            var n = Math.min(head ? 1 : 2, Math.floor((h - y - gap + 3) / line))
+            if (text === "" || n < 1) return text === ""
+            y += gap
+            out.push({ y: y, text: text, head: head, n: n })
+            y += head ? line : Math.min(n, heightOf(text, w, 24, Font.Normal, n, 1.2, proseFont) / line) * line
+            return true
+        }
+        for (var i = 0; i < heads.length; i++)
+            if (!add(heads[i].h || "", true) || !add(heads[i].first || "", false)) break
+        return out
     }
 
     // An outline row as the stacks draw it: each column read by `read` on its own.
@@ -1066,6 +1168,22 @@ Item {
         else notify((peer.name || "They") + " is not in a document right now")
     }
 
+    // How much of a card shows, by its size on screen.
+    function lodAt(px) {
+        return px >= 0.86 * closeK ? "near" : px >= 0.36 * closeK ? "mid" : px >= 0.2 * closeK ? "far" : "dot"
+    }
+    // The part of the world on screen and up to a quarter of a screen around it. What is
+    // further out is not drawn, and does no work as the camera moves. Set once a step, not
+    // for each of the camera's three numbers.
+    property rect inSight: Qt.rect(0, 0, 0, 0)
+    function look() {
+        if (zoom > 0) inSight = Qt.rect((-width / 4 - tx) / zoom, (-height / 4 - ty) / zoom, 1.5 * width / zoom, 1.5 * height / zoom)
+    }
+    function near(x, y, w, h) {
+        var r = inSight
+        return x < r.x + r.width && y < r.y + r.height && x + w > r.x && y + h > r.y
+    }
+
     // ── gestures ──────────────────────────────────────────────────────────
     function gesture(method, args, onOk, onErr) {
         if (!hub) return
@@ -1403,7 +1521,142 @@ Item {
     }
 
     // ── keys ──────────────────────────────────────────────────────────────
+    // What the keyboard is on, ringed: "card:<key>" or "board:<id>". Any click puts it away.
+    property string pick: ""
+    readonly property bool emacsKeys: Qt.platform.os === "osx" || Qt.platform.os === "macos"
+    function rectOf(id) {
+        var card = id.indexOf("card:") === 0, it = card ? byKey[id.slice(5)] : boards[id.slice(6)]
+        return !it || it.ws === undefined ? null : card ? cardRect(it) : boardRect(it)
+    }
+    // What stands on a board, as it reads: row by row, from the left.
+    function itemsOn(bid) {
+        var all = []
+        for (var i = 0; i < cardItems.length; i++)
+            if (cardItems[i].board === bid) all.push({ id: "card:" + cardItems[i].key, r: cardRect(cardItems[i]) })
+        for (var id in boards)
+            if (boards[id].parent === bid && boards[id].ws !== undefined && id !== rootId) all.push({ id: "board:" + id, r: boardRect(boards[id]) })
+        all.sort(function(a, b) { return a.r.y - b.r.y || a.r.x - b.r.x })
+        var out = [], row = []
+        function flush() { row.sort(function(a, b) { return a.r.x - b.r.x }); out = out.concat(row); row = [] }
+        for (i = 0; i < all.length; i++) {
+            if (row.length > 0 && all[i].r.y > row[0].r.y + row[0].r.h / 2) flush()
+            row.push(all[i])
+        }
+        flush()
+        return out
+    }
+    // The nearest of `items` from `r` towards "left", "right", "up" or "down"; null when none is.
+    function towards(items, r, dir) {
+        var across = dir === "left" || dir === "right", sign = dir === "right" || dir === "down" ? 1 : -1, best = null, bd = Infinity
+        for (var i = 0; i < items.length; i++) {
+            var q = items[i].r
+            var dx = q.x + q.w / 2 - r.x - r.w / 2, dy = q.y + q.h / 2 - r.y - r.h / 2
+            var on = sign * (across ? dx : dy)
+            // Clear of it, not just a little further along.
+            var past = across ? (sign > 0 ? q.x - r.x - r.w / 2 : r.x + r.w / 2 - q.x - q.w)
+                              : (sign > 0 ? q.y - r.y - r.h / 2 : r.y + r.h / 2 - q.y - q.h)
+            if (on <= 0 || past < 0) continue
+            // Straight ahead first: how far it is out of the way, past any overlap.
+            var off = across ? Math.max(0, Math.max(q.y - r.y - r.h, r.y - q.y - q.h)) + Math.abs(dy) / 8
+                             : Math.max(0, Math.max(q.x - r.x - r.w, r.x - q.x - q.w)) + Math.abs(dx) / 8
+            var d = on + 3 * off
+            if (d < bd) { bd = d; best = items[i] }
+        }
+        return best
+    }
+    function indexOfItem(items, id) {
+        for (var i = 0; i < items.length; i++) if (items[i].id === id) return i
+        return -1
+    }
+    function movePick(cmd) {
+        var close = level === 2 && byKey[closeKey] ? closeKey : ""
+        var bid = close !== "" ? byKey[close].board : currentBoard().obj
+        var items = itemsOn(bid)
+        if (items.length === 0) return
+        var at = indexOfItem(items, close !== "" ? "card:" + close : pick), to = null
+        if (cmd === "docStart") to = items[0]
+        else if (cmd === "docEnd") to = items[items.length - 1]
+        else if (at < 0) {
+            // The first press only shows where the keyboard is.
+            at = indexOfItem(items, "card:" + focusKey)
+            to = items[Math.max(0, at)]
+        } else if (cmd === "lineStart" || cmd === "lineEnd") {
+            var r = items[at].r, row = items.filter(function(q) { return q.r.y < r.y + r.h / 2 && q.r.y + q.r.h > r.y + r.h / 2 })
+            row.sort(function(a, b) { return a.r.x - b.r.x })
+            to = cmd === "lineStart" ? row[0] : row[row.length - 1]
+        } else {
+            to = towards(items, items[at].r, cmd)
+            // Off the end of a row: on to the next one.
+            if (!to && cmd === "right") to = items[at + 1]
+            if (!to && cmd === "left") to = items[at - 1]
+        }
+        if (!to) return
+        setPick(to.id)
+        if (close !== "") goPick()
+        else bringInView(to.r)
+    }
+    function setPick(id) {
+        pick = id
+        if (id.indexOf("card:") === 0) focusKey = id.slice(5)
+    }
+    function goPick() {
+        if (pick.indexOf("card:") === 0) goTo({ k: "card", key: pick.slice(5) })
+        else if (pick !== "") {
+            var id = pick.slice(6), first = itemsOn(id)[0]
+            goTo({ k: "board", id: id })
+            setPick(first ? first.id : pick)
+        }
+    }
+    function bringInView(r) {
+        var m = 24, x = r.x * zoom + tx, y = r.y * zoom + ty, w = r.w * zoom, h = r.h * zoom, dx = 0, dy = 0
+        var top = fitPad.t, bottom = height - fitPad.b, right = width - fitPad.r
+        if (x < m) dx = m - x; else if (x + w > right) dx = Math.max(m - x, right - x - w)
+        if (y < top) dy = top - y; else if (y + h > bottom) dy = Math.max(top - y, bottom - y - h)
+        if (dx !== 0 || dy !== 0) { animateTo({ z: zoom, tx: tx + dx, ty: ty + dy }, 160); restView = null }
+    }
+    // Out a level, the ring on what was left.
+    function stepOut() {
+        var left = level === 2 ? "card:" + closeKey : curBoard !== rootId ? "board:" + curBoard : ""
+        zoomStep(-1)
+        if (left !== "") setPick(left)
+    }
+    // Emacs keys, and the plain arrows. False when `event` is none of them.
+    function pickKey(event) {
+        var bare = (event.modifiers & ~Qt.KeypadModifier) === 0
+        var cmd = bare ? (event.key === Qt.Key_Left ? "left" : event.key === Qt.Key_Right ? "right"
+                        : event.key === Qt.Key_Up ? "up" : event.key === Qt.Key_Down ? "down" : "")
+                : emacsKeys ? (event.key === Qt.Key_M && event.modifiers === Qt.MetaModifier ? "newline"
+                               : Emacs.command(event.key, event.modifiers, false)) : ""
+        if (cmd === "wordRight") cmd = "right"
+        if (cmd === "wordLeft") cmd = "left"
+        if (lens.visible && cmd !== "" && cmd !== "undo") return true
+        switch (cmd) {
+        case "left": case "right": case "up": case "down": case "lineStart": case "lineEnd": case "docStart": case "docEnd":
+            movePick(cmd); return true
+        case "pageDown": case "pageUp":
+            animateTo({ z: zoom, tx: tx, ty: ty + (cmd === "pageUp" ? 1 : -1) * height * 0.7 }, 160); restView = null; return true
+        case "recenter": fitCurrent(); return true
+        case "cancel": stepOut(); return true
+        case "newline": openPick(); return true
+        }
+        return false
+    }
+    function openPick() {
+        if (level === 2) enterEditor(byKey[focusKey])
+        else if (pick !== "" && rectOf(pick)) goPick()
+        else return false
+        return true
+    }
+
+    // On top, so it sees a press that a card or board then keeps to itself.
+    Item {
+        anchors.fill: parent
+        z: 1000
+        PointHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton; onActiveChanged: if (active) cv.pick = "" }
+    }
     Keys.onPressed: function(event) {
+        if (pickKey(event)) { event.accepted = true; return }
+        if (event.modifiers & Qt.AltModifier) return
         var cmd = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
         if (event.key === Qt.Key_Escape) {
             if (historyOpen) historyOpen = false
@@ -1414,8 +1667,8 @@ Item {
             zoomStep(1)
         } else if (!cmd && event.key === Qt.Key_0) {
             fitCurrent()
-        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && level === 2) {
-            enterEditor(byKey[focusKey])
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (!openPick()) return
         } else if (!cmd && event.key === Qt.Key_N) {
             newAt("doc")
         } else if (!cmd && event.key === Qt.Key_B) {
@@ -1519,7 +1772,8 @@ Item {
                     required property int rev
                     readonly property var b: (rev, cv.boardOf[key])
                     readonly property bool moving: cv.dragRoot !== "" && (b.obj === cv.dragRoot || b.anc.indexOf(cv.dragRoot) >= 0)
-                    readonly property real px: cv.zoom * b.ws
+                    readonly property bool seen: moving || cv.settling || cv.near(b.wx, b.wy, b.w * b.ws, b.h * b.ws)
+                    readonly property real px: seen ? cv.zoom * b.ws : 1
                     readonly property int rel: b.depth - cv.curDepth
                     // Where it stands to the board the view is in: that board (a sheet), one of
                     // the boards that holds it (not drawn), inside it, or outside it (faded).
@@ -1547,7 +1801,7 @@ Item {
                     Behavior on height { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     Behavior on scale { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     z: moving ? 50 : 0
-                    visible: b.root ? isCur : !isAnc && lvl <= cv.depthShown && px * b.w > 4
+                    visible: b.root ? isCur : seen && !isAnc && lvl <= cv.depthShown && px * b.w > 4
                     opacity: moving ? 0.85 : outer ? 0.45 : cv.level === 2 && !isCur ? 0.4 : 1
 
                     // The body: a wash with no outline (the board in view: a sheet with a
@@ -1701,11 +1955,14 @@ Item {
                                                    || (cv.dragRoot !== "" && p.anc.indexOf(cv.dragRoot) >= 0)
                     // The card in hand (not one riding along on a dragged board).
                     readonly property bool held: cv.dragKey === p.key
-                    readonly property real px: cv.zoom * p.ws
+                    readonly property bool seen: moving || cv.settling || cv.near(p.wx, p.wy, cv.cardW * p.ws, cv.cardH * p.ws)
+                    readonly property real px: seen ? cv.zoom * p.ws : 1
                     readonly property int rel: p.depth - 1 - cv.curDepth
-                    readonly property string lod: px >= 0.86 * cv.closeK ? "near"
-                                                : px >= 0.36 * cv.closeK ? "mid"
-                                                : px >= 0.2 * cv.closeK ? "far" : "dot"
+                    // A card out of view keeps the face it had: at each step in, all the cards
+                    // of a depth would change theirs at once.
+                    property string lod: "dot"
+                    readonly property string wantLod: seen ? cv.lodAt(cv.zoom * p.ws) : ""
+                    onWantLodChanged: if (wantLod !== "") lod = wantLod
                     readonly property var peers: cv.peersOn(p.obj)
                     readonly property bool hot: cardHover.hovered
                     readonly property bool close: cv.level === 2 && cv.closeKey === p.key
@@ -1724,7 +1981,7 @@ Item {
                     Behavior on y { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     Behavior on scale { enabled: cv.settling; NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                     z: moving ? 60 : 1
-                    visible: rel <= cv.depthShown && px * cv.cardW > 5
+                    visible: seen && rel <= cv.depthShown && px * cv.cardW > 5
                     opacity: outer ? 0.45 : cv.level === 2 && !close ? 0.4 : 1
 
                     // The paper; tilted while in hand (the delegate's own scale is about its
@@ -1773,7 +2030,13 @@ Item {
                         }
                         Loader {
                             anchors.fill: parent
-                            sourceComponent: card.lod === "near" ? nearC : card.lod === "mid" ? midC
+                            active: !!card.p.pictured
+                            sourceComponent: picturedC
+                        }
+                        Loader {
+                            anchors.fill: parent
+                            sourceComponent: card.p.pictured ? (card.lod === "near" ? nearFootC : card.lod === "mid" ? midFootC : null)
+                                           : card.lod === "near" ? nearC : card.lod === "mid" ? midC
                                            : card.lod === "far" ? farC : dotC
                         }
                         // Who is here, far out: small beads at the bottom left.
@@ -1807,6 +2070,23 @@ Item {
                         }
                     }
 
+                    Component {
+                        id: midFootC
+                        Item {
+                            MidFoot { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                      anchors.leftMargin: 40; anchors.rightMargin: 40; anchors.bottomMargin: 18 / card.px
+                                      c: card }
+                        }
+                    }
+                    Component {
+                        id: nearFootC
+                        Item {
+                            NearFoot { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                       anchors.leftMargin: 40; anchors.rightMargin: 28 / card.px; anchors.bottomMargin: 26 / card.px
+                                       c: card }
+                        }
+                    }
+                    Component { id: picturedC; Pictured { c: card } }
                     Component {
                         id: dotC
                         Item {
@@ -1868,9 +2148,7 @@ Item {
                                         room: midBox.height - y }
                             }
                           }
-                            MidFoot { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                      anchors.leftMargin: 40; anchors.rightMargin: 40; anchors.bottomMargin: 18 / card.px
-                                      c: card }
+                            Loader { anchors.fill: parent; sourceComponent: midFootC }
                         }
                     }
                     Component {
@@ -1902,9 +2180,7 @@ Item {
                                     GradientStop { position: 0.46; color: cv.bg }
                                 }
                             }
-                            NearFoot { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                       anchors.leftMargin: 40; anchors.rightMargin: 28 / card.px; anchors.bottomMargin: 26 / card.px
-                                       c: card }
+                            Loader { anchors.fill: parent; sourceComponent: nearFootC }
                         }
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
@@ -1975,6 +2251,23 @@ Item {
             topLeftRadius: bd && bd.obj !== cv.curBoard ? 3 : rad + 3
             color: "transparent"
             border.width: 1.5
+            border.color: cv.accent
+        }
+
+        // What the keyboard is on.
+        Rectangle {
+            objectName: "pickRing"
+            readonly property bool card: cv.pick.indexOf("card:") === 0
+            readonly property var r: (cv.cardItems, cv.boardItems, cv.pick !== "" ? cv.rectOf(cv.pick) : null)
+            readonly property real out: 4
+            visible: r !== null && cv.dragKey === "" && cv.level !== 2 && !lens.visible
+            x: r ? r.x * cv.zoom + cv.tx - out : 0
+            y: r ? r.y * cv.zoom + cv.ty - out : 0
+            width: r ? r.w * cv.zoom + 2 * out : 0
+            height: r ? r.h * cv.zoom + 2 * out : 0
+            radius: !r ? 0 : card ? cv.cardRadius(r.w / cv.cardW * cv.zoom) * r.w / cv.cardW * cv.zoom + 3 : 12
+            color: "transparent"
+            border.width: 2
             border.color: cv.accent
         }
 
@@ -2152,8 +2445,9 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: 15
-            color: cv.soft
-            opacity: hud.open ? 1 : 0
+            // At rest still paper under it: a board can lie right behind these words.
+            color: hud.open ? cv.soft : cv.level === 1 ? cv.outside : cv.bg
+            opacity: hud.open ? 1 : 0.86
             Behavior on opacity { NumberAnimation { duration: 110 } }
         }
         Row {
@@ -2714,6 +3008,8 @@ Item {
             readonly property bool shown: !!parent && parent.shown
             topPadding: midLine.modelData.img ? 14 : 22
             spacing: 6
+            // Whether this much text fits above the card's foot: a line is left out rather than cut.
+            function holds(h) { return topPadding + h <= room }
             Picture {
                 visible: !!midLine.modelData.img
                 artifact: midLine.modelData.img || ""
@@ -2725,7 +3021,8 @@ Item {
             Text {
                 textFormat: Text.PlainText
                 width: parent.width
-                visible: !!midLine.modelData.h
+                id: midHead
+                visible: !!midLine.modelData.h && midLine.holds(height)
                 text: midLine.modelData.h || ""
                 color: cv.fg
                 font.family: cv.proseFont; font.pixelSize: 25; font.weight: Font.DemiBold
@@ -2735,7 +3032,8 @@ Item {
             Text {
                 textFormat: Text.PlainText
                 width: parent.width
-                visible: !!midLine.modelData.first
+                visible: !!midLine.modelData.first && (midHead.visible || !midLine.modelData.h)
+                         && midLine.holds((midHead.visible ? midHead.height : 0) + height)
                 text: midLine.modelData.first || ""
                 color: cv.muted
                 font.family: cv.proseFont; font.pixelSize: 24
@@ -2792,8 +3090,10 @@ Item {
         property bool shown: true
         readonly property string url: (cv.imageRev, artifact !== "" ? cv.imageFor(artifact) : "")
         readonly property bool loaded: img.status === Image.Ready && img.implicitWidth > 0
+        readonly property real ratio: loaded ? img.implicitHeight / img.implicitWidth : 0
+        property real placeholderH: 0
         readonly property real fit: loaded ? Math.min(width / img.implicitWidth, maxH / img.implicitHeight) : 1
-        height: gapAbove + gapBelow + (loaded ? img.implicitHeight * fit : Math.min(maxH, width * 0.45))
+        height: gapAbove + gapBelow + (loaded ? img.implicitHeight * fit : placeholderH > 0 ? placeholderH : Math.min(maxH, width * 0.45))
         function ask() { if (shown && artifact !== "" && url === "" && cv.hub) cv.hub.requestImage(artifact) }
         onShownChanged: Qt.callLater(ask)
         onUrlChanged: Qt.callLater(ask)
@@ -2816,6 +3116,112 @@ Item {
             mipmap: true
         }
     }
+    // The face of a card with pictures (faceOf). The pictures last through every level.
+    component Pictured: Item {
+        id: pd
+        objectName: "pictured"
+        property var c: null
+        readonly property string lod: c.lod
+        property var face: ({ title: 0, pics: [], zones: [] })
+        readonly property var from: (cv.shapesRev, c.p)
+        onFromChanged: lay()
+        Component.onCompleted: lay()
+        function lay() {
+            var f = cv.faceOf(c.p)
+            if (JSON.stringify(f) !== JSON.stringify(face)) face = f
+        }
+        Text {
+            id: pdTitle
+            objectName: "picturedTitle"
+            visible: pd.lod !== "dot"
+            textFormat: Text.PlainText
+            x: cv.faceX; y: cv.faceY
+            width: cv.cardW - 2 * cv.faceX
+            height: pd.face.title
+            text: pd.c.p.title
+            color: cv.fg
+            font.family: cv.proseFont; font.weight: 650
+            // From afar as large as the title's room takes.
+            font.pixelSize: pd.lod === "near" ? 28 : pd.lod === "mid" ? 38 : 46
+            fontSizeMode: pd.lod === "far" ? Text.Fit : Text.FixedSize
+            minimumPixelSize: 30
+            wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+            renderType: Text.QtRendering
+        }
+        Rectangle {
+            visible: pd.lod === "dot"
+            x: cv.faceX; y: cv.faceY + 6; width: (cv.cardW - 2 * cv.faceX) * 0.5; height: 30; radius: 15
+            color: cv.barH
+        }
+        Repeater {
+            model: pd.face.zones.length
+            Item {
+                id: zoneItem
+                required property int index
+                readonly property var spot: pd.face.zones[index] || ({ x: 0, y: 0, w: 0, h: 0, lines: [], mid: [], bars: [] })
+                x: spot.x; y: spot.y; width: spot.w; height: spot.h
+                clip: pd.lod === "near"
+                Loader {
+                    width: parent.width
+                    sourceComponent: pd.lod === "near" ? zoneNearC : pd.lod === "mid" ? zoneMidC : zoneBarsC
+                }
+                Component { id: zoneNearC; Stack { look: "near"; items: zoneItem.spot.lines; shown: pd.c.visible } }
+                Component {
+                    id: zoneMidC
+                    Item {
+                        Repeater {
+                            model: zoneItem.spot.mid
+                            Text {
+                                required property var modelData
+                                textFormat: Text.PlainText
+                                y: modelData.y; width: zoneItem.width
+                                text: modelData.text
+                                color: modelData.head ? cv.fg : cv.muted
+                                font.family: cv.proseFont
+                                font.pixelSize: modelData.head ? 25 : 24
+                                font.weight: modelData.head ? Font.DemiBold : Font.Normal
+                                wrapMode: Text.Wrap; maximumLineCount: modelData.n; elide: Text.ElideRight
+                                lineHeight: modelData.head ? 1 : 1.2
+                                renderType: Text.QtRendering
+                            }
+                        }
+                    }
+                }
+                Component {
+                    id: zoneBarsC
+                    Column {
+                        id: zoneBars
+                        readonly property bool dot: pd.lod === "dot"
+                        readonly property real thick: Math.min(dot ? 26 : 12, zoneItem.spot.h - 6)
+                        readonly property int fits: Math.max(1, Math.floor((zoneItem.spot.h - 6 + (dot ? 18 : 10)) / (thick + (dot ? 18 : 10))))
+                        spacing: dot ? 18 : 10
+                        topPadding: 6
+                        Repeater {
+                            model: zoneItem.spot.bars.slice(0, zoneBars.fits)
+                            Rectangle {
+                                required property var modelData
+                                width: zoneItem.width * (modelData.w || 0); height: zoneBars.thick; radius: height / 2
+                                color: modelData.h ? cv.barH : cv.bar
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Repeater {
+            model: pd.face.pics.length
+            Picture {
+                required property int index
+                readonly property var at: pd.face.pics[index] || ({ artifact: "", x: 0, y: 0, w: 0, h: 0 })
+                objectName: "cardPicture"
+                x: at.x; y: at.y; width: at.w; maxH: at.h; placeholderH: at.h
+                artifact: at.artifact
+                shown: pd.c.visible
+                onLoadedChanged: if (loaded) cv.shapeSeen(artifact, ratio)
+            }
+        }
+    }
+
     // One line of a card seen from afar: a bar, or the picture itself.
     component Bar: Item {
         id: barItem

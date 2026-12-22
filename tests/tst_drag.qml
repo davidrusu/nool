@@ -48,8 +48,68 @@ Item {
             return { x: JSON.parse(rest).x - a.x - dx, y: JSON.parse(rest).y - a.y - dy }
         }
         function near(q, max) { verify(Math.abs(q.x) <= max && Math.abs(q.y) <= max, JSON.stringify(q)) }
-        function init() { cv.active = false; cv.camSet = false; build(); cv.space = "s" + Math.random(); cv.active = true; wait(800) }
+        function init() { top.calls = []; cv.active = false; cv.camSet = false; build(); cv.space = "s" + Math.random(); cv.active = true; wait(800) }
         function build() { var ns = []; for (var b = 0; b < 4; b++) { ns.push(node("B" + b, "board", "r")); for (var i = 0; i < 6; i++) ns.push(node("B" + b + "d" + i, "doc", "B" + b)) } ns.push(node("S", "board", "B0")); ns.push(node("Sd", "doc", "S")); ns.push(node("L1", "doc", "r")); nodes = ns }
+        // Out of view, a card is not drawn and its face waits; on the way in it catches up.
+        function test_out_of_view() {
+            cv.goTo({ k: "card", key: "B1d0" }); wait(700)
+            compare(del("B1d0").lod, "near"); verify(del("B1d0").visible)
+            var far = del("B2d5")
+            verify(!far.visible); verify(far.lod !== "near", far.lod)
+            cv.goTo({ k: "card", key: "B2d5" }); wait(700)
+            verify(far.visible); compare(far.lod, "near"); verify(!del("B1d0").visible)
+        }
+        function test_read_again_unchanged() {
+            var before = cv.byKey["B1d0"], boards = cv.boards
+            cv.requestRefresh(); wait(300)
+            compare(cv.byKey["B1d0"], before); verify(cv.boards === boards, "laid out again for nothing")
+        }
+        function ctl(k) { keyClick(k, Qt.MetaModifier) }
+        function test_keys_walk_the_canvas() {
+            cv.goTo({ k: "board", id: "B1" }); wait(700); cv.forceActiveFocus()
+            var ring = findChild(cv, "pickRing"), all = cv.itemsOn("B1").map(function(q) { return q.id })
+            verify(!ring.visible); compare(all.length, 6)
+            keyClick(Qt.Key_Less, Qt.AltModifier | Qt.ShiftModifier); compare(cv.pick, all[0]); verify(ring.visible)
+            for (var i = 1; i < 6; i++) { ctl(Qt.Key_F); compare(cv.pick, all[i]) }
+            ctl(Qt.Key_F); compare(cv.pick, all[5], "the last is the last")
+            ctl(Qt.Key_A); var first = cv.pick; ctl(Qt.Key_E); compare(cv.pick, all[5]); ctl(Qt.Key_A); compare(cv.pick, first)
+            ctl(Qt.Key_P); compare(cv.pick, all[0], "straight up"); ctl(Qt.Key_N); compare(cv.pick, first)
+            keyClick(Qt.Key_Up); compare(cv.pick, all[0], "arrows too")
+            keyClick(Qt.Key_Return); wait(600); compare(cv.level, 2); verify(!ring.visible)
+            ctl(Qt.Key_F); wait(600); compare(cv.level, 2); compare("card:" + cv.closeKey, all[1], "on to the next card")
+            ctl(Qt.Key_G); wait(600); compare(cv.level, 1); compare(cv.pick, all[1]); verify(ring.visible)
+            ctl(Qt.Key_G); wait(600); compare(cv.level, 0); compare(cv.pick, "board:B1")
+            ctl(Qt.Key_M); wait(600); compare(cv.curBoard, "B1"); compare(cv.pick, all[0])
+            keyClick(Qt.Key_B, Qt.AltModifier); compare(top.calls.length, 0, "M-b makes no board")
+            mouseClick(cv, 5, 450); compare(cv.pick, "", "a click on a board"); wait(600)
+            ctl(Qt.Key_F); verify(cv.pick !== ""); mouseClick(cv, 700, 60); compare(cv.pick, "", "a click on nothing")
+        }
+        // A picture is one item, in one place on its card, from the close view to the farthest.
+        function pics(key) { var out = []; (function w(it) { for (var i = 0; i < it.children.length; i++) { var c = it.children[i]; if (c.objectName === "cardPicture") out.push(c); w(c) } })(del(key)); return out }
+        function test_pictures_stay_put_data() {
+            var p = { kind: "p", text: "Some words that go on for a while, long enough to take up a second line on the card when it is seen close up." }
+            var h = { kind: "h1", text: "A heading" }, img = { kind: "img", text: "", artifact: "a" }
+            return [{ tag: "first", o: [img, h, p], n: 1 }, { tag: "between", o: [h, p, img, h, p], n: 1 }, { tag: "last", o: [h, p, h, p, h, p, p, img], n: 1 },
+                    { tag: "after long text", o: [h, p, h, p, h, p, h, p, h, p, img], n: 1 },
+                    { tag: "side by side", o: [p, { kind: "row", text: "", children: [{ kind: "col", text: "", children: [img, p] }, img] }, p], n: 2 }]
+        }
+        function test_pictures_stay_put(d) {
+            cv.shapes = {}
+            find("B1d0").outline = d.o; find("B1d0").title = "A title that is long enough to need two lines"
+            cv.requestRefresh(); wait(300)
+            var c = del("B1d0"), mine = pics("B1d0")
+            compare(mine.length, d.n)
+            cv.shapeSeen("a", 0.6); wait(50)
+            compare(pics("B1d0").length, d.n)
+            var was = JSON.stringify(mine.map(function(q) { return [q.x, q.y, q.width, q.height] }))
+            mine.forEach(function(q) { verify(q.height >= 100 && q.y + q.height <= cv.faceEnd + 1, was) })
+            var levels = ["near", "mid", "far", "dot"]
+            for (var i = 0; i < 4; i++) {
+                c.lod = levels[i]; wait(30)
+                compare(pics("B1d0").length, d.n); verify(pics("B1d0")[0] === mine[0], "made anew at " + levels[i])
+                compare(JSON.stringify(mine.map(function(q) { return [q.x, q.y, q.width, q.height] })), was, levels[i])
+            }
+        }
         function test_card() { near(drop("L1", 30, 260, "board:B1"), 20) }
         function test_board() { near(drop("board:B2", 60, 40, "board:B1"), 30) }
         function test_onto_a_neighbour() {

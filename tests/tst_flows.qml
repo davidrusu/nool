@@ -51,6 +51,7 @@ Item {
     // b.em = [from, to): an italic range that, like the hub's, does not grow
     // when text is typed at its edges.
     function spansOf(b) {
+        if (b.kind.indexOf("lang:") === 0) return [{ text: b.text, marks: [{ kind: "codeblock" }] }]
         if (!b.em) return [{ text: b.text, marks: [] }]
         var out = [], cut = [0, b.em[0], b.em[1], b.text.length]
         for (var i = 0; i < 3; i++)
@@ -247,6 +248,104 @@ Item {
             compare(top.title().text, "Home")
             compare(called("canvas_rename").length, 0)
             compare(top.focused().n, "2"); compare(top.focused().caret, 5)
+        }
+        // ── Emacs keys ── (Control is Meta to Qt on a Mac)
+        function ctl(k) { keyClick(k, Qt.MetaModifier) }
+        function alt(k) { keyClick(k, Qt.AltModifier) }
+        function where(n, caret, what) { compare(JSON.stringify(top.focused()), JSON.stringify({ n: "" + n, caret: caret }), what) }
+        function code(text, lang) {
+            top.setDoc(["top"]); top.blocks.push(top.mk(text, "lang:" + (lang || "rust"))); top.publish(); wait(150)
+            var e = top.editor("2"); e.forceActiveFocus(); e.cursorPosition = text.length
+            return e
+        }
+        function test_emacs_moves_through_the_page() {
+            startAt(["one two", "three", "four"], "1", 0)
+            ctl(Qt.Key_F); where(1, 1, "C-f")
+            ctl(Qt.Key_E); where(1, 7, "C-e")
+            ctl(Qt.Key_F); where(2, 0, "C-f at the end")
+            ctl(Qt.Key_B); where(1, 7, "C-b at the start")
+            alt(Qt.Key_B); where(1, 4, "M-b")
+            ctl(Qt.Key_A); where(1, 0, "C-a")
+            alt(Qt.Key_F); where(1, 3, "M-f")
+            ctl(Qt.Key_N); compare(top.focused().n, "2")
+            verify(top.focused().caret >= 2 && top.focused().caret <= 4, "the column is kept")
+            ctl(Qt.Key_N); compare(top.focused().n, "3"); ctl(Qt.Key_N); compare(top.focused().n, "3")
+            ctl(Qt.Key_P); ctl(Qt.Key_P); compare(top.focused().n, "1")
+            ctl(Qt.Key_P); verify(top.title().activeFocus); ctl(Qt.Key_N); compare(top.focused().n, "1")
+            keyClick(Qt.Key_Greater, Qt.AltModifier | Qt.ShiftModifier); where(3, 4, "M->")
+            keyClick(Qt.Key_Less, Qt.AltModifier | Qt.ShiftModifier); where(1, 0, "M-<")
+            ctl(Qt.Key_V); where(3, 4, "C-v on a short page"); alt(Qt.Key_V); where(1, 0, "M-v")
+            compare(called("apply_block_edit").length, 0)
+        }
+        function test_emacs_kills_and_yanks() {
+            startAt(["one two three", "x"], "1", 4)
+            alt(Qt.Key_D); compare(top.editor("1").getText(0, 99), "one  three")
+            alt(Qt.Key_D); where(1, 4)
+            settle(); compare(top.texts()[0], "one ")
+            ctl(Qt.Key_Y); settle(); compare(top.texts()[0], "one two three", "kills in a row are one"); where(1, 13)
+            ctl(Qt.Key_A); ctl(Qt.Key_Space); alt(Qt.Key_F); ctl(Qt.Key_W); settle()
+            compare(top.texts()[0], " two three")
+            ctl(Qt.Key_E); ctl(Qt.Key_Y); settle(); compare(top.texts()[0], " two threeone")
+            alt(Qt.Key_Y); settle(); compare(top.texts()[0], " two threetwo three", "M-y brings the one before")
+            ctl(Qt.Key_Slash); settle()
+            compare(top.texts()[0], " two threeone", "C-/ takes a step back")
+            for (var i = 0; i < 4; i++) ctl(Qt.Key_Slash)
+            keySequence(StandardKey.Undo)
+            settle(); compare(top.texts()[0], "one two three", "to the start")
+        }
+        function test_emacs_kill_line_joins() {
+            startAt(["ab", "cd"], "1", 1)
+            ctl(Qt.Key_K); settle(); compare(top.texts(), ["a", "cd"])
+            ctl(Qt.Key_K); settle(); compare(top.texts(), ["acd"]); where(1, 1)
+            ctl(Qt.Key_D); settle(); compare(top.texts(), ["ad"])
+            ctl(Qt.Key_T); settle(); compare(top.texts(), ["da"])
+        }
+        function test_emacs_region() {
+            startAt(["one two"], "1", 0)
+            var e = top.editor("1")
+            ctl(Qt.Key_Space); alt(Qt.Key_F); compare(e.selectedText, "one")
+            keyClick(Qt.Key_Right); compare(e.selectedText, "one ", "arrows carry it on")
+            ctl(Qt.Key_X); ctl(Qt.Key_X); compare(e.cursorPosition, 0); compare(e.selectedText, "one ")
+            alt(Qt.Key_W); compare(e.selectedText, ""); compare(called("apply_block_edit").length, 0)
+            ctl(Qt.Key_Space); ctl(Qt.Key_F); ctl(Qt.Key_G); ctl(Qt.Key_F); compare(e.selectedText, "")
+            ctl(Qt.Key_E); ctl(Qt.Key_Y); settle(); compare(top.texts()[0], "one twoone ", "spaces are kept")
+        }
+        function test_code_is_indented() {
+            var e = code("fn f() {")
+            keyClick(Qt.Key_Return); typeStr("a"); settle()
+            compare(top.texts()[1], "fn f() {\n    a")
+            keyClick(Qt.Key_Return); keyClick("}"); settle()
+            compare(top.texts()[1], "fn f() {\n    a\n}")
+            ctl(Qt.Key_P); ctl(Qt.Key_A); keyClick(Qt.Key_Tab); settle()
+            compare(top.texts()[1], "fn f() {\n        a\n}")
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier); alt(Qt.Key_Semicolon); settle()
+            compare(top.texts()[1], "fn f() {\n    // a\n}")
+            compare(Maps.m.leafRegistry[top.oid("2")].plainText(), top.texts()[1])
+        }
+        function test_code_undoes() {
+            code("ab")
+            typeStr("cd"); settle(); keyClick(Qt.Key_Return); settle(); typeStr("e"); settle()
+            compare(top.texts()[1], "abcd\ne")
+            ctl(Qt.Key_Slash); settle(); compare(top.texts()[1], "abcd\n")
+            keySequence(StandardKey.Undo); settle(); compare(top.texts()[1], "abcd")
+            // Someone else writes above: what is left to undo moves along.
+            top.blocks[1].text = "// hi\n" + top.blocks[1].text; top.publish(); wait(100)
+            ctl(Qt.Key_Slash); settle(); compare(top.texts()[1], "// hi\nab")
+            keyClick(Qt.Key_Question, Qt.MetaModifier | Qt.ShiftModifier); settle(); compare(top.texts()[1], "// hi\nabcd")
+        }
+        function test_search_in_the_page() {
+            startAt(["one two", "Two", "x"], "1", 0)
+            var bar = findChild(view.item, "seeker"), f = findChild(view.item, "seekField")
+            ctl(Qt.Key_S); verify(bar.visible && f.activeFocus)
+            typeStr("two"); compare(bar.at.i, 0); compare(bar.at.pos, 4)
+            compare(Maps.m.leafRegistry[top.oid("1")].matchRects.length, 1)
+            ctl(Qt.Key_S); compare(bar.at.i, 1); ctl(Qt.Key_S); compare(bar.at.i, 0, "round again")
+            ctl(Qt.Key_R); compare(bar.at.i, 1)
+            keyClick(Qt.Key_Return); where(2, 0, "backwards, the caret is at the match's start")
+            ctl(Qt.Key_S); typeStr("zz"); verify(bar.missing); ctl(Qt.Key_G); verify(!bar.visible); where(2, 0)
+            keyClick(Qt.Key_F, Qt.ControlModifier); verify(bar.visible); keyClick(Qt.Key_Escape)
+            verify(!bar.visible && !view.item.canvasOpen)
+            compare(called("apply_block_edit").length, 0)
         }
         function test_title_enter_reuses_an_empty_first_block() {
             top.setDoc(["", "x"]); wait(150)

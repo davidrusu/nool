@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import "MathRender.js" as MathJS
 import "FuzzyFind.js" as Fuzzy
 import "KbText.js" as KbText
+import "Emacs.js" as Emacs
 import "Brand.js" as Brand
 import "Maps.js" as Maps
 
@@ -256,9 +257,9 @@ Rectangle {
         bg: "#fffefc", panel: "#fbf9f5", header: "#fffefc", card: "#f6f3ee", hover: "#efebe4", border: "#e8e3da",
         sel: "#c9eee6", selDown: "#abe2d6", off: "#ece8e1",
         text: "#1f1b17", textMid: "#3b3530", textSoft: "#544d46",
-        dim: "#675f57", dimmer: "#91887e", faint: "#bbb3a8", handle: "#d8d1c7",
+        dim: "#675f57", dimmer: "#786f66", faint: "#bbb3a8", handle: "#d8d1c7",
         green: "#17773e", greenBg: "#e0f5e5",
-        red: "#d13b3b", redBg: "#fde7e5", redText: "#a02626",
+        red: "#c93333", redBg: "#fde7e5", redText: "#a02626",
         amber: "#8a5808", amberBg: "#fff1cf", amberText: "#764a05",
         math: "#0b6a85", codeInk: "#b4441f", codeBlockInk: "#2a2521",
         kw: "#0a7265", str: "#b0432a", cmt: "#6b635b", num: "#855600",
@@ -267,14 +268,14 @@ Rectangle {
     })
     readonly property var themeDark: ({
         bg: "#191715", panel: "#1e1b19", header: "#191715", card: "#262320", hover: "#2f2b27", border: "#37322d",
-        sel: "#165247", selDown: "#1c6a5b", off: "#2a2623",
+        sel: "#123f37", selDown: "#1c6a5b", off: "#2a2623",
         text: "#f2ede7", textMid: "#d8d1c8", textSoft: "#bdb5ab",
-        dim: "#9e958b", dimmer: "#776f66", faint: "#514a43", handle: "#423c36",
+        dim: "#9e958b", dimmer: "#91887e", faint: "#514a43", handle: "#423c36",
         green: "#56d98a", greenBg: "#1a3324",
         red: "#ff7468", redBg: "#45201e", redText: "#ffd5d1",
         amber: "#f2bb4d", amberBg: "#3a2e12", amberText: "#f6dfa6",
         math: "#6fcdea", codeInk: "#ff9b80", codeBlockInk: "#e4ddd4",
-        kw: "#55d8bd", str: "#ff9b80", cmt: "#958c82", num: "#f2bb4d",
+        kw: "#55d8bd", str: "#ff9b80", cmt: "#b0a69b", num: "#f2bb4d",
         accent: "#4fd8bc", onAccent: "#191715", accentSoft: "#173a33",
         accent2: "#ff8d6e", accent3: "#ffc257", accent4: "#7be8d0"
     })
@@ -901,11 +902,14 @@ Rectangle {
     property int layoutRev: 0
     // Brings a keyed slot model in line with `nodes` by origin: moves,
     // inserts and removes only, so surviving slots (and their leaves) stay.
-    function syncKeyed(model, nodes) {
+    // With `until` (a time), stops there with the rest still to come: false.
+    function syncKeyed(model, nodes, until) {
         for (var i = 0; i < nodes.length; i++) {
             var k = nodes[i].origin
             if (i < model.count && model.get(i).key === k)
                 continue
+            if (until && Date.now() >= until)
+                return false
             var j = -1
             for (var m = i + 1; m < model.count; m++)
                 if (model.get(m).key === k) { j = m; break }
@@ -914,6 +918,16 @@ Rectangle {
         }
         if (model.count > nodes.length)
             model.remove(nodes.length, model.count - nodes.length)
+        return true
+    }
+    // A long page's blocks take most of a second to make: they are made from the top, a few
+    // at a time, so that the page opens at once and what moves meanwhile keeps moving. An
+    // edit's few blocks are all made in the first go.
+    property bool unbuilt: false
+    Timer { id: buildTimer; interval: 4; repeat: true; running: root.unbuilt; onTriggered: root.build(6) }
+    // For `ms`, or with 0 to the end (for what needs a block that is not made yet).
+    function build(ms) {
+        unbuilt = !syncKeyed(topSlots, layoutTree, ms > 0 ? Date.now() + ms : 0)
     }
     onLayoutTreeChanged: {
         var byOrigin = {}
@@ -928,7 +942,10 @@ Rectangle {
         placing.restart()
         nodeByOrigin = byOrigin
         layoutRev++
-        syncKeyed(topSlots, layoutTree)
+        // First what left the page, so that none of it stands among the new blocks.
+        for (var g = topSlots.count - 1; g >= 0; g--)
+            if (!byOrigin[topSlots.get(g).key]) topSlots.remove(g)
+        build(12)
         var live = {}
         var leaves = flatLeaves || []  // not yet evaluated on the first layout
         for (var i = 0; i < leaves.length; i++)
@@ -1034,7 +1051,64 @@ Rectangle {
         else if (p.y + r.height > f.contentY + f.height - m)
             f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, p.y + r.height - f.height + m))
     }
+    // ── Emacs keys (Emacs.js) ─────────────────────────────────────────────
+    readonly property bool emacsKeys: finder.mac
+    // What the last key did ("kill", "yank", "vertical" or ""), as the next one may carry it on.
+    property string emacsLast: ""
+    property bool emacsPrefix: false     // C-x was pressed
+    property real emacsX: 0              // the column C-n and C-p keep to
+    property var kills: []               // newest first; the newest is also the clipboard
+    property int killAt: 0
+    property var yanked: null            // {obj, pos, len}: what M-y replaces
+    TextEdit { id: clip; visible: false; textFormat: TextEdit.PlainText }
+    function putOnClipboard(t) { clip.text = t; clip.selectAll(); clip.copy(); clip.text = "" }
+    function fromClipboard() { clip.text = ""; clip.paste(); var t = clip.text; clip.text = ""; return t }
+    // `t` joins the last kill when that was the key before.
+    function kill(t, before) {
+        if (t === "") return
+        if (emacsLast === "kill" && kills.length > 0)
+            kills[0] = before ? t + kills[0] : kills[0] + t
+        else {
+            kills.unshift(t)
+            if (kills.length > 60) kills.pop()
+        }
+        killAt = 0
+        putOnClipboard(kills[0])
+    }
+    // The caret to the leaf at `i`, on its first or last line, at the column kept.
+    function landOnLeaf(i, last) {
+        var n = flatLeaves[i]
+        if (!n) return false
+        if (unbuilt && !Maps.m.leafRegistry[n.obj]) build(0)
+        var l = Maps.m.leafRegistry[n.obj]
+        if (l) l.landAt(emacsX, last)
+        return !!l
+    }
+    function leafIndex(object) {
+        for (var i = 0; i < flatLeaves.length; i++) if (flatLeaves[i].obj === object) return i
+        return -1
+    }
+    // C-v and M-v: a screen on, two lines kept, and the caret with it.
+    function pageBy(dir) {
+        var f = docScroll.contentItem
+        var most = Math.max(0, f.contentHeight - f.height), to = Math.max(0, Math.min(most, f.contentY + dir * (f.height - 48)))
+        if (to === f.contentY) {
+            focusBlockAt(flatLeaves[dir > 0 ? flatLeaves.length - 1 : 0].obj, dir > 0 ? 1e9 : 0)
+            return
+        }
+        f.contentY = to
+        var top = docScroll.mapToItem(root, 0, 0).y
+        for (var y = top + 40; y < top + f.height; y += 12) {
+            var l = leafUnder(emacsX, y)
+            if (l) { l.landAt(emacsX, false, y); return }
+        }
+    }
+    function centre(ed) {
+        var f = docScroll.contentItem, p = ed.mapToItem(f.contentItem, 0, ed.cursorRectangle.y)
+        f.contentY = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), p.y - f.height / 2))
+    }
     function focusBlockAt(object, caret) {
+        if (unbuilt && !Maps.m.leafRegistry[object]) build(0)
         var it = Maps.m.leafRegistry[object]
         if (!it) return false
         it.focusAt(caret)
@@ -2104,8 +2178,10 @@ Rectangle {
                 onTextEdited: finder.search()
                 Keys.onPressed: function(event) {
                     var cmd = (event.modifiers & Qt.ControlModifier) !== 0
-                    if (event.key === Qt.Key_Down) finder.step(1)
-                    else if (event.key === Qt.Key_Up) finder.step(-1)
+                    var ctl = root.emacsKeys && event.modifiers === Qt.MetaModifier
+                    if (event.key === Qt.Key_Down || (ctl && (event.key === Qt.Key_N || event.key === Qt.Key_S))) finder.step(1)
+                    else if (event.key === Qt.Key_Up || (ctl && (event.key === Qt.Key_P || event.key === Qt.Key_R))) finder.step(-1)
+                    else if (ctl && event.key === Qt.Key_G) finder.close()
                     else if (event.key === Qt.Key_PageDown) finder.step(8)
                     else if (event.key === Qt.Key_PageUp) finder.step(-8)
                     else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) finder.choose(finder.active, cmd)
@@ -2349,6 +2425,7 @@ Rectangle {
     property var awaited: null
     property bool placingCaret: false
     function landCaret() {
+        if (awaited && unbuilt && !Maps.m.leafRegistry[awaited.obj]) build(0)
         if (!awaited || !Maps.m.leafRegistry[awaited.obj]) return
         var to = awaited
         awaited = null
@@ -2956,9 +3033,115 @@ Rectangle {
             visible: root.joinedSpace !== ""
             // Cmd+K, from the canvas or the page.
             Keys.onPressed: function(event) {
+                var find = event.key === Qt.Key_F && event.modifiers === Qt.ControlModifier
+                var ctl = root.emacsKeys && event.modifiers === Qt.MetaModifier
+                if ((find || (ctl && (event.key === Qt.Key_S || event.key === Qt.Key_R))) && !root.dagOpen) {
+                    event.accepted = true
+                    if (root.canvasOpen) { finder.ask(null); return }
+                    seeker.ask(event.key === Qt.Key_R ? -1 : 1)
+                    return
+                }
                 if (event.key !== Qt.Key_K || !(event.modifiers & Qt.ControlModifier)) return
                 event.accepted = true
                 finder.ask(null)
+            }
+
+            // Search in the page (Cmd+F, C-s): each key looks on from where it began.
+            Rectangle {
+                id: seeker
+                objectName: "seeker"
+                property var from: null      // {i, pos}: where the caret was
+                property var at: null        // the match shown
+                property var texts: []
+                property string before: ""   // the last search
+                property bool missing: false
+                visible: false
+                z: 5
+                anchors.right: parent.right; anchors.top: parent.top
+                anchors.rightMargin: 20; anchors.topMargin: 10
+                width: 270; height: 34; radius: 9
+                color: root.th.bg; border.color: root.th.border
+                function read() {
+                    texts = root.flatLeaves.map(function(n) {
+                        var l = Maps.m.leafRegistry[n.obj], au = Maps.m.blockAuthority[n.obj]
+                        return l && l.seeded ? l.plainText() : au ? au.text : n.text || ""
+                    })
+                }
+                function ask(dir) {
+                    if (visible) { seekField.forceActiveFocus(); seekField.selectAll(); return }
+                    from = { i: 0, pos: 0 }
+                    for (var i = 0; i < root.flatLeaves.length; i++) {
+                        var l = Maps.m.leafRegistry[root.flatLeaves[i].obj]
+                        if (l && l.activeFocus) from = { i: i, pos: l.caretPos() }
+                    }
+                    read()
+                    at = null; missing = false
+                    visible = true
+                    seekField.dir = dir
+                    seekField.text = ""
+                    seekField.forceActiveFocus()
+                }
+                function look(begin, dir) {
+                    if (at) unshow()
+                    var hit = Emacs.find(texts, seekField.text, begin, dir)
+                    missing = seekField.text !== "" && !hit
+                    if (!hit) return
+                    at = hit
+                    var obj = root.flatLeaves[hit.i] ? root.flatLeaves[hit.i].obj : ""
+                    if (root.unbuilt && !Maps.m.leafRegistry[obj]) root.build(0)
+                    var l = Maps.m.leafRegistry[obj]
+                    if (l) l.showMatch(hit.pos, seekField.text.length)
+                }
+                function unshow() {
+                    var n = at ? root.flatLeaves[at.i] : null, l = n ? Maps.m.leafRegistry[n.obj] : null
+                    if (l) l.showMatch(-1, 0)
+                }
+                function next(dir) {
+                    if (seekField.text === "") { seekField.dir = dir; seekField.text = before; return }
+                    seekField.dir = dir
+                    read()
+                    look(at ? { i: at.i, pos: at.pos + dir } : from, dir)
+                }
+                // Leaves the caret at the match, or where it was.
+                function done(keep) {
+                    var to = keep && at ? { i: at.i, pos: at.pos + (seekField.dir > 0 ? seekField.text.length : 0) } : from
+                    if (seekField.text !== "") before = seekField.text
+                    unshow()
+                    visible = false
+                    at = null
+                    var n = root.flatLeaves[to.i]
+                    if (n) root.focusBlockAt(n.obj, to.pos); else root.focusEditor()
+                }
+                Connections {
+                    target: root
+                    function onCurrentPageChanged() { seeker.visible = false; seeker.at = null }
+                    function onCanvasOpenChanged() { if (root.canvasOpen && seeker.visible) { seeker.unshow(); seeker.visible = false; seeker.at = null } }
+                }
+                TextField {
+                    id: seekField
+                    objectName: "seekField"
+                    property int dir: 1
+                    anchors.fill: parent
+                    leftPadding: 12; rightPadding: 12; topPadding: 0; bottomPadding: 0
+                    verticalAlignment: TextInput.AlignVCenter
+                    background: null
+                    font.family: root.proseFont; font.pixelSize: 14
+                    color: seeker.missing ? root.th.red : root.th.text
+                    selectionColor: root.th.sel; selectedTextColor: root.th.text
+                    placeholderText: "search this page"
+                    placeholderTextColor: root.th.dimmer
+                    onTextChanged: if (seeker.visible) seeker.look(seeker.at || seeker.from, dir)
+                    Keys.onPressed: function(event) {
+                        var ctl = root.emacsKeys && event.modifiers === Qt.MetaModifier, shift = event.modifiers & Qt.ShiftModifier
+                        var again = event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)
+                        if (event.key === Qt.Key_Escape || (ctl && event.key === Qt.Key_G)) seeker.done(false)
+                        else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) seeker.done(true)
+                        else if (event.key === Qt.Key_Down || (ctl && event.key === Qt.Key_S) || (again && !shift)) seeker.next(1)
+                        else if (event.key === Qt.Key_Up || (ctl && event.key === Qt.Key_R) || again) seeker.next(-1)
+                        else return
+                        event.accepted = true
+                    }
+                }
             }
 
         CanvasView {
@@ -3460,7 +3643,13 @@ Rectangle {
                         // above it, and keys typed before it lands buffer and
                         // follow the caret there instead of landing in the title.
                         Keys.onPressed: function(event) {
-                            if (pendingKeys.src !== root.titleSrc) return
+                            if (pendingKeys.src !== root.titleSrc) {
+                                if (root.emacsKeys && Emacs.command(event.key, event.modifiers, false) === "down") {
+                                    root.emacsX = titleField.mapToItem(root, titleField.cursorRectangle.x, 0).x
+                                    event.accepted = root.landOnLeaf(0, false)
+                                }
+                                return
+                            }
                             root.holdKey(event)
                             event.accepted = true
                         }
@@ -3602,6 +3791,7 @@ Rectangle {
                             anchors.fill: parent
                             cursorShape: Qt.IBeamCursor
                             onClicked: {
+                                if (root.unbuilt) root.build(0)
                                 var leaves = root.flatLeaves
                                 var last = leaves.length > 0 ? leaves[leaves.length - 1] : null
                                 var leaf = last ? Maps.m.leafRegistry[last.obj] : null
@@ -4001,7 +4191,8 @@ Rectangle {
             function deleteBefore(c) {
                 var t = plainText()
                 var n = c >= 2 && KbText.isLow(t.charCodeAt(c - 1)) && KbText.isHigh(t.charCodeAt(c - 2)) ? 2 : 1
-                localRemove(c - n, n)
+                noteEdit(c - n, t.substr(c - n, n), "")
+                localRemove(c - n, n, true)
                 blockEditor.cursorPosition = c - n
                 hub.applyBlockEdit(object, c - n, n, "")
             }
@@ -4021,7 +4212,8 @@ Rectangle {
                             return
                     }
                 }
-                localInsert(at, buf)
+                localInsert(at, buf, true)
+                noteEdit(at, "", buf)
                 blockEditor.cursorPosition = at + buf.length
                 hub.applyBlockEdit(object, at, 0, buf)
             }
@@ -4169,16 +4361,251 @@ Rectangle {
                 }
                 return false
             }
+            // A search match, lit behind the text, line by line.
+            property var match: null
+            function showMatch(pos, n) {
+                match = pos < 0 ? null : { pos: pos, n: n }
+                if (!match) return
+                var f = docScroll.contentItem, r = blockEditor.positionToRectangle(pos)
+                var y = blockEditor.mapToItem(f.contentItem, 0, r.y).y
+                if (y < f.contentY + 60 || y > f.contentY + f.height - 80)
+                    f.contentY = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), y - f.height / 3))
+            }
+            readonly property var matchRects: {
+                if (!match) return []
+                var dep = [textRev, renderRev, blockEditor.width], out = [], end = Math.min(blockEditor.length, match.pos + match.n)
+                for (var i = match.pos; i < end; i++) {
+                    var r = blockEditor.positionToRectangle(i), e = blockEditor.positionToRectangle(i + 1), last = out[out.length - 1]
+                    var w = Math.abs(e.y - r.y) < 2 ? e.x - r.x : 6
+                    if (last && Math.abs(last.y - r.y) < 2) last.w = r.x + w - last.x
+                    else out.push({ x: r.x, y: r.y, w: w, h: r.height })
+                }
+                return out
+            }
+
+            // ── Emacs keys ──
+            property int mark: -1            // -1 none
+            property bool marking: false     // moves select from the mark
+            property bool stepping: false    // the caret is being moved by a command
+            readonly property bool isCode: isCodePanel && !hasEqblock
+            // Own edits, for undo: the editor's own history is lost each time the block is
+            // drawn anew, and in code it holds our restyling of its lines.
+            property var undos: []
+            property var redos: []
+            function noteEdit(pos, removed, inserted) {
+                Emacs.record(undos, { pos: pos, removed: removed, inserted: inserted }, Date.now())
+                redos = []
+            }
+            // The text changed by something that is not undone by itself: what is logged moves
+            // along, and what the change went into is no longer ours to take back.
+            function carryLog(ch) {
+                undos.concat(redos).forEach(function(e) {
+                    e.pos = e.pos < ch.pos + ch.removed && e.pos + e.inserted.length > ch.pos ? -1 : KbText.shift(ch, e.pos)
+                })
+            }
+            function undoEdit(redo) {
+                var from = redo ? redos : undos, to = redo ? undos : redos
+                while (from.length > 0) {
+                    var e = from.pop()
+                    // Someone else has since changed it: there is nothing of it to take back.
+                    if (e.pos < 0 || plainText().substr(e.pos, e.inserted.length) !== e.inserted) continue
+                    edit({ pos: e.pos, removed: e.inserted.length, inserted: e.removed, caret: e.pos + e.removed.length }, true)
+                    to.push({ pos: e.pos, removed: e.inserted, inserted: e.removed, at: 0 })
+                    return
+                }
+            }
+            // One edit of our own, straight to the hub.
+            function edit(e, unrecorded) {
+                if (!e || !d.ready || pendingKeys.src !== "") return false
+                var was = plainText().substr(e.pos, e.removed)
+                if (e.removed > 0) localRemove(e.pos, e.removed, true)
+                if (e.inserted !== "") localInsert(e.pos, e.inserted, true)
+                if (!unrecorded) noteEdit(e.pos, was, e.inserted)
+                forceRender = true
+                marking = false
+                hub.applyBlockEdit(object, e.pos, e.removed, e.inserted)
+                stepping = true
+                if (e.select) blockEditor.select(e.pos, e.pos + e.inserted.length)
+                else blockEditor.cursorPosition = e.caret === undefined ? e.pos + e.inserted.length : e.caret
+                stepping = false
+                return true
+            }
+            function moveTo(p) {
+                stepping = true
+                if (marking && mark >= 0) blockEditor.select(Math.min(mark, blockEditor.length), p)
+                else blockEditor.cursorPosition = p
+                stepping = false
+            }
+            // The caret to the column at `x`, on the first or last line or the one at `y` (both
+            // in the view's coordinates).
+            function landAt(x, last, y) {
+                if (isImageBlock) { focusAt(0); return }
+                blockEditor.forceActiveFocus()
+                var r = blockEditor.positionToRectangle(last ? blockEditor.length : 0), at = blockEditor.mapFromItem(root, x, y || 0)
+                moveTo(blockEditor.positionAt(at.x, y === undefined ? r.y + r.height / 2 : at.y))
+                pendingCaret = -1
+            }
+            // Whether the block after this one is text that can come up into it.
+            function textBelow() {
+                var n = root.flatLeaves[root.leafIndex(object) + 1], l = n ? Maps.m.leafRegistry[n.obj] : null
+                return l && !isCodePanel && !l.isCodePanel && !l.isImageBlock ? n.obj : ""
+            }
+            // Carries out what `event` asks for; false when it is no Emacs key.
+            function emacs(event) {
+                if (Emacs.isModifier(event.key)) return false
+                var cmd = Emacs.command(event.key, event.modifiers, root.emacsPrefix)
+                root.emacsPrefix = false
+                var ed = blockEditor, bare = (event.modifiers & ~Qt.KeypadModifier) === 0
+                // Plain arrows carry the region along too.
+                if (cmd === "" && marking && bare)
+                    cmd = event.key === Qt.Key_Left ? "left" : event.key === Qt.Key_Right ? "right"
+                        : event.key === Qt.Key_Up ? "up" : event.key === Qt.Key_Down ? "down" : ""
+                if (cmd === "" && isCode && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)) cmd = "tab"
+                if (cmd === "" && isCode && bare | (event.modifiers === Qt.ShiftModifier) && ")]}".indexOf(event.text) >= 0
+                        && event.text !== "" && ed.selectionStart === ed.selectionEnd) {
+                    var close = Emacs.closer(plainText(), ed.cursorPosition, event.text, KbText.langOf(language))
+                    root.emacsLast = ""
+                    return close !== null && edit(close)
+                }
+                var prev = root.emacsLast
+                if (cmd === "") { root.emacsLast = ""; return false }
+                var t = plainText(), p = ed.cursorPosition, a = ed.selectionStart, b = ed.selectionEnd
+                var lang = KbText.langOf(language), here = root.leafIndex(object), last = "", q, r
+                if (prev === "kill" && root.yanked && (root.yanked.obj !== object || root.yanked.pos !== p)) prev = root.emacsLast = ""
+                function killed(from, to, before) {
+                    if (from === to) return
+                    root.kill(t.substring(from, to), before)
+                    edit({ pos: from, removed: to - from, inserted: "" })
+                    last = "kill"
+                    root.yanked = { obj: object, pos: from, len: 0 }
+                }
+                switch (cmd) {
+                case "right": if (p === t.length && !marking) root.focusNeighbor(object, 1, 0); else moveTo(Emacs.right(t, p)); break
+                case "left": if (p === 0 && !marking) root.focusNeighbor(object, -1, 1e9); else moveTo(Emacs.left(t, p)); break
+                case "down": case "up":
+                    var dn = cmd === "down"
+                    r = ed.positionToRectangle(p)
+                    if (prev !== "vertical") root.emacsX = ed.mapToItem(root, r.x, 0).x
+                    last = "vertical"
+                    if (onEdgeLine(p, dn)) {
+                        if (marking) moveTo(dn ? t.length : 0)
+                        else if (!root.landOnLeaf(here + (dn ? 1 : -1), !dn) && !dn && here === 0) titleField.forceActiveFocus()
+                    } else {
+                        q = ed.positionAt(ed.mapFromItem(root, root.emacsX, 0).x, dn ? r.y + r.height * 1.5 : r.y - r.height * 0.5)
+                        moveTo(q)
+                    }
+                    break
+                case "lineStart": moveTo(Emacs.lineStart(t, p)); break
+                case "lineEnd": moveTo(Emacs.lineEnd(t, p)); break
+                case "indentStart": moveTo(Emacs.indentStart(t, p)); break
+                case "wordRight":
+                    q = Emacs.wordRight(t, p)
+                    if (q === p && !marking) root.focusNeighbor(object, 1, 0); else moveTo(q)
+                    break
+                case "wordLeft":
+                    q = Emacs.wordLeft(t, p)
+                    if (q === p && !marking) root.focusNeighbor(object, -1, 1e9); else moveTo(q)
+                    break
+                case "bracketRight": moveTo(Emacs.bracket(t, p, 1)); break
+                case "bracketLeft": moveTo(Emacs.bracket(t, p, -1)); break
+                case "blockDown": case "blockUp":
+                    var dir = cmd === "blockDown" ? 1 : -1
+                    q = isCode ? Emacs.blankLine(t, p, dir) : dir > 0 ? t.length : 0
+                    if (q !== p) moveTo(q)
+                    else if (!marking) root.focusNeighbor(object, dir, dir > 0 ? 0 : 1e9)
+                    break
+                case "docStart": if (marking) moveTo(0); else root.focusBlockAt(root.flatLeaves[0].obj, 0); break
+                case "docEnd":
+                    if (marking) moveTo(t.length)
+                    else root.focusBlockAt(root.flatLeaves[root.flatLeaves.length - 1].obj, 1e9)
+                    break
+                case "pageDown": case "pageUp":
+                    if (prev !== "vertical") root.emacsX = ed.mapToItem(root, ed.positionToRectangle(p).x, 0).x
+                    last = "vertical"; marking = false
+                    root.pageBy(cmd === "pageDown" ? 1 : -1)
+                    break
+                case "recenter": root.centre(ed); break
+                case "prefix": root.emacsPrefix = true; break
+                case "mark": mark = p; marking = true; stepping = true; ed.deselect(); stepping = false; break
+                case "cancel": marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false; break
+                case "exchange":
+                    if (mark < 0) break
+                    q = Math.min(mark, t.length); mark = p; marking = true
+                    moveTo(q)
+                    break
+                case "markBlock": mark = t.length; marking = true; moveTo(0); break
+                case "copyRegion": if (a !== b) { root.kill(t.substring(a, b)); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
+                case "killRegion": killed(a, b); break
+                case "killWord": killed(p, Emacs.wordRight(t, p)); break
+                case "killWordBack": killed(Emacs.wordLeft(t, p), p, true); break
+                case "killLine":
+                    if (p < t.length) { killed(p, Emacs.killLineEnd(t, p)); break }
+                    // The end of a block: the next one comes up, as a line would.
+                    q = textBelow()
+                    if (q !== "" && d.ready && pendingKeys.src === "") root.structural(q, "join_block", { object: q })
+                    break
+                case "delete":
+                    if (a !== b) edit({ pos: a, removed: b - a, inserted: "" })
+                    else if (p < t.length) edit({ pos: p, removed: Emacs.right(t, p) - p, inserted: "" })
+                    else if ((q = textBelow()) !== "" && d.ready && pendingKeys.src === "") root.structural(q, "join_block", { object: q })
+                    break
+                case "yank":
+                    q = root.fromClipboard()
+                    if (q !== "" && q !== root.kills[0]) { root.kills.unshift(q); if (root.kills.length > 60) root.kills.pop() }
+                    root.killAt = 0
+                    if (q === "" || (q.indexOf("\n") >= 0 && !isCodePanel)) {
+                        // Not text, or text that makes blocks: as Cmd+V.
+                        pasteArmed = true
+                        pasteAt = { start: a, end: b, len: shadow.length }
+                        ed.paste()
+                    } else if (edit({ pos: a, removed: b - a, inserted: q })) {
+                        root.yanked = { obj: object, pos: a, len: q.length }
+                        last = "yank"
+                    }
+                    break
+                case "yankPop":
+                    if (prev !== "yank" || !root.yanked || root.yanked.obj !== object || root.kills.length === 0) break
+                    last = "yank"
+                    for (r = 0; r < root.kills.length; r++) {
+                        root.killAt = (root.killAt + 1) % root.kills.length
+                        if (isCodePanel || root.kills[root.killAt].indexOf("\n") < 0) break
+                    }
+                    q = root.kills[root.killAt]
+                    if ((isCodePanel || q.indexOf("\n") < 0)
+                            && edit({ pos: root.yanked.pos, removed: root.yanked.len, inserted: q }))
+                        root.yanked = { obj: object, pos: root.yanked.pos, len: q.length }
+                    break
+                case "undo": undoEdit(false); break
+                case "redo": undoEdit(true); break
+                case "search": seeker.ask(1); break
+                case "searchBack": seeker.ask(-1); break
+                case "transpose": edit(Emacs.transpose(t, p)); break
+                case "upper": case "lower": case "capital": edit(Emacs.recase(t, p, cmd)); break
+                case "openLine": edit({ pos: p, removed: 0, inserted: "\n", caret: p }); break
+                case "newline":
+                    if (isCodePanel) edit(isCode ? Emacs.newline(t, a, b, lang) : { pos: a, removed: b - a, inserted: "\n" })
+                    else ed.Keys.returnPressed(event)
+                    break
+                case "tab": edit(Emacs.tab(t, a, b, event.key === Qt.Key_Backtab, lang)); break
+                case "comment": if (isCode) edit(Emacs.comment(t, a, b, lang)); break
+                }
+                root.emacsLast = last
+                return true
+            }
+
             // Optimistic local edits that keep the editor's formatting.
-            function localRemove(at, n) {
+            // `own`: undo has a note of it (noteEdit).
+            function localRemove(at, n, own) {
+                if (!own) carryLog({ pos: at, removed: n, inserted: "" })
                 applyingRemote = true
                 blockEditor.remove(at, at + n)
                 shadow = plainText()
                 applyingRemote = false
             }
-            function localInsert(at, str) {
+            function localInsert(at, str, own) {
+                if (!own) carryLog({ pos: at, removed: 0, inserted: str })
                 applyingRemote = true
-                blockEditor.insert(at, KbText.esc(str).replace(/\n/g, "<br>"))
+                blockEditor.insert(at, "<span style=\"white-space:pre-wrap\">" + KbText.esc(str).replace(/\n/g, "<br>") + "</span>")
                 shadow = plainText()
                 applyingRemote = false
             }
@@ -4439,6 +4866,12 @@ Rectangle {
             Keys.onPressed: function(event) {
                 if (!isImageBlock)
                     return
+                var cmd = root.emacsKeys ? Emacs.command(event.key, event.modifiers, false) : ""
+                if (cmd === "up" || cmd === "left" || cmd === "down" || cmd === "right") {
+                    event.accepted = true
+                    root.focusNeighbor(object, cmd === "up" || cmd === "left" ? -1 : 1, cmd === "up" || cmd === "left" ? 1e9 : 0)
+                    return
+                }
                 if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
                     event.accepted = true
                     hub.joinBlock(object)
@@ -4468,6 +4901,8 @@ Rectangle {
                 var b = KbText.shift(ch, blockEditor.selectionEnd)
                 var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
                 var c = KbText.shift(ch, blockEditor.cursorPosition)
+                mark = mark < 0 ? -1 : KbText.shift(ch, mark)
+                carryLog(ch)
                 if (slashMenu.visible && slashMenu.target === leafRoot)
                     slashMenu.startPos = KbText.shift(ch, slashMenu.startPos)
                 // Someone else wrote here: a short ink mark in the gutter.
@@ -4662,6 +5097,14 @@ Rectangle {
 
                         TextArea {
                             id: blockEditor
+                            Repeater {
+                                model: leafRoot.matchRects
+                                Rectangle {
+                                    required property var modelData
+                                    x: modelData.x - 1; y: modelData.y; width: modelData.w + 2; height: modelData.h
+                                    radius: 3; color: root.th.accent3; opacity: 0.35
+                                }
+                            }
                             width: parent.width
                             // Centred on its panel: the panel adds the same
                             // inset above as below.
@@ -4712,8 +5155,10 @@ Rectangle {
                                 root.revealCaret(blockEditor)
                             }
                             onCursorPositionChanged: if (activeFocus) {
-                                if (!leafRoot.applyingRemote)
+                                if (!leafRoot.applyingRemote) {
                                     leafRoot.pendingCaret = -1  // moved on by hand
+                                    if (!leafRoot.stepping) leafRoot.marking = false
+                                }
                                 root.queueAnnounce(leafRoot.origin, cursorPosition)
                                 root.revealCaret(blockEditor)
                             }
@@ -4780,13 +5225,14 @@ Rectangle {
                                         leafRoot.applyingRemote = false
                                         leafRoot.shadow = leafRoot.plainText()
                                         if (removed > 0) {
+                                            leafRoot.noteEdit(prefix, oldText.substr(prefix, removed), "")
                                             hub.applyBlockEdit(leafRoot.object, prefix, removed, "")
                                         }
                                         if (multi) {
                                             hub.pasteMarkdown(leafRoot.object, prefix, clean)
                                             return
                                         }
-                                        leafRoot.localInsert(prefix, clean)
+                                        leafRoot.localInsert(prefix, clean, true)
                                         cursorPosition = prefix + clean.length
                                         removed = 0
                                         inserted = clean
@@ -4804,6 +5250,8 @@ Rectangle {
                                 if (inserted.length > 0 && leafRoot.atMarkEdge(prefix))
                                     leafRoot.forceRender = true
                                 leafRoot.shadow = newText
+                                leafRoot.marking = false
+                                leafRoot.noteEdit(prefix, oldText.substr(prefix, removed), inserted)
                                 hub.applyBlockEdit(leafRoot.object, prefix, removed, inserted)
                                 updateSlash()
                                 maybeInputRule(inserted)
@@ -4957,9 +5405,12 @@ Rectangle {
                                         return
                                     }
                                 } else if (leafRoot.isCodePanel) {
-                                    // plain Enter inside code: a newline —
-                                    // code flows as one block.
-                                    event.accepted = false
+                                    // plain Enter inside code: a newline, indented as
+                                    // the code is — code flows as one block.
+                                    event.accepted = leafRoot.isCode && pendingKeys.src === ""
+                                    if (event.accepted)
+                                        leafRoot.edit(Emacs.newline(leafRoot.plainText(), selectionStart, selectionEnd,
+                                                                    KbText.langOf(leafRoot.language)))
                                     return
                                 }
                                 event.accepted = true
@@ -4972,31 +5423,34 @@ Rectangle {
                                                     hub.based({ object: leafRoot.object, caret: cursorPosition }))
                             }
                             Keys.onPressed: function(event) {
-                                // A code panel's history holds our own restyle splices
-                                // (spliceCode): undoing one would delete text.
-                                if (leafRoot.isCodePanel && (event.matches(StandardKey.Undo)
-                                                             || event.matches(StandardKey.Redo))) {
+                                if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
                                     event.accepted = true
+                                    leafRoot.undoEdit(event.matches(StandardKey.Redo))
                                     return
                                 }
                                 if (slashMenu.visible && slashMenu.target === leafRoot) {
-                                    if (event.key === Qt.Key_Down) {
+                                    var ctl = root.emacsKeys && event.modifiers === Qt.MetaModifier
+                                    if (event.key === Qt.Key_Down || (ctl && event.key === Qt.Key_N)) {
                                         event.accepted = true
                                         slashMenu.active = (slashMenu.active + 1) % slashMenu.filtered.length
                                         return
                                     }
-                                    if (event.key === Qt.Key_Up) {
+                                    if (event.key === Qt.Key_Up || (ctl && event.key === Qt.Key_P)) {
                                         event.accepted = true
                                         slashMenu.active = (slashMenu.active + slashMenu.filtered.length - 1)
                                                            % slashMenu.filtered.length
                                         return
                                     }
-                                    if (event.key === Qt.Key_Escape || event.key === Qt.Key_Tab) {
+                                    if (event.key === Qt.Key_Escape || event.key === Qt.Key_Tab || (ctl && event.key === Qt.Key_G)) {
                                         event.accepted = true
                                         if (event.key === Qt.Key_Tab) slashMenu.runActive()
                                         else slashMenu.close()
                                         return
                                     }
+                                }
+                                if (root.emacsKeys && leafRoot.emacs(event)) {
+                                    event.accepted = true
+                                    return
                                 }
                                 if ((event.modifiers & Qt.AltModifier)
                                         && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
@@ -5489,6 +5943,20 @@ Rectangle {
                             function colW(i) { return colWs[i] || 0 }
                             readonly property real gridW: { var s = 0; for (var k = 0; k < colWs.length; k++) s += colWs[k]; return s }
                             FontMetrics { id: cellFm; font.family: root.proseFont; font.pixelSize: 14; font.weight: Font.Medium }
+                            // The rows, made a few at a time like the page's blocks (root.build):
+                            // a big table is hundreds of editors. One added or taken away at the
+                            // end leaves the others, and the cell being typed in, alone.
+                            ListModel { id: rowSlots }
+                            function build(ms) {
+                                if (rowSlots.count > nRows) rowSlots.remove(nRows, rowSlots.count - nRows)
+                                var until = Date.now() + ms
+                                do if (rowSlots.count < nRows) rowSlots.append({ made: true })
+                                while (rowSlots.count < nRows && Date.now() < until)
+                                if (rowSlots.count < nRows) rowTimer.start(); else rowTimer.stop()
+                            }
+                            onNRowsChanged: build(6)
+                            Component.onCompleted: build(6)
+                            Timer { id: rowTimer; interval: 4; repeat: true; onTriggered: tbl.build(6) }
                             width: gridW + 1
                             implicitWidth: width
                             implicitHeight: grid.height + 24
@@ -5500,12 +5968,11 @@ Rectangle {
                                 radius: 4
                                 color: "transparent"
                                 border.color: root.th.border
-                                clip: true
                                 Column {
                                     id: gridCol
                                     x: 0; y: 0
                                     Repeater {
-                                        model: tbl.nRows
+                                        model: rowSlots
                                         Row {
                                             id: tableRow
                                             required property int index

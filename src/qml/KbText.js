@@ -48,13 +48,46 @@ var KEYWORDS = {
         "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue",
         "struct", "union", "enum", "typedef", "const", "static", "extern", "sizeof", "goto",
         "auto", "bool", "true", "false", "class", "public", "private", "namespace", "template",
-        "typename", "virtual", "override", "new", "delete", "nullptr", "include"]
+        "typename", "virtual", "override", "new", "delete", "nullptr", "include"],
+    typescript: ["interface", "type", "enum", "implements", "public", "private", "protected",
+                 "readonly", "namespace", "declare", "abstract", "as", "string", "number",
+                 "boolean", "any", "void", "unknown", "never"],
+    protobuf: ["syntax", "package", "import", "option", "message", "enum", "service", "rpc",
+               "returns", "stream", "oneof", "map", "repeated", "optional", "required",
+               "reserved", "extend", "bytes", "string", "bool", "double", "float", "int32",
+               "int64", "uint32", "uint64", "sint32", "sint64", "fixed32", "fixed64",
+               "sfixed32", "sfixed64", "true", "false"],
+    nim: ["proc", "func", "method", "iterator", "template", "macro", "type", "object", "ref",
+          "ptr", "var", "let", "const", "if", "elif", "else", "case", "of", "for", "while",
+          "in", "notin", "and", "or", "not", "is", "return", "result", "discard", "break",
+          "continue", "yield", "import", "from", "include", "export", "try", "except",
+          "finally", "raise", "async", "await", "nil", "true", "false", "enum", "tuple", "seq",
+          "set", "array", "distinct", "block", "when", "echo"],
+    solidity: ["pragma", "contract", "interface", "library", "function", "modifier", "event",
+               "error", "struct", "enum", "mapping", "address", "bool", "string", "bytes",
+               "bytes32", "uint", "uint8", "uint64", "uint128", "uint256", "int", "int256",
+               "public", "private", "internal", "external", "view", "pure", "payable",
+               "memory", "storage", "calldata", "constant", "immutable", "returns", "return",
+               "if", "else", "for", "while", "emit", "require", "revert", "new", "delete",
+               "import", "is", "constructor", "indexed", "virtual", "override", "true", "false"],
+    json: ["true", "false", "null"],
+    yaml: ["true", "false", "null", "yes", "no"],
+    diff: []
+}
+KEYWORDS.typescript = KEYWORDS.javascript.concat(KEYWORDS.typescript)
+// Other names a block's language goes by.
+var LANGS = { js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", cpp: "c", "c++": "c",
+              h: "c", py: "python", rs: "rust", proto: "protobuf", proto3: "protobuf", yml: "yaml",
+              jsonrpc: "json", sol: "solidity", patch: "diff" }
+var HASH_COMMENTS = { python: true, nim: true, yaml: true }
+function langOf(lang) {
+    var l = (lang || "").toLowerCase()
+    return LANGS.hasOwnProperty(l) ? LANGS[l] : l
 }
 var KW_SETS = {}
 function keywordSet(lang) {
-    if (lang === "js") lang = "javascript"
-    if (lang === "cpp" || lang === "c++") lang = "c"
-    if (!KEYWORDS[lang])
+    lang = langOf(lang)
+    if (!KEYWORDS.hasOwnProperty(lang))
         return null
     if (!KW_SETS[lang]) {
         var s = {}
@@ -73,7 +106,7 @@ function isWordCode(u) {
 }
 function isWord(c) { return c !== "" && isWordCode(c.charCodeAt(0)) }
 
-// Token classes per character ("" / "kw" / "str" / "cmt" / "num"); lines lex
+// Token classes per character ("" / "kw" / "str" / "cmt" / "num", in a diff "add" / "del"); lines lex
 // independently, so a multi-line string degrades to per-line coloring.
 function lex(text, lang) {
     var kw = keywordSet(lang)
@@ -82,13 +115,25 @@ function lex(text, lang) {
     for (var z = 0; z < n; z++) out[z] = ""
     if (!kw)
         return out
-    var py = lang === "python"
+    lang = langOf(lang)
+    var hash = HASH_COMMENTS[lang] === true, slashes = !hash && lang !== "json"
     var i = 0
     var j, k
+    if (lang === "diff") {  // by how the line starts
+        while (i < n) {
+            j = text.indexOf("\n", i)
+            if (j < 0) j = n
+            var head = text.substring(i, Math.min(j, i + 3)), first = head.charAt(0)
+            var tok = head === "+++" || head === "---" || first === "@" ? "cmt" : first === "+" ? "add" : first === "-" ? "del" : ""
+            for (; i < j; i++) out[i] = tok
+            i++
+        }
+        return out
+    }
     while (i < n) {
         var u = text.charCodeAt(i)
         if (u === 10) { i++; continue }
-        if (py ? u === 35 : (u === 47 && i + 1 < n && text.charCodeAt(i + 1) === 47)) {  // # or //
+        if (hash ? u === 35 : slashes && u === 47 && i + 1 < n && text.charCodeAt(i + 1) === 47) {  // # or //
             while (i < n && text.charCodeAt(i) !== 10) out[i++] = "cmt"
             continue
         }
@@ -99,6 +144,12 @@ function lex(text, lang) {
                 if (v === u || v === 10) break
                 if (v === 92) j++  // backslash
                 j++
+            }
+            // A lone ' is an apostrophe or a Rust lifetime, not a string.
+            if (u === 39 && (j >= n || text.charCodeAt(j) !== 39
+                             || (lang === "rust" && j - i > 2 && text.charCodeAt(i + 1) !== 92))) {
+                i++
+                continue
             }
             j = Math.min(j + 1, n)
             for (; i < j; i++) out[i] = "str"
@@ -146,6 +197,8 @@ function css(st, ink) {
     else if (st.tok === "str") out.push("color:" + ink.str)
     else if (st.tok === "cmt") out.push("color:" + ink.cmt, "font-style:italic")
     else if (st.tok === "num") out.push("color:" + ink.num)
+    else if (st.tok === "add") out.push("color:" + ink.green)
+    else if (st.tok === "del") out.push("color:" + ink.red)
     if (m.bold) out.push("font-weight:bold")
     if (m.italic) out.push("font-style:italic")
     if (m.strike) out.push("text-decoration:line-through")
@@ -256,7 +309,7 @@ function html(spans, opt) {
 // so a keystroke or a restyle touches one line, not the whole panel (one
 // paragraph of <br>-joined lines cost ~10 ms per keystroke at 750 lines).
 // Lines lex independently (see lex), so a line's HTML depends only on its own
-// text and the marks over it: `memo` (key → html) carries the unchanged ones
+// text, the marks over it, the language and the theme, which its key names: `memo` (key → html) carries the unchanged ones
 // across renders. Returns {lines: [{text, key, html}], memo}, or null when
 // the panel needs whole-block rendering (concealed math, atoms, a dim prefix).
 function codeLines(spans, opt, memo) {
@@ -267,7 +320,8 @@ function codeLines(spans, opt, memo) {
     var next = {}
     var lines = []
     var segs = []      // the current line's {text, marks}
-    var keyParts = []
+    var look = opt.inkKey + "\u0002" + (opt.lang || "")
+    var keyParts = [look]
     function close() {
         var text = ""
         for (var i = 0; i < segs.length; i++) text += segs[i].text
@@ -280,7 +334,7 @@ function codeLines(spans, opt, memo) {
         next[key] = h
         lines.push({ text: text, key: key, html: h })
         segs = []
-        keyParts = []
+        keyParts = [look]
     }
     for (var s = 0; s < spans.length; s++) {
         var st = spans[s].text

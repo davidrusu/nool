@@ -25,6 +25,24 @@ images, tables, page links and comments, with live peers.
 
 Positions are UTF-16 code units end to end, the unit QML editors count in.
 
+## Keys on a Mac
+
+Emacs keys work in the page (`src/qml/Emacs.js`); Nool's own shortcuts are on Cmd.
+
+| | |
+|---|---|
+| Move | C-f C-b C-n C-p, C-a C-e, M-f M-b, M-m, M-{ M-}, M-< M->, C-v M-v, C-l, C-M-f C-M-b (brackets) |
+| Search the page | C-s C-r (Cmd+F), Return stays there, C-g goes back |
+| Region | C-Space, C-x C-x, C-x h, C-g |
+| Kill and yank | C-k, C-w, M-w, M-d, M-Backspace, C-y, M-y; the newest kill is the clipboard |
+| Edit | C-d, C-t, C-o, C-j, M-u M-l M-c, C-/ and C-x u undo, C-? redo |
+| Code | Return and } indent, Tab and Shift-Tab, M-; comments |
+
+A region stays inside one block.
+
+On the canvas C-f C-b C-n C-p (or the arrows) ring a card or board, C-a C-e and M-< M-> go to
+the ends, Return or C-m goes in and C-g out, C-v M-v scroll, C-l fits the board, C-s finds a page.
+
 ## Build
 
 ```sh

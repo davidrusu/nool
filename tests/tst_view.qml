@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../src/qml/Maps.js" as Maps
+import "../src/qml/Emacs.js" as Emacs
 Item {
     id: top
     width: 1100; height: 800
@@ -255,6 +256,68 @@ Item {
             verify(top.calls[0].indexOf('"pos":7') !== -1)
         }
 
+        // A long page is made a few blocks at a time, in order, and whatever needs a block
+        // that is not there yet gets it.
+        function test_3_a_long_page_opens_at_once() {
+            reset([top.leaf("1", "alpha")])
+            v().canvasOpen = false
+            var many = [], i
+            for (i = 0; i < 400; i++) many.push(top.leaf("c" + i + "e", "line " + i))
+            var t = Date.now()
+            backend.layout = many
+            var took = Date.now() - t
+            verify(v().unbuilt, "the rest is still to come")
+            verify(took < 150, "blocked for " + took + " ms")
+            tryVerify(function() { return !Maps.m.leafRegistry[top.oid("1")] }, 1000, "the page before is gone")
+            verify(v().unbuilt || Maps.m.leafRegistry[many[390].obj])
+            backend.focusBlock({ object: many[390].obj, caret: 2 })
+            tryVerify(function() { var l = Maps.m.leafRegistry[many[390].obj]; return l && l.editorFocused && l.caretPos() === 2 })
+            verify(!v().unbuilt)
+            // Changed while it is being made: ends as the last layout says.
+            reset([top.leaf("1", "alpha")])
+            backend.layout = many
+            verify(v().unbuilt)
+            var fewer = many.filter(function(n, k) { return k % 3 !== 0 })
+            fewer.splice(5, 0, top.leaf("77", "new"))
+            backend.layout = fewer
+            tryVerify(function() { return !v().unbuilt }, 5000)
+            var y = -1
+            for (i = 0; i < fewer.length; i++) {
+                var at = Maps.m.leafRegistry[fewer[i].obj].mapToItem(v(), 0, 0).y
+                verify(at > y, "block " + i + " in its place"); y = at
+            }
+            tryVerify(function() { return !Maps.m.leafRegistry[many[0].obj] })
+            reset([top.leaf("1", "alpha")])
+        }
+        // A table's rows: made a few at a time, all there in the end; a row more or less keeps
+        // the cells that stay.
+        function test_3_a_big_table_opens_at_once() {
+            function table(n) {
+                var rows = [], i, k
+                for (i = 0; i < n; i++) { rows.push([]); for (k = 0; k < 4; k++) rows[i].push({ obj: top.oid("e" + i + "e" + k), text: "r" + i + "c" + k, rev: 1 }) }
+                var l = top.leaf("5", "\uFFFC")
+                l.embeds = [{ kind: "table", index: 0, payload: top.gid("5"), rows: rows }]
+                return [top.leaf("1", "alpha"), l]
+            }
+            function cells() {
+                var out = []
+                ;(function w(it) { for (var i = 0; i < it.children.length; i++) { var c = it.children[i]; if (c.naturalH !== undefined && c.cell) out.push(c); w(c) } })(Maps.m.leafRegistry[top.oid("5")])
+                return out
+            }
+            v().canvasOpen = false
+            reset([top.leaf("1", "alpha")])
+            var t = Date.now()
+            backend.layout = table(80)
+            verify(Date.now() - t < 150, "blocked for " + (Date.now() - t) + " ms")
+            tryVerify(function() { return cells().length === 320 }, 5000)
+            compare(cells()[319].text, "r79c3")
+            var first = cells()[0]
+            backend.layout = table(81); tryVerify(function() { return cells().length === 324 })
+            compare(cells()[0], first); compare(cells()[323].text, "r80c3")
+            backend.layout = table(3); tryVerify(function() { return cells().length === 12 })
+            compare(cells()[0], first)
+            reset([top.leaf("1", "alpha")])
+        }
         function test_3_layout_change_cost() {
             var n = 300, a = []
             for (var i = 0; i < n; i++) a.push(top.leaf("" + (100 + i), "Paragraph " + i + " lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor."))
@@ -314,6 +377,91 @@ Item {
             verify(echo < 16 && peer < 16, "echo " + echo + " peer " + peer)
         }
 
+
+        // Code keeps no ink of the theme it was first drawn in, and languages go by any name.
+        function test_5_code_follows_the_theme() {
+            function code(s, lang, text) {
+                var l = top.leaf(s, text); l.kind = "lang:" + lang
+                l.spans = [{ text: text, marks: [{ kind: "codeblock" }], start: 0, end: text.length }]
+                return l
+            }
+            var was = v().light
+            v().light = true
+            reset([code("r", "rust", "fn f<'a>(x: &'a str) {} // note\nplain"), code("p", "Proto", "message A {\n}"),
+                   code("d", "diff", "-old\n+new"), code("n", "", "just text")])
+            wait(50)
+            function inks(s) {
+                var ed = top.editorOf(Maps.m.leafRegistry[top.oid(s)])
+                return ed.getFormattedText(0, ed.length)
+            }
+            function check(on, off) {
+                var want = { r: ["kw", "cmt", "codeBlockInk"], p: ["kw", "codeBlockInk"], d: ["red", "green"], n: ["codeBlockInk"] }
+                for (var s in want)
+                    want[s].forEach(function(k) {
+                        tryVerify(function() { return inks(s).indexOf(on[k]) !== -1 && inks(s).indexOf(off[k]) === -1 }, 1000, s + " " + k)
+                    })
+                compare(inks("r").indexOf(on.str), -1, "a lifetime is not a string")
+            }
+            check(v().themeLight, v().themeDark)
+            v().light = false
+            check(v().themeDark, v().themeLight)
+            v().light = true
+            check(v().themeLight, v().themeDark)
+            v().light = was
+        }
+
+        // ── Emacs keys ── "|" marks the caret, or the two ends of the selection.
+        function at(s) { var p = s.split("|"); return { t: p.join(""), a: p[0].length, b: p[0].length + (p.length > 2 ? p[1].length : 0) } }
+        function after(t, e) { return e ? t.substring(0, e.pos) + e.inserted + t.substring(e.pos + e.removed) : t }
+        function shown(t, e) { var r = after(t, e); return e && e.caret !== undefined ? r.substring(0, e.caret) + "|" + r.substring(e.caret) : r }
+        function test_6_emacs_edits_data() {
+            return [
+                { tag: "return keeps the indent", f: "newline", lang: "rust", from: "  a|", to: "  a\n  |" },
+                { tag: "return goes deeper", f: "newline", lang: "rust", from: "fn f() {|", to: "fn f() {\n    |" },
+                { tag: "return opens a pair", f: "newline", lang: "js", from: "  f({|})", to: "  f({\n    |\n  })" },
+                { tag: "return after a colon", f: "newline", lang: "python", from: "if x:|", to: "if x:\n    |" },
+                { tag: "a colon is nothing in rust", f: "newline", lang: "rust", from: "x:|", to: "x:\n|" },
+                { tag: "return over a selection", f: "newline", lang: "rust", from: "a|bc|d", to: "a\n|d" },
+                { tag: "tab indents the line", f: "tab", lang: "rust", from: "|x", to: "    |x" },
+                { tag: "tab as the code does", f: "tab", lang: "rust", from: "a {\n  b\n}\n|x", to: "a {\n  b\n}\n  |x" },
+                { tag: "tab to the next stop", f: "tab", lang: "rust", from: "ab|c", to: "ab  |c" },
+                { tag: "tab over lines", f: "tab", lang: "rust", from: "|a\n\nb|", to: "    a\n\n    b" },
+                { tag: "shift-tab", f: "back", lang: "rust", from: "      a|", to: "  a|" },
+                { tag: "shift-tab at the edge", f: "back", lang: "rust", from: "a|", to: "a" },
+                { tag: "comment", f: "comment", lang: "rust", from: "|  a\n\n    b|", to: "  // a\n\n  //   b" },
+                { tag: "uncomment", f: "comment", lang: "rust", from: "|  // a\n\n  //   b|", to: "  a\n\n    b" },
+                { tag: "comment in python", f: "comment", lang: "python", from: "a|", to: "# a|" },
+                { tag: "json has none", f: "comment", lang: "json", from: "a|", to: "a" },
+                { tag: "transpose", f: "transpose", from: "ab|c", to: "acb|" },
+                { tag: "transpose at the end", f: "transpose", from: "ab|", to: "ba|" },
+                { tag: "transpose at the start", f: "transpose", from: "|ab", to: "ab" }
+            ]
+        }
+        function test_6_emacs_edits(d) {
+            var c = at(d.from), e = d.f === "newline" ? Emacs.newline(c.t, c.a, c.b, d.lang === "js" ? "javascript" : d.lang)
+                : d.f === "tab" || d.f === "back" ? Emacs.tab(c.t, c.a, c.b, d.f === "back", d.lang)
+                : d.f === "comment" ? Emacs.comment(c.t, c.a, c.b, d.lang) : Emacs.transpose(c.t, c.a)
+            compare(shown(c.t, e), d.to)
+        }
+        function test_6_emacs_moves() {
+            var t = "one, two_x\n  née 😀 z"
+            compare(Emacs.wordRight(t, 0), 3); compare(Emacs.wordRight(t, 3), 8)
+            compare(Emacs.wordLeft(t, 8), 5); compare(Emacs.wordLeft(t, 0), 0)
+            compare(Emacs.wordRight("née x", 0), 3)
+            var em = t.indexOf("😀"); compare(Emacs.right(t, em), em + 2); compare(Emacs.left(t, em + 2), em)
+            compare(Emacs.lineStart(t, 14), 11); compare(Emacs.lineEnd(t, 0), 10); compare(Emacs.indentStart(t, 15), 13)
+            compare(Emacs.killLineEnd(t, 0), 10); compare(Emacs.killLineEnd(t, 10), 11)
+            compare(Emacs.bracket("f(a[1], b) c", 1, 1), 10); compare(Emacs.bracket("f(a[1], b) c", 10, -1), 1)
+            compare(Emacs.bracket("(a", 0, 1), 0); compare(Emacs.bracket("a)", 1, 1), 1)
+            compare(Emacs.blankLine("a\nb\n\nc", 0, 1), 4); compare(Emacs.blankLine("a\n\nb\nc", 6, -1), 2)
+            compare(after("  }", Emacs.closer("    ", 4, "}", "rust")), "}")
+            compare(Emacs.closer("  a", 3, "}", "rust"), null)
+            compare(Emacs.find(["abc", "xAb"], "ab", { i: 0, pos: 1 }, 1), { i: 1, pos: 1 })
+            compare(Emacs.find(["abc", "xAb"], "ab", { i: 1, pos: 2 }, 1), { i: 0, pos: 0 })
+            compare(Emacs.find(["abc", "xAb"], "ab", { i: 0, pos: -1 }, -1), { i: 1, pos: 1 })
+            compare(Emacs.find(["abc", "xAb"], "Ab", { i: 0, pos: 0 }, 1), { i: 1, pos: 1 })
+            compare(Emacs.find(["abc"], "q", { i: 0, pos: 0 }, 1), null)
+        }
 
         function test_4_surrogates() {
             reset([top.leaf("1", "a😀b")])
