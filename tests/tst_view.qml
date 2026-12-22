@@ -47,6 +47,8 @@ Item {
         property var list: ({ me: "aa".repeat(32), guarded: false, role: "", members: [] })
         function people(a) { return { result: list } }
         function guard_space(a) { return rec("guard_space", a) }
+        function connect_chain(a) { return rec("connect_chain", a) }
+        function join_space(a) { return rec("join_space", a) }
         function set_member(a) { return rec("set_member", a) }
         function remove_member(a) { return rec("remove_member", a) }
         function page_changes(a) { rec("page_changes", a); return { result: { changes: changes } } }
@@ -155,6 +157,73 @@ Item {
             panel.close()
             tryCompare(panel, "visible", false)
             backend.list = { me: me, guarded: false, role: "", members: [] }
+            top.calls = []
+        }
+
+        function test_a_list_goes_to_the_chain_and_invites_follow() {
+            reset([top.leaf("1", "alpha")])
+            var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), mine = "ab".repeat(32), channel = "cd".repeat(32)
+            var all = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n && it.visible }) }
+            var list = function(more) {
+                var l = { me: me, my_chain: mine, guarded: true, role: "admin",
+                          members: [{ key: me, name: "ann", role: "admin" }] }
+                for (var k in more) l[k] = more[k]
+                return l
+            }
+            var chain = function(more) {
+                var c = { channel: channel, waiting: 0, settled: true, problem: "", refused: "" }
+                for (var k in more) c[k] = more[k]
+                return { chain: c }
+            }
+            backend.list = list({})
+            panel.ask()
+            tryCompare(panel, "opened", true)
+            tryVerify(function() { return all("toChain") })
+            wait(50)
+            top.calls = []
+            // It costs something, so it is asked twice, and the first click does nothing yet.
+            mouseClick(all("toChain"))
+            tryVerify(function() { return all("listNote").text.indexOf("small fee") > 0 })
+            var sent = function() { return top.calls.filter(function(c) { return /^guard_space /.test(c) }) }
+            compare(sent(), [])
+            wait(450)
+            mouseClick(all("toChain"))
+            tryVerify(function() { return sent().length > 0 })
+            compare(sent(), ['guard_space {"guarded":true,"shared":true}'])
+
+            // On its way: said, and no invite yet, for the channel might still change.
+            backend.list = list(chain({ waiting: 1, settled: false, problem: "no answer from the blockchain node" }))
+            panel.read()
+            tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("no answer") > 0 })
+            verify(!all("copyInvite") && !all("guardButton") && !all("toChain"))
+            backend.list = list(chain({}))
+            tryVerify(function() { return all("copyInvite") }, 4000, "the page follows by itself")
+            verify(!all("chainNote"))
+            compare(panel.invite, "nool:" + panel.space + "#" + channel)
+            backend.list = list(chain({ refused: "this key is not an admin of the space" }))
+            panel.read()
+            tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("did not go through") > 0 })
+
+            // A whole key carries both halves.
+            top.calls = []
+            all("newKey").text = "bb".repeat(32) + "bc".repeat(32); all("newName").text = "bob"; panel.add()
+            tryVerify(function() { return top.calls.indexOf('set_member {"member":{"key":"' + "bb".repeat(32) + '","name":"bob","role":"editor","chain":"' + "bc".repeat(32) + '"}}') >= 0 })
+            panel.close()
+            tryCompare(panel, "visible", false)
+            backend.list = { me: me, guarded: false, role: "", members: [] }
+
+            // The invite, pasted where a name goes.
+            var field = findChild(view.item, "spaceField"), landing = field
+            while (landing && landing.spaceValid === undefined) landing = landing.parent
+            field.text = " nool:book-club#" + channel + " "
+            verify(landing.spaceValid)
+            compare(landing.spaceText, "book-club")
+            top.calls = []
+            landing.join(landing.spaceText, landing.invite[2])
+            tryVerify(function() { return top.calls.indexOf('join_space {"space":"book-club","channel":"' + channel + '"}') >= 0 })
+            field.text = "nool:book-club#12"
+            verify(!landing.spaceValid)
+            field.text = ""
             top.calls = []
         }
 

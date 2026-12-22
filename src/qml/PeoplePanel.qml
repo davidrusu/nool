@@ -21,10 +21,14 @@ Popup {
     property string role: ""
     property var members: []
     readonly property bool admin: role === "admin"
+    // The other half of one's key, and where the list stands, when it is on the chain.
+    property string myChain: ""
+    property var chain: null
+    readonly property string invite: chain && chain.settled ? "nool:" + space + "#" + chain.channel : ""
     property bool known: false
     property string problem: ""
     property int asked: 0
-    // What the next click does, asked for once already: "open", or "remove" or "admin" and a
+    // What the next click does, asked for once already: "open", "share", or "remove" or "admin" and a
     // member's key. A double-click is one asking, not an answer.
     property string sure: ""
     property real askedAt: 0
@@ -54,6 +58,7 @@ Popup {
         keyField.text = ""
         nameField.text = ""
         copied.stop()
+        invited.stop()
         open()
         read()
     }
@@ -64,7 +69,10 @@ Popup {
             pp.me = r.me
             pp.guarded = r.guarded
             pp.role = r.role
-            pp.members = r.members || []
+            // The same list again leaves the rows, and what is being asked on one, alone.
+            if (JSON.stringify(r.members || []) !== JSON.stringify(pp.members)) pp.members = r.members || []
+            pp.myChain = r.my_chain || ""
+            pp.chain = r.chain || null
             pp.known = true
         }, function(e) { if (mine === pp.asked) pp.problem = said(e) })
     }
@@ -78,17 +86,31 @@ Popup {
     // The key someone pasted, or "" for anything else.
     function keyIn(text) {
         var k = text.replace(/\s/g, "").toLowerCase()
-        return /^[0-9a-f]{64}$/.test(k) ? k : ""
+        return /^([0-9a-f]{64}){1,2}$/.test(k) ? k : ""
     }
     function add() {
-        var key = keyIn(keyField.text), name = nameField.text.trim()
+        var both = keyIn(keyField.text), key = both.slice(0, 64), name = nameField.text.trim()
         if (key === "") { problem = "That is not a key. Ask them to copy theirs from their own People page."; return }
         if (name === "") { problem = "Give them a name, so the list can be read."; nameField.forceActiveFocus(); return }
         for (var i = 0; i < members.length; i++)
             if (members[i].key === key) { problem = "That key is on the list already, as " + (members[i].name || "someone without a name") + "."; return }
-        act("set_member", { member: { key: key, name: name, role: "editor" } },
+        var member = { key: key, name: name, role: "editor" }
+        if (both.length > 64) member.chain = both.slice(64)
+        act("set_member", { member: member },
             function() { keyField.text = ""; nameField.text = ""; keyField.forceActiveFocus() })
     }
+    // What the chain has to say, in words: "" when all is as it should be.
+    function chainNote() {
+        if (!chain) return ""
+        if (chain.refused !== "") return "The last change did not go through: " + chain.refused + "."
+        if (!chain.settled && chain.problem !== "") return (admin ? "The list is not shared yet: " : "The list cannot be read yet: ") + chain.problem + "."
+        var why = chain.problem !== "" ? " Waiting: " + chain.problem + "." : ""
+        if (!chain.settled && admin) return "The list is on its way to the blockchain, which takes some minutes. You can invite people once it is there."
+        if (!chain.settled) return "Reading the list from the blockchain."
+        if (chain.waiting > 0) return (chain.waiting === 1 ? "One change is" : chain.waiting + " changes are") + " on the way to everyone else." + why
+        return why.trim()
+    }
+    Timer { interval: 2000; repeat: true; running: pp.opened && pp.chain !== null; onTriggered: pp.read() }
     function brief(key) { return key.slice(0, 8) + "…" + key.slice(-8) }
 
     component Quiet: Text {
@@ -123,7 +145,8 @@ Popup {
         font.family: pp.proseFont; font.pixelSize: 13
         leftPadding: 10
         background: Rectangle { color: "transparent"; radius: 8; border.color: f.activeFocus ? pp.th.dim : pp.th.border }
-        onAccepted: pp.add()
+        property var enter: pp.add
+        onAccepted: enter()
     }
 
     contentItem: Item {
@@ -167,7 +190,7 @@ Popup {
                     objectName: "copyKey"
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                     text: copied.running ? "Copied" : "Copy"
-                    onClicked: { pp.copy(pp.me); copied.restart() }
+                    onClicked: { pp.copy(pp.me + pp.myChain); copied.restart() }
                     Timer { id: copied; interval: 1600 }
                 }
             }
@@ -272,22 +295,48 @@ Popup {
                 text: pp.problem
             }
 
+            Quiet {
+                objectName: "chainNote"
+                visible: text !== ""
+                width: parent.width
+                text: pp.chainNote()
+            }
+
             Row {
-                visible: pp.known && (!pp.guarded || pp.admin)
+                visible: pp.invite !== "" || pp.known && (!pp.guarded || pp.admin) && !pp.chain
                 spacing: 8
                 Act {
+                    objectName: "copyInvite"
+                    visible: pp.invite !== ""
+                    strong: true
+                    text: invited.running ? "Copied" : "Copy invite"
+                    onClicked: { pp.copy(pp.invite); invited.restart() }
+                    Timer { id: invited; interval: 1600 }
+                }
+                Act {
+                    objectName: "toChain"
+                    visible: pp.guarded && pp.admin && !pp.chain && pp.myChain !== "" && pp.sure !== "open"
+                    strong: pp.sure === "share"
+                    text: pp.sure === "share" ? "Yes, share it" : "Share this list"
+                    onClicked: pp.confirm("share", "guard_space", { guarded: true, shared: true })
+                }
+                Act {
                     objectName: "guardButton"
+                    visible: !pp.chain && pp.sure !== "share"
                     strong: !pp.guarded || pp.sure === "open"
                     text: !pp.guarded ? "Choose who can edit" : pp.sure === "open" ? "Yes, let anyone edit" : "Let anyone edit"
                     onClicked: !pp.guarded ? pp.act("guard_space", { guarded: true })
                                            : pp.confirm("open", "guard_space", { guarded: false })
                 }
-                Act { visible: pp.sure === "open"; text: "Cancel"; onClicked: pp.sure = "" }
+                Act { visible: pp.sure === "open" || pp.sure === "share"; text: "Cancel"; onClicked: pp.sure = "" }
             }
             Quiet {
-                visible: pp.known && pp.guarded
+                visible: pp.known && pp.guarded && !pp.chain
+                objectName: "listNote"
                 width: parent.width
-                text: "For now this list is kept on this computer only. Everyone else in the space needs the same one on theirs."
+                text: pp.sure === "share" ? "It goes on the Logos blockchain, where everyone you invite reads the same list. Sharing it, and each change after, costs a small fee from the wallet of the Logos node in Basecamp."
+                    : pp.admin && pp.myChain !== "" ? "This list is kept on this computer only. Share it, and everyone you invite goes by it."
+                    : "This list is kept on this computer only."
             }
         }
     }

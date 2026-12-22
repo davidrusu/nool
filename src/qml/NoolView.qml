@@ -461,7 +461,10 @@ Rectangle {
         function announcePresence(page, block, caret) {
             direct("announce_presence", { page: page, block: block, caret: caret })
         }
-        function joinSpace(space) { titleField.commit(); call("join_space", { space: space }) }
+        function joinSpace(space, channel) {
+            titleField.commit()
+            call("join_space", channel ? { space: space, channel: channel } : { space: space })
+        }
         function leaveSpace() { titleField.commit(); call("leave_space", {}) }
         function setOffline(off) { call("set_offline", { offline: off }) }
         // A title still being typed belongs to the page it was typed on.
@@ -2831,12 +2834,14 @@ Rectangle {
                                           || root.hubStatus === "offline"
                                           || (wakeTimer.slow && d.ready
                                               && root.hubStatus === "initialising")
-            readonly property string spaceText: spaceField.text.trim()
+            // An invite (People page) is a name and the channel its editor list is in.
+            readonly property var invite: /^nool:([A-Za-z0-9._-]{1,64})#([0-9a-f]{64})$/.exec(spaceField.text.trim())
+            readonly property string spaceText: invite ? invite[1] : spaceField.text.trim()
             readonly property bool spaceValid: /^[A-Za-z0-9._-]{1,64}$/.test(spaceText)
-            function join(space) {
+            function join(space, channel) {
                 if (!d.ready) return
                 root.justJoined = true
-                hub.joinSpace(space)
+                hub.joinSpace(space, channel)
             }
             // The rings swing into place and the full stop lands each time
             // the landing appears.
@@ -2896,6 +2901,7 @@ Rectangle {
                     Layout.topMargin: 6
                     text: landingPage.spaceText !== "" && !landingPage.spaceValid
                           ? "letters, numbers, dots and dashes only"
+                          : landingPage.invite ? "an invite to " + landingPage.spaceText + ", whose admins choose who can edit."
                           : "anyone who joins the same name shares these notes."
                     color: landingPage.spaceText !== "" && !landingPage.spaceValid
                            ? root.th.amber : root.th.dim
@@ -2979,7 +2985,7 @@ Rectangle {
                     implicitHeight: 36
                     text: landingPage.recentSpaces.indexOf(landingPage.spaceText) >= 0 ? "open" : "join"
                     enabled: landingPage.ready && landingPage.spaceValid
-                    onClicked: landingPage.join(landingPage.spaceText)
+                    onClicked: landingPage.join(landingPage.spaceText, landingPage.invite ? landingPage.invite[2] : "")
                     font.family: root.proseFont
                     font.pixelSize: 14
                     font.weight: Font.DemiBold

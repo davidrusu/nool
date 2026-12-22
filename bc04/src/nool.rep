@@ -60,6 +60,7 @@ class Nool
     SLOT(QVariant canvas_delete(QVariantMap args))
     SLOT(QVariant board_log(QVariantMap args))
     SLOT(QVariant people(QVariantMap args))
+    SLOT(QVariant connect_chain(QVariantMap args))
     SLOT(QVariant guard_space(QVariantMap args))
     SLOT(QVariant set_member(QVariantMap args))
     SLOT(QVariant remove_member(QVariantMap args))

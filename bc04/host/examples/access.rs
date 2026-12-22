@@ -2,7 +2,10 @@
 //! list. A reader follows and changes nothing; made an editor it can; taken off the list again,
 //! its edits are refused by the other even though its own hub still lets it make them.
 //!
-//! cargo run --example access -- <nool_lcn_hub.dylib> <nool_lcn_ui.dylib> <empty dir>
+//! cargo run --example access -- <nool_lcn_hub.dylib> <nool_lcn_ui.dylib> <empty dir> [chain library]
+//!
+//! With the chain library, and NODE and FUNDS set (a local chain's node and a wallet key of it),
+//! a second space's list goes on the chain, and the two learn of every change from there.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -97,6 +100,68 @@ fn hub(host: &Host, method: &str, fields: &[(&str, Value)]) -> Value {
     v
 }
 
+fn on_the_chain<'a>(host: &dyn Fn(usize) -> &'a Host) {
+    let of = |v: &Value, k: &str| get(v, k).and_then(text).unwrap();
+    let people = |who: usize| call(host(who), "people", &[]);
+    let wait = |who: usize, what: &str, want: &dyn Fn(&Value) -> bool| {
+        let t0 = Instant::now();
+        loop {
+            let p = people(who);
+            if want(&p) {
+                println!("{what}: ok, after {:.1?}", t0.elapsed());
+                return p;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(120), "{what}: {p:?}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let read_only = |who: usize| get(&call(host(who), "get_view_state", &[]), "read_only") == Some(&Value::Bool(true));
+    let turns = |who: usize, what: &str, want: bool| {
+        let t0 = Instant::now();
+        while read_only(who) != want {
+            assert!(t0.elapsed() < Duration::from_secs(60), "{what}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        println!("{what}: ok, after {:.1?}", t0.elapsed());
+    };
+    let node = Value::text(&std::env::var("NODE").expect("NODE"));
+    let funds = Value::text(&std::env::var("FUNDS").expect("FUNDS"));
+    call(host(1), "connect_chain", &[("node", node.clone()), ("funds", funds)]);
+    call(host(2), "connect_chain", &[("node", node)]);
+    call(host(1), "join_space", &[("space", Value::text("onchain"))]);
+    call(host(1), "guard_space", &[("guarded", Value::Bool(true)), ("shared", Value::Bool(true))]);
+    assert!(!read_only(1), "it is in force here at once");
+    let settled = |p: &Value| get(p, "chain").and_then(|c| get(c, "settled")) == Some(&Value::Bool(true));
+    let p = wait(1, "a list is on the chain", &settled);
+    let channel = get(get(&p, "chain").unwrap(), "channel").unwrap().clone();
+
+    call(host(2), "join_space", &[("space", Value::text("onchain")), ("channel", channel)]);
+    let count = |p: &Value| matches!(get(p, "members"), Some(Value::Array(m)) if m.len() == 1);
+    let p2 = wait(2, "someone invited reads it", &count);
+    assert!(read_only(2) && of(&p2, "role").is_empty());
+
+    let map = |f: &[(&str, Value)]| Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect());
+    let second = [("key", Value::text(&of(&p2, "me"))), ("chain", Value::text(&of(&p2, "my_chain"))),
+                  ("name", Value::text("bob")), ("role", Value::text("editor"))];
+    call(host(1), "set_member", &[("member", map(&second))]);
+    turns(2, "added by the first, the second may edit", false);
+    let role = of(&people(2), "role");
+    assert_eq!(role, "editor");
+    call(host(2), "new_page", &[]);
+    let pages = |who: usize| match get(&call(host(who), "pages_snapshot", &[]), "rows") {
+        Some(Value::Array(r)) => r.len(),
+        r => panic!("{r:?}"),
+    };
+    let (t0, want) = (Instant::now(), pages(2));
+    while pages(1) != want {
+        assert!(t0.elapsed() < Duration::from_secs(20), "{} pages, not {want}", pages(1));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("and what it writes arrives: ok, after {:.1?}", t0.elapsed());
+    call(host(1), "remove_member", &[("key", Value::text(&of(&p2, "me")))]);
+    turns(2, "removed, it may not", true);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let dir = std::path::Path::new(&args[3]);
@@ -123,6 +188,12 @@ fn main() {
         }
     });
     let host = |who: usize| unsafe { &*(hosts[who - 1] as *const Host) };
+    if let Some(library) = args.get(4) {
+        // Before the view is up, as the plugin does.
+        for who in 1..=2 {
+            call(host(who), "connect_chain", &[("library", Value::text(library))]);
+        }
+    }
     for who in 1..=2 {
         call(host(who), "start", &[]);
         call(host(who), "join_space", &[("space", Value::text("access"))]);
@@ -250,6 +321,10 @@ fn main() {
     let refused = get(&health, "status").and_then(|s| get(s, "refused_frames")).cloned();
     assert!(matches!(refused, Some(Value::Uint(n)) if n > 0), "refused_frames: {refused:?}");
     println!("a removed editor's edits stay out: ok ({refused:?} refused)");
+
+    if args.len() > 4 {
+        on_the_chain(&host);
+    }
 
     for h in hosts {
         unsafe { drop(Box::from_raw(h as *mut Host)) };

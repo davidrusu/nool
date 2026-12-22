@@ -424,11 +424,15 @@ public:
         return run<ui::Join_space_response>([&](Err& e) {
             const std::string space(trim(r.space));
             if (space.empty()) return fail(e, "invalid-argument", "a space id is required");
-            if (space == space_) return true;  // already here: keep the open page
+            if (space == space_ && !r.channel) return true;  // already here: keep the open page
             auto c = hub_locked(e);
             if (!c) return false;
             hw::Join_space_request q;
             q.space = space;
+            if (r.channel) {
+                q.channel = parse_id(*r.channel);
+                if (!q.channel) return fail(e, "invalid-argument", "this invite is damaged: ask for it again");
+            }
             if (!ok_of(c->join_space(q), e)) return false;
             close_page_locked();
             set_space_locked(space);
@@ -778,6 +782,16 @@ public:
             auto ok = ok_of(c->space_access(q), e);
             if (!ok) return false;
             out.me = hex(me.value().key);
+            if (me.value().chain) out.my_chain = hex(*me.value().chain);
+            if (ok->chain) {
+                ui::Space_chain u;
+                u.channel = hex(ok->chain->channel);
+                u.waiting = ok->chain->waiting;
+                u.settled = ok->chain->settled;
+                u.problem = ok->chain->problem.value_or("");
+                u.refused = ok->chain->refused.value_or("");
+                out.chain = std::move(u);
+            }
             out.guarded = ok->members.has_value();
             if (ok->role) out.role = role_name(*ok->role);
             if (!ok->members) return true;
@@ -786,9 +800,22 @@ public:
                 u.key = hex(m.key);
                 u.name = m.name;
                 u.role = role_name(m.role);
+                if (m.chain) u.chain = hex(*m.chain);
                 out.members.push_back(std::move(u));
             }
             return true;
+        });
+    }
+
+    Result<ui::Connect_chain_response> connect_chain(Invocation&, const ui::Connect_chain_request& r) override {
+        return run<ui::Connect_chain_response>([&](Err& e) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Chain_start_request q;
+            q.library = r.library;
+            q.node = r.node;
+            q.funds = r.funds;
+            return ok_of(c->chain_start(q), e).has_value();
         });
     }
 
@@ -797,6 +824,7 @@ public:
             hw::Space_guard_request q;
             q.space = space_;
             q.guarded = r.guarded;
+            q.shared = r.shared;
             if (!handle_.empty()) q.name = handle_;
             return ok_of(c.space_guard(q), e).has_value();
         });
@@ -811,6 +839,10 @@ public:
             q.space = space_;
             q.member.key = *key;
             q.member.name = r.member.name;
+            if (r.member.chain) {
+                q.member.chain = parse_id(*r.member.chain);
+                if (!q.member.chain) return fail(e, "invalid-argument", "not a key");
+            }
             q.member.role = r.member.role == "admin" ? hw::Role::Admin : hw::Role::Editor;
             return ok_of(c.space_member_set(q), e).has_value();
         });

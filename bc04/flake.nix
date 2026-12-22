@@ -8,6 +8,8 @@
     delivery_module.url = "github:logos-co/logos-delivery-module/v0.4.2";
     # Likewise storage_module (full-size pictures): the version Basecamp 0.4.2 bundles.
     storage_module.url = "github:logos-co/logos-storage-module/v3.1.1";
+    # And blockchain_module, for its contract only: Nool runs without it, and does not bundle it.
+    blockchain_module.url = "github:logos-blockchain/logos-blockchain-module/0.4.3";
 
     # Nool itself: the view (src/qml, src/icons) and the logos-core-nim nool_backend, from
     # this same repository (always the commit being built).
@@ -17,6 +19,9 @@
     # the whole directory, rust-lib/target included, into the store on every build. git+file
     # takes tracked files only (uncommitted edits included; `git add` new files).
     hub.url = "github:davidrusu/nool-module";
+    # The library the hub reads and keeps editor lists on the chain with (hashseq, basecamp/chain).
+    # Dev loop: `--override-input chain "git+file://$HOME/src/hashseq?dir=basecamp/chain"`.
+    chain.url = "github:davidrusu/nool-module?dir=chain";
 
     # nool-host is Rust 2024; the builder's nixpkgs may predate it.
     nixpkgs-rust.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -27,6 +32,7 @@
       logos-module-builder,
       nool,
       hub,
+      chain,
       nixpkgs-rust,
       ...
     }:
@@ -78,6 +84,7 @@
           noolHost = noolHostFor system;
           hubLib = hub.packages.${system}.default;
           uiLib = nool.packages.${system}.default;
+          chainLib = chain.packages.${system}.default;
           ext = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
         in
         logos-module-builder.lib.mkLogosQmlModule {
@@ -92,7 +99,7 @@
             export NOOL_HOST_DIR=${noolHost}
           '';
           # Nool's two logos-core-nim modules, beside the plugin; nool-host dlopens them as
-          # nool_lcn_{hub,ui}${ext} (nool_backend.cpp, NOOL_LIB_SUFFIX).
+          # nool_lcn_{hub,ui}${ext} (nool_backend.cpp, NOOL_LIB_SUFFIX), and the hub nool_lcn_chain.
           postInstall = ''
             # The backend's lib output only (the builder runs this hook for its other outputs too).
             if [ -n "$(find $out/lib -maxdepth 1 -name '*_plugin${ext}' 2>/dev/null)" ]; then
@@ -104,12 +111,13 @@
             fi
             install -m 0644 ${hubLib}/lib/libnool_module${ext} $out/lib/nool_lcn_hub${ext}
             install -m 0644 ${uiLib}/lib/libnool_backend${ext} $out/lib/nool_lcn_ui${ext}
+            install -m 0644 ${chainLib}/lib/libnool_chain${ext} $out/lib/nool_lcn_chain${ext}
           ''
           + (
             if pkgs.stdenv.isDarwin then
               # They may name nothing from the Nix store (a portable package has no store).
               ''
-                for f in $out/lib/nool_lcn_hub.dylib $out/lib/nool_lcn_ui.dylib; do
+                for f in $out/lib/nool_lcn_{hub,ui,chain}.dylib; do
                   chmod u+w "$f"
                   install_name_tool -id "@rpath/$(basename "$f")" "$f"
                   for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/' || true); do
@@ -126,7 +134,7 @@
               # On Linux the lgx bundler (nix-bundle-dir) rewrites every payload library's
               # rpath and copies in what it needs, as it does for the plugin.
               ''
-                for f in $out/lib/nool_lcn_hub.so $out/lib/nool_lcn_ui.so; do
+                for f in $out/lib/nool_lcn_{hub,ui,chain}.so; do
                   chmod u+w "$f"
                   patchelf --set-soname "$(basename "$f")" "$f"
                 done

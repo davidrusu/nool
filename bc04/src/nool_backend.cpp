@@ -1,5 +1,7 @@
 #include "nool_backend.h"
 
+#include "logos_protocol.h"
+#include "logos_qt_lp_bridge.h"
 #include "logos_sdk.h"
 #include "nool_host.h"
 
@@ -9,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLibrary>
 #include <QMetaObject>
 #include <QPointer>
 #include <QTimer>
@@ -192,6 +195,35 @@ QString besidePlugin(const std::string& modulePath, const char* name)
     return dir.absoluteFilePath(QString::fromLatin1(name));
 }
 
+// This plugin's functions for calling other modules, lent to the chain library, which has none
+// (nool_chain_protocol, hashseq basecamp/chain/src/protocol.rs: the same functions in the same
+// order).
+void lendProtocol(const QString& library, const QString& origin)
+{
+    struct Table {
+        decltype(&lp_protocol_version) version = &lp_protocol_version;
+        decltype(&lp_protocol_abi_major) abiMajor = &lp_protocol_abi_major;
+        decltype(&lp_string_free) stringFree = &lp_string_free;
+        decltype(&lp_grant_host_services) grantHostServices = &lp_grant_host_services;
+        decltype(&lp_client_create) clientCreate = &lp_client_create;
+        decltype(&lp_client_destroy) clientDestroy = &lp_client_destroy;
+        decltype(&lp_invoke) invoke = &lp_invoke;
+        decltype(&lp_invoke_async) invokeAsync = &lp_invoke_async;
+        decltype(&lp_token_save) tokenSave = &lp_token_save;
+        decltype(&lp_subscribe) subscribe = &lp_subscribe;
+        decltype(&lp_unsubscribe) unsubscribe = &lp_unsubscribe;
+        decltype(&lp_client_set_subscription_status_cb) setStatusCb = &lp_client_set_subscription_status_cb;
+        decltype(&lp_client_set_subscription_options) setOptions = &lp_client_set_subscription_options;
+        decltype(&lp_client_subscription_generation) generation = &lp_client_subscription_generation;
+        decltype(&lp_client_rearm_subscriptions) rearm = &lp_client_rearm_subscriptions;
+    };
+    static const Table table;
+    using Lend = void (*)(const char*, const Table*);
+    // Never unloaded: the hub opens the same file, and finds it lent already.
+    if (auto lend = reinterpret_cast<Lend>(QLibrary::resolve(library, "nool_chain_protocol")))
+        lend(origin.toUtf8().constData(), &table);
+}
+
 }  // namespace
 
 // -- the pages model ------------------------------------------------------------------------------
@@ -335,6 +367,15 @@ void NoolBackend::onContextReady()
         return;
     }
     host_ = h;
+    // Reading and keeping editor lists on the chain. Without the library Nool does all the rest.
+    const QString chain = besidePlugin(modulePath(), "nool_lcn_chain" NOOL_LIB_SUFFIX);
+    if (QFile::exists(chain)) {
+        LogosAPI* api = modules().api;
+        // The host's token, for the calls the library makes, comes with a client of our own.
+        logos::qt::LpBridge::forTarget(api, QStringLiteral("blockchain_module"))->client();
+        lendProtocol(chain, api->moduleName());
+        call("connect_chain", {{QStringLiteral("library"), chain}});
+    }
     hydrate();
     openPictures(state);
     setHostReady(true);

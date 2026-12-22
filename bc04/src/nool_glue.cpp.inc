@@ -23,6 +23,7 @@ QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward("canvas_tid
 QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward("canvas_delete", args); }
 QVariant NoolBackend::board_log(QVariantMap args) { return forward("board_log", args); }
 QVariant NoolBackend::people(QVariantMap args) { return forward("people", args); }
+QVariant NoolBackend::connect_chain(QVariantMap args) { return forward("connect_chain", args); }
 QVariant NoolBackend::guard_space(QVariantMap args) { return forward("guard_space", args); }
 QVariant NoolBackend::set_member(QVariantMap args) { return forward("set_member", args); }
 QVariant NoolBackend::remove_member(QVariantMap args) { return forward("remove_member", args); }
