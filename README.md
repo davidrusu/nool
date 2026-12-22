@@ -25,6 +25,12 @@ images, tables, page links and comments, with live peers.
 
 Positions are UTF-16 code units end to end, the unit QML editors count in.
 
+## Who may edit
+
+Anyone can edit a new space. "people", in the ⋯ menu, gives it a list of who may; everyone else
+reads. Sharing the list puts it on Logos Blockchain, through the node in Basecamp's Blockchain app
+and for a small fee from its wallet, and gives an invite to send. Spaces are public either way.
+
 ## Keys on a Mac
 
 Emacs keys work in the page (`src/qml/Emacs.js`); Nool's own shortcuts are on Cmd.
