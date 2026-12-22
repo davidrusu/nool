@@ -2111,6 +2111,22 @@ Rectangle {
             canvasView.arrive(row.obj)
         }
     }
+    PeoplePanel {
+        id: peoplePanel
+        parent: root
+        x: Math.round((root.width - width) / 2)
+        y: Math.round(Math.max(12, Math.min(90, root.height * 0.1)))
+        width: Math.min(560, root.width - 32)
+        room: root.height - y - 24
+        height: Math.min(implicitHeight, room)
+        hub: hub
+        th: root.th
+        light: root.light
+        proseFont: root.proseFont
+        space: root.joinedSpace
+        tintFor: function(name) { return root.peerTint(name) }
+        onCopy: function(text) { root.putOnClipboard(text) }
+    }
     ReviewPanel {
         id: reviewPanel
         parent: root
@@ -2604,10 +2620,11 @@ Rectangle {
                     visible: root.readOnly && root.joinedSpace !== ""
                     Layout.leftMargin: 4
                     text: "read only"
-                    color: root.th.dim
+                    color: readOnlyHover.hovered ? root.th.text : root.th.dim
                     font.family: root.proseFont
                     font.pixelSize: 12
-                    HoverHandler { id: readOnlyHover }
+                    HoverHandler { id: readOnlyHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: peoplePanel.ask() }
                     ToolTip.visible: readOnlyHover.hovered
                     ToolTip.delay: 600
                     ToolTip.text: "only this space's editors can change it"
@@ -2776,6 +2793,12 @@ Rectangle {
                         id: moreMenu
                         y: moreButton.height + 4
                         x: moreButton.width - width
+                        NoolMenuItem {
+                            objectName: "peopleItem"
+                            text: "people"
+                            enabled: root.joinedSpace !== ""
+                            onTriggered: peoplePanel.ask()
+                        }
                         NoolMenuItem {
                             objectName: "networkToggle"
                             text: d.backend && d.backend.offline ? "go online" : "go offline"

@@ -374,6 +374,28 @@ nool_view.board_log_entry = {
 nool_view.board_log_request = { ? limit: uint32 }
 nool_view.board_log_response = { entries: [* nool_view.board_log_entry] } / { failure: nool_view.failure }
 
+; -- who may edit --
+
+; A key is the 32 bytes of nool_module's member_key; the role is "admin" or "editor".
+nool_view.member = { key: nool_view.hex, name: tstr .size (0..64), role: tstr .size (1..16) }
+
+; `me` is this Nool's own key. `guarded`: only the members edit; otherwise anyone does. `role` is
+; one's own: "" when not on the list.
+nool_view.people_request = {}
+nool_view.people_response =
+  { me: nool_view.hex, guarded: bool, role: tstr .size (0..16), members: [* nool_view.member] } /
+  { failure: nool_view.failure }
+
+; Only the people listed edit from here on, oneself the first admin; or anyone does.
+nool_view.guard_space_request = { guarded: bool }
+nool_view.guard_space_response = {} / { failure: nool_view.failure }
+
+nool_view.set_member_request = { member: nool_view.member }
+nool_view.set_member_response = {} / { failure: nool_view.failure }
+
+nool_view.remove_member_request = { key: nool_view.hex }
+nool_view.remove_member_response = {} / { failure: nool_view.failure }
+
 ; -- committed versions --
 
 ; Shows a version of the open document; without one, the draft. On the committed one, the view

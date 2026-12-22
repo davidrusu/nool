@@ -131,12 +131,23 @@ fn main() {
     let key = |who: usize| get(&hub(host(who), "identity", &[]), "key").expect("a key").clone();
     let keys = [key(1), key(2)];
     assert_ne!(keys[0], keys[1]);
+    // What an admin's list looks like once it is on the other's hub too (space_access_set); the
+    // first keeps its own through the calls the People page makes.
+    let map = |f: &[(&str, Value)]| Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect());
     let allow = |who: usize, editors: &[Value]| {
-        hub(host(who), "space_access_set", &[("space", Value::text("access")), ("editors", Value::Array(editors.to_vec()))]);
+        let role = |i| Value::text(if i == 0 { "admin" } else { "editor" });
+        let members = editors.iter().enumerate();
+        let members = members.map(|(i, k)| map(&[("key", k.clone()), ("name", Value::text("x")), ("role", role(i))])).collect();
+        hub(host(who), "space_access_set", &[("space", Value::text("access")), ("members", Value::Array(members))]);
     };
-    for who in 1..=2 {
-        allow(who, &keys[..1]);
-    }
+    let people = |who: usize| call(host(who), "people", &[]);
+    let hex_of = |who: usize| get(&people(who), "me").and_then(text).unwrap();
+    assert_eq!(get(&people(1), "guarded"), Some(&Value::Bool(false)));
+    call(host(1), "guard_space", &[("guarded", Value::Bool(true))]);
+    let mine = people(1);
+    assert_eq!((get(&mine, "guarded"), get(&mine, "role").and_then(text).as_deref()), (Some(&Value::Bool(true)), Some("admin")));
+    println!("the first is the space's admin: ok");
+    allow(2, &keys[..1]);
     let read_only = |who: usize| get(&call(host(who), "get_view_state", &[]), "read_only").cloned();
     let turns = |who: usize, want: bool| {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -212,9 +223,11 @@ fn main() {
     println!("a reader moves on with the next commit: ok");
 
     // Put on both lists, it edits.
-    for who in 1..=2 {
-        allow(who, &keys);
-    }
+    let second = map(&[("key", Value::text(&hex_of(2))), ("name", Value::text("bob")), ("role", Value::text("editor"))]);
+    let refused = decode(&host(2).call("set_member", &encode(&map(&[("member", second.clone())])).unwrap()).unwrap(), &DecodeOptions::STRICT).unwrap();
+    assert!(get(&refused, "failure").is_some(), "only an admin adds people");
+    call(host(1), "set_member", &[("member", second)]);
+    allow(2, &keys);
     turns(2, false);
     let t0 = Instant::now();
     assert_eq!(edit(2, "three "), None);
@@ -224,7 +237,7 @@ fn main() {
     println!("a new editor's edit arrives: ok, after {:?}", t0.elapsed());
 
     // Taken off the first's list only: the second's hub still lets it edit, as a hostile one would.
-    allow(1, &keys[..1]);
+    call(host(1), "remove_member", &[("key", Value::text(&hex_of(2)))]);
     assert_eq!(edit(2, "BAD "), None);
     until(2, &object, |t| t == "BAD three draft two one");
     std::thread::sleep(Duration::from_secs(6));

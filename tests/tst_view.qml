@@ -44,6 +44,11 @@ Item {
         property string shownVersion: ""
         property var review: ({ draft: true, commits: 0 })
         property var changes: []
+        property var list: ({ me: "aa".repeat(32), guarded: false, role: "", members: [] })
+        function people(a) { return { result: list } }
+        function guard_space(a) { return rec("guard_space", a) }
+        function set_member(a) { return rec("set_member", a) }
+        function remove_member(a) { return rec("remove_member", a) }
         function page_changes(a) { rec("page_changes", a); return { result: { changes: changes } } }
         function page_commits(a) { rec("page_commits", a); return { result: { commits: review.committed ? [review.committed] : [] } } }
         function commit_page(a) { return rec("commit_page", a) }
@@ -85,6 +90,73 @@ Item {
         when: windowShown
 
         function named(n) { return top.findBy(view.item, function(it) { return it.objectName === n }) }
+
+        function test_an_admin_keeps_the_list_of_editors() {
+            reset([top.leaf("1", "alpha")])
+            var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), bob = "bb".repeat(32)
+            var all = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n && it.visible }) }
+            var title = function() { return all("peopleTitle").text }
+            panel.ask()
+            tryCompare(panel, "opened", true)
+            tryVerify(function() { return title() === "Anyone can edit" })
+            verify(!all("addMember"))
+            mouseClick(all("guardButton"))
+            tryVerify(function() { return top.calls.indexOf('guard_space {"guarded":true}') >= 0 })
+
+            backend.list = { me: me, guarded: true, role: "admin", members: [
+                { key: me, name: "ann", role: "admin" }, { key: "cc".repeat(32), name: "<b>eve</b>", role: "editor" }] }
+            panel.read()
+            tryVerify(function() { return title() === "Only the people listed can edit" && all("addMember") })
+            top.calls = []
+            wait(50)  // the rows find their places
+            // Not a key, no name, one there already: said, and nothing sent.
+            all("newKey").text = "hello"; mouseClick(all("addMember"))
+            verify(panel.problem.indexOf("not a key") > 0)
+            all("newKey").text = " BB".repeat(32); mouseClick(all("addMember"))
+            verify(panel.problem.indexOf("name") > 0)
+            all("newKey").text = me; all("newName").text = "x"; mouseClick(all("addMember"))
+            verify(panel.problem.indexOf("already, as ann") > 0)
+            compare(top.calls, [])
+            // Pasted with spaces and in capitals it is still that key.
+            all("newKey").text = " BB".repeat(32); all("newName").text = "bob"; mouseClick(all("addMember"))
+            tryVerify(function() { return top.calls.indexOf('set_member {"member":{"key":"' + bob + '","name":"bob","role":"editor"}}') >= 0 })
+            compare(all("newKey").text, "")
+
+            // Opening the space again, and removing someone, take a second click.
+            top.calls = []
+            mouseClick(all("guardButton"))
+            wait(50)
+            compare(top.calls, [])
+            compare(panel.sure, "open")
+            mouseClick(all("guardButton"))
+            compare(top.calls, [], "a double-click is not an answer")
+            wait(450)
+            mouseClick(all("guardButton"))
+            tryVerify(function() { return top.calls.indexOf('guard_space {"guarded":false}') >= 0 })
+            wait(50)
+            var list = all("peopleList"), eve = list.itemAtIndex(1)
+            mouseMove(eve, 60, 20)
+            var remove = top.findBy(eve, function(it) { return it.objectName === "removeMember" })
+            tryCompare(remove, "visible", true)
+            wait(50)
+            top.calls = []
+            mouseClick(remove)
+            wait(450)
+            compare(top.calls, [])
+            compare(remove.text, "Yes, remove")
+            mouseClick(remove)
+            tryVerify(function() { return top.calls.indexOf('remove_member {"key":"' + "cc".repeat(32) + '"}') >= 0 })
+
+            // An editor sees the list and changes nothing.
+            backend.list = { me: me, guarded: true, role: "editor", members: [{ key: bob, name: "bob", role: "admin" }, { key: me, name: "ann", role: "editor" }] }
+            panel.read()
+            tryVerify(function() { return panel.role === "editor" })
+            verify(!all("addMember") && !all("guardButton") && !all("memberRole"))
+            panel.close()
+            tryCompare(panel, "visible", false)
+            backend.list = { me: me, guarded: false, role: "", members: [] }
+            top.calls = []
+        }
 
         function test_a_draft_is_reviewed_and_committed() {
             reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])

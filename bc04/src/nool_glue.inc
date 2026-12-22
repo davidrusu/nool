@@ -21,6 +21,10 @@
     QVariant canvas_tidy(QVariantMap args) override;
     QVariant canvas_delete(QVariantMap args) override;
     QVariant board_log(QVariantMap args) override;
+    QVariant people(QVariantMap args) override;
+    QVariant guard_space(QVariantMap args) override;
+    QVariant set_member(QVariantMap args) override;
+    QVariant remove_member(QVariantMap args) override;
     QVariant show_version(QVariantMap args) override;
     QVariant mark_ready(QVariantMap args) override;
     QVariant withdraw_ready(QVariantMap args) override;

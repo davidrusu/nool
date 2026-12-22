@@ -764,6 +764,69 @@ public:
         });
     }
 
+    // -- who may edit --
+
+    Result<ui::People_response> people(Invocation&, const ui::People_request&) override {
+        return answer<ui::People_response>([&](Err& e, auto& out) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            auto me = c->identity(hw::Identity_request{});
+            if (!me) return fail(e, "hub-unavailable", me.error().message.value_or("identity failed"));
+            hw::Space_access_request q;
+            q.space = space_;
+            auto ok = ok_of(c->space_access(q), e);
+            if (!ok) return false;
+            out.me = hex(me.value().key);
+            out.guarded = ok->members.has_value();
+            if (ok->role) out.role = role_name(*ok->role);
+            if (!ok->members) return true;
+            for (const auto& m : *ok->members) {
+                ui::Member u;
+                u.key = hex(m.key);
+                u.name = m.name;
+                u.role = role_name(m.role);
+                out.members.push_back(std::move(u));
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Guard_space_response> guard_space(Invocation&, const ui::Guard_space_request& r) override {
+        return listed<ui::Guard_space_response>([&](HubClient& c, Err& e) {
+            hw::Space_guard_request q;
+            q.space = space_;
+            q.guarded = r.guarded;
+            if (!handle_.empty()) q.name = handle_;
+            return ok_of(c.space_guard(q), e).has_value();
+        });
+    }
+
+    Result<ui::Set_member_response> set_member(Invocation&, const ui::Set_member_request& r) override {
+        return listed<ui::Set_member_response>([&](HubClient& c, Err& e) {
+            auto key = parse_id(r.member.key);
+            if (!key) return fail(e, "invalid-argument", "not a key: it is 64 letters and digits, from the other person's People page");
+            if (r.member.role != "admin" && r.member.role != "editor") return fail(e, "invalid-argument", "no such role");
+            hw::Space_member_set_request q;
+            q.space = space_;
+            q.member.key = *key;
+            q.member.name = r.member.name;
+            q.member.role = r.member.role == "admin" ? hw::Role::Admin : hw::Role::Editor;
+            return ok_of(c.space_member_set(q), e).has_value();
+        });
+    }
+
+    Result<ui::Remove_member_response> remove_member(Invocation&, const ui::Remove_member_request& r) override {
+        return listed<ui::Remove_member_response>([&](HubClient& c, Err& e) {
+            auto key = parse_id(r.key);
+            if (!key) return fail(e, "invalid-argument", "not a key");
+            hw::Space_member_remove_request q;
+            q.space = space_;
+            q.key = *key;
+            return ok_of(c.space_member_remove(q), e).has_value();
+        });
+    }
+
     // -- committed versions --
 
     Result<ui::Show_version_response> show_version(Invocation&, const ui::Show_version_request& r) override {
@@ -1595,6 +1658,20 @@ private:
         set(view_.space_id, patch_.space_id, space);
         std::lock_guard<std::mutex> l(wmu_);
         watched_space_ = space;
+    }
+
+    static std::string role_name(hw::Role r) { return r == hw::Role::Admin ? "admin" : "editor"; }
+
+    // A change to who may edit the space, and what one may do in it after.
+    template <class Resp, class F>
+    Result<Resp> listed(F f) {
+        return run<Resp>([&](Err& e) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c || !f(*c, e)) return false;
+            read_space_locked(*c);
+            return true;
+        });
     }
 
     static ui::Commit commit_of(const hw::Kb_commit& h) {
