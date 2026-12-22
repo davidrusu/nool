@@ -24,6 +24,8 @@ Popup {
     // The other half of one's key, and where the list stands, when it is on the chain.
     property string myChain: ""
     property var chain: null
+    property var requests: []     // who asks to edit, for an admin: { key, chain, name, asked_ms }
+    property real requestedAt: 0  // when one asked oneself; 0: not
     readonly property string invite: chain && chain.settled ? "nool:" + space + "#" + chain.channel : ""
     property bool known: false
     property string problem: ""
@@ -53,11 +55,14 @@ Popup {
     function ask() {
         known = false
         members = []
+        requests = []
+        requestedAt = 0
         problem = ""
         sure = ""
         keyField.text = ""
         nameField.text = ""
         copied.stop()
+        channelCopied.stop()
         invited.stop()
         open()
         read()
@@ -73,6 +78,8 @@ Popup {
             if (JSON.stringify(r.members || []) !== JSON.stringify(pp.members)) pp.members = r.members || []
             pp.myChain = r.my_chain || ""
             pp.chain = r.chain || null
+            if (JSON.stringify(r.requests || []) !== JSON.stringify(pp.requests)) pp.requests = r.requests || []
+            pp.requestedAt = Number(r.asked_ms || 0)
             pp.known = true
         }, function(e) { if (mine === pp.asked) pp.problem = said(e) })
     }
@@ -110,7 +117,15 @@ Popup {
         if (chain.waiting > 0) return (chain.waiting === 1 ? "One change is" : chain.waiting + " changes are") + " on the way to everyone else." + why
         return why.trim()
     }
-    Timer { interval: 2000; repeat: true; running: pp.opened && pp.chain !== null; onTriggered: pp.read() }
+    Timer { interval: 2000; repeat: true; running: pp.opened && pp.guarded; onTriggered: pp.read() }
+    // When, as one would say it.
+    function since(ms) {
+        var min = Math.floor((Date.now() - ms) / 60000)
+        if (min < 1) return "just now"
+        if (min < 60) return min + " min ago"
+        if (min < 24 * 60) return Math.floor(min / 60) + " h ago"
+        return "on " + new Date(ms).toLocaleDateString(Qt.locale("en_US"), "d MMM")
+    }
     function brief(key) { return key.slice(0, 8) + "…" + key.slice(-8) }
 
     component Quiet: Text {
@@ -194,17 +209,113 @@ Popup {
                     Timer { id: copied; interval: 1600 }
                 }
             }
-            Quiet {
-                visible: pp.known && pp.guarded && pp.role === ""
+            // Where on Logos Blockchain the list is. To copy once it is the space's for good: until
+            // then someone else could still get it.
+            Item {
+                visible: pp.known && pp.chain !== null
+                width: parent.width; height: 36
+                Column {
+                    width: parent.width - copyChannel.width - 12
+                    spacing: 3
+                    Quiet { text: "Channel on Logos Blockchain" }
+                    // The whole of it, a little smaller if need be.
+                    Text { objectName: "channelId"; width: parent.width; elide: Text.ElideMiddle
+                           text: pp.chain ? pp.chain.channel : ""; textFormat: Text.PlainText
+                           fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                           color: pp.th.text; font.family: pp.monoFont; font.pixelSize: 12 }
+                }
+                Act {
+                    id: copyChannel
+                    objectName: "copyChannel"
+                    visible: pp.chain !== null && pp.chain.settled
+                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                    text: channelCopied.running ? "Copied" : "Copy"
+                    onClicked: { pp.copy(pp.chain.channel); channelCopied.restart() }
+                    Timer { id: channelCopied; interval: 1600 }
+                }
+            }
+            // A reader asks; what comes of it shows by itself. Not before the list is read: one
+            // may be on it.
+            Row {
+                visible: pp.known && pp.guarded && pp.role === "" && (!pp.chain || pp.chain.settled)
                 width: parent.width
-                text: "To edit, send your key to an admin."
+                spacing: 12
+                Act {
+                    id: askButton
+                    objectName: "askToEdit"
+                    anchors.verticalCenter: parent.verticalCenter
+                    strong: pp.requestedAt === 0
+                    text: pp.requestedAt === 0 ? "Ask to edit" : "Ask again"
+                    onClicked: pp.act("ask_to_edit", {})
+                }
+                Quiet {
+                    objectName: "askNote"
+                    width: parent.width - askButton.width - 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: pp.requestedAt === 0 ? "An admin sees your name and key, and can let you edit."
+                        : "You asked " + pp.since(pp.requestedAt) + ". An admin sees it when they next have this space open."
+                }
+            }
+
+            Column {
+                visible: pp.admin && pp.requests.length > 0
+                width: parent.width
+                spacing: 4
+                Text { text: "Asking to edit"; color: pp.th.text; textFormat: Text.PlainText
+                       font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Quiet { width: parent.width; text: "People choose these names themselves. If in doubt, check the key with them." }
+                ListView {
+                    objectName: "askers"
+                    width: parent.width
+                    height: Math.min(contentHeight, 132)
+                    clip: true
+                    model: pp.requests
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    delegate: Item {
+                        id: asker
+                        required property var modelData
+                        width: ListView.view.width; height: 44
+                        Rectangle {
+                            x: 8; width: 24; height: 24; radius: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: pp.tintFor(asker.modelData.name)
+                            Text { anchors.centerIn: parent; text: (asker.modelData.name || "?").charAt(0).toUpperCase()
+                                   textFormat: Text.PlainText; color: "#ffffff"
+                                   font.family: pp.proseFont; font.pixelSize: 11; font.weight: Font.DemiBold }
+                        }
+                        Column {
+                            x: 42; anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - x - answers.width - 16
+                            spacing: 1
+                            Text { width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
+                                   text: asker.modelData.name || "no name"
+                                   color: pp.th.text; font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.Medium }
+                            Text { width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
+                                   text: pp.brief(asker.modelData.key) + "  " + pp.since(Number(asker.modelData.asked_ms))
+                                   color: pp.th.dim; font.family: pp.monoFont; font.pixelSize: 11 }
+                        }
+                        Row {
+                            id: answers
+                            anchors.right: parent.right; anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Act { objectName: "declineAsker"; quiet: true; anchors.verticalCenter: parent.verticalCenter
+                                  text: "Decline"; onClicked: pp.act("dismiss_asker", { key: asker.modelData.key }) }
+                            Act { objectName: "acceptAsker"; anchors.verticalCenter: parent.verticalCenter
+                                  text: "Let them edit"
+                                  onClicked: pp.act("set_member", { member: { key: asker.modelData.key, name: asker.modelData.name,
+                                                                              role: "editor", chain: asker.modelData.chain } }) }
+                        }
+                    }
+                }
             }
 
             ListView {
                 id: list
                 objectName: "peopleList"
                 width: parent.width
-                height: Math.min(contentHeight, Math.max(88, pp.room - 400))
+                height: Math.min(contentHeight, Math.max(88, pp.room - (pp.requests.length > 0 ? 580 : 400)))
                 visible: pp.guarded && count > 0
                 clip: true
                 model: pp.members

@@ -18,6 +18,7 @@ class Nool
     PROP(QVariant presence READONLY)
     PROP(QVariant catchingUp READONLY)
     PROP(QVariant readOnly READONLY)
+    PROP(QVariant asking READONLY)
     PROP(QVariant review READONLY)
     PROP(QVariant shownVersion READONLY)
     // The hub link is up and the view may call (logos-core-nim's isViewModuleReady).
@@ -64,6 +65,8 @@ class Nool
     SLOT(QVariant guard_space(QVariantMap args))
     SLOT(QVariant set_member(QVariantMap args))
     SLOT(QVariant remove_member(QVariantMap args))
+    SLOT(QVariant ask_to_edit(QVariantMap args))
+    SLOT(QVariant dismiss_asker(QVariantMap args))
     SLOT(QVariant show_version(QVariantMap args))
     SLOT(QVariant mark_ready(QVariantMap args))
     SLOT(QVariant withdraw_ready(QVariantMap args))

@@ -2,10 +2,10 @@
 //! list. A reader follows and changes nothing; made an editor it can; taken off the list again,
 //! its edits are refused by the other even though its own hub still lets it make them.
 //!
-//! cargo run --example access -- <nool_lcn_hub.dylib> <nool_lcn_ui.dylib> <empty dir> [chain library]
+//! cargo run --example access -- <nool_lcn_hub.dylib> <nool_lcn_ui.dylib> <empty dir>
 //!
-//! With the chain library, and NODE and FUNDS set (a local chain's node and a wallet key of it),
-//! a second space's list goes on the chain, and the two learn of every change from there.
+//! With NODE and FUNDS set (a local chain's node and a wallet key of it), a second
+//! space's list goes on the chain, and the two learn of every change from there.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -141,12 +141,29 @@ fn on_the_chain<'a>(host: &dyn Fn(usize) -> &'a Host) {
     assert!(read_only(2) && of(&p2, "role").is_empty());
 
     let map = |f: &[(&str, Value)]| Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect());
-    let second = [("key", Value::text(&of(&p2, "me"))), ("chain", Value::text(&of(&p2, "my_chain"))),
+    // It asks to edit; turned down, it asks again.
+    let asker = |p: &Value| match get(p, "requests") {
+        Some(Value::Array(r)) => r.first().cloned(),
+        r => panic!("{r:?}"),
+    };
+    let asked = |p: &Value| asker(p).is_some();
+    assert!(!asked(&people(1)) && get(&p2, "asked_ms").is_none());
+    call(host(2), "ask_to_edit", &[]);
+    assert!(get(&people(2), "asked_ms").is_some());
+    let first = asker(&wait(1, "the first hears it asked", &asked)).unwrap();
+    assert_eq!((of(&first, "key"), of(&first, "chain")), (of(&p2, "me"), of(&p2, "my_chain")));
+    call(host(1), "dismiss_asker", &[("key", Value::text(&of(&first, "key")))]);
+    assert!(!asked(&people(1)));
+    std::thread::sleep(Duration::from_millis(20));
+    call(host(2), "ask_to_edit", &[]);
+    let again = asker(&wait(1, "turned down, it asks again", &asked)).unwrap();
+    let second = [("key", Value::text(&of(&again, "key"))), ("chain", Value::text(&of(&again, "chain"))),
                   ("name", Value::text("bob")), ("role", Value::text("editor"))];
     call(host(1), "set_member", &[("member", map(&second))]);
     turns(2, "added by the first, the second may edit", false);
     let role = of(&people(2), "role");
     assert_eq!(role, "editor");
+    assert!(!asked(&people(1)) && get(&people(2), "asked_ms").is_none(), "answered on both sides");
     call(host(2), "new_page", &[]);
     let pages = |who: usize| match get(&call(host(who), "pages_snapshot", &[]), "rows") {
         Some(Value::Array(r)) => r.len(),
@@ -188,12 +205,6 @@ fn main() {
         }
     });
     let host = |who: usize| unsafe { &*(hosts[who - 1] as *const Host) };
-    if let Some(library) = args.get(4) {
-        // Before the view is up, as the plugin does.
-        for who in 1..=2 {
-            call(host(who), "connect_chain", &[("library", Value::text(library))]);
-        }
-    }
     for who in 1..=2 {
         call(host(who), "start", &[]);
         call(host(who), "join_space", &[("space", Value::text("access"))]);
@@ -322,7 +333,7 @@ fn main() {
     assert!(matches!(refused, Some(Value::Uint(n)) if n > 0), "refused_frames: {refused:?}");
     println!("a removed editor's edits stay out: ok ({refused:?} refused)");
 
-    if args.len() > 4 {
+    if std::env::var_os("NODE").is_some() {
         on_the_chain(&host);
     }
 

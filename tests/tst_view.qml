@@ -41,6 +41,7 @@ Item {
         property string statusMessage: "Online"
         property bool offline: false
         property bool readOnly: false
+        property int asking: 0
         property string shownVersion: ""
         property var review: ({ draft: true, commits: 0 })
         property var changes: []
@@ -51,6 +52,8 @@ Item {
         function join_space(a) { return rec("join_space", a) }
         function set_member(a) { return rec("set_member", a) }
         function remove_member(a) { return rec("remove_member", a) }
+        function ask_to_edit(a) { return rec("ask_to_edit", a) }
+        function dismiss_asker(a) { return rec("dismiss_asker", a) }
         function page_changes(a) { rec("page_changes", a); return { result: { changes: changes } } }
         function page_commits(a) { rec("page_commits", a); return { result: { commits: review.committed ? [review.committed] : [] } } }
         function commit_page(a) { return rec("commit_page", a) }
@@ -160,6 +163,58 @@ Item {
             top.calls = []
         }
 
+        function test_a_reader_asks_and_an_admin_answers() {
+            reset([top.leaf("1", "alpha")])
+            var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), eve = "ee".repeat(32), chain = "ec".repeat(32)
+            var all = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n && it.visible }) }
+            var note = top.findBy(view.item, function(it) { return it.objectName === "askingNote" })
+            var ann = { key: "ab".repeat(32), name: "ann", role: "admin" }
+            var on = { channel: "cd".repeat(32), waiting: 0, settled: false, problem: "", refused: "" }
+
+            // Not before the list is read: one may be on it.
+            backend.list = { me: me, guarded: true, role: "", members: [], chain: on }
+            panel.ask()
+            tryCompare(panel, "opened", true)
+            tryCompare(panel, "known", true)
+            verify(!all("askToEdit"))
+            on = Object.assign({}, on, { settled: true })
+            backend.list = { me: me, guarded: true, role: "", members: [ann], chain: on }
+            panel.read()
+            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "Ask to edit" })
+            wait(50)
+            top.calls = []
+            mouseClick(all("askToEdit"))
+            tryVerify(function() { return top.calls.indexOf("ask_to_edit {}") >= 0 })
+            backend.list = { me: me, guarded: true, role: "", members: [ann], chain: on, asked_ms: Date.now() - 5 * 60000 }
+            panel.read()
+            tryVerify(function() { return all("askToEdit").text === "Ask again" && all("askNote").text.indexOf("5 min ago") > 0 })
+            verify(!all("acceptAsker"))
+            panel.close()
+            tryCompare(panel, "visible", false)
+
+            // An admin is told, wherever they are, and answers.
+            verify(!note.visible)
+            backend.asking = 1
+            tryCompare(note, "visible", true)
+            compare(note.text, "someone asks to edit")
+            backend.list = { me: me, guarded: true, role: "admin", members: [{ key: me, name: "me", role: "admin" }], chain: on,
+                             requests: [{ key: eve, chain: chain, name: "eve", asked_ms: Date.now() }] }
+            mouseClick(note)
+            tryVerify(function() { return all("acceptAsker") })
+            verify(!all("askToEdit"))
+            wait(150)
+            top.calls = []
+            mouseClick(all("acceptAsker"))
+            tryVerify(function() { return top.calls.indexOf('set_member {"member":{"key":"' + eve + '","name":"eve","role":"editor","chain":"' + chain + '"}}') >= 0 })
+            mouseClick(all("declineAsker"))
+            tryVerify(function() { return top.calls.indexOf('dismiss_asker {"key":"' + eve + '"}') >= 0 })
+            backend.asking = 0
+            panel.close()
+            tryCompare(panel, "visible", false)
+            backend.list = { me: me, guarded: false, role: "", members: [] }
+            top.calls = []
+        }
+
         function test_a_list_goes_to_the_chain_and_invites_follow() {
             reset([top.leaf("1", "alpha")])
             var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), mine = "ab".repeat(32), channel = "cd".repeat(32)
@@ -196,10 +251,15 @@ Item {
             panel.read()
             tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("no answer") > 0 })
             verify(!all("copyInvite") && !all("guardButton") && !all("toChain"))
+            compare(all("channelId").text, channel)
+            verify(!all("channelId").truncated)
+            verify(!all("copyChannel"))
             backend.list = list(chain({}))
             tryVerify(function() { return all("copyInvite") }, 4000, "the page follows by itself")
             verify(!all("chainNote"))
             compare(panel.invite, "nool:" + panel.space + "#" + channel)
+            mouseClick(all("copyChannel"))
+            compare(all("copyChannel").text, "Copied")
             backend.list = list(chain({ refused: "this key is not an admin of the space" }))
             panel.read()
             tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("did not go through") > 0 })
@@ -270,6 +330,7 @@ Item {
             ed.forceActiveFocus()
             keyClick(Qt.Key_X); keyClick(Qt.Key_Return)
             compare(top.calls.filter(function(c) { return /^(apply|split)/.test(c) }), [])
+            wait(60) // it is laid out a frame after it shows, and a click goes where it is
             mouseClick(named("otherFace"))
             tryVerify(function() { return top.calls.indexOf("show_version {}") >= 0 })
             backend.shownVersion = ""

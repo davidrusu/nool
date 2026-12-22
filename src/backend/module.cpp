@@ -462,6 +462,7 @@ public:
             set(view_.presence, patch_.presence, {});
             set(view_.catching_up, patch_.catching_up, false);
             set(view_.read_only, patch_.read_only, false);
+            set(view_.asking, patch_.asking, uint64_t{0});
             refresh_spaces_locked(*c);
             return true;
         });
@@ -793,6 +794,15 @@ public:
                 out.chain = std::move(u);
             }
             out.guarded = ok->members.has_value();
+            out.asked_ms = ok->asked_ms;
+            for (const auto& r : ok->requests) {
+                ui::Asker u;
+                u.key = hex(r.key);
+                u.chain = hex(r.chain);
+                u.name = r.name;
+                u.asked_ms = r.asked_ms;
+                out.requests.push_back(std::move(u));
+            }
             if (ok->role) out.role = role_name(*ok->role);
             if (!ok->members) return true;
             for (const auto& m : *ok->members) {
@@ -812,7 +822,7 @@ public:
             auto c = hub_locked(e);
             if (!c) return false;
             hw::Chain_start_request q;
-            q.library = r.library;
+            q.plugin = r.plugin;
             q.node = r.node;
             q.funds = r.funds;
             return ok_of(c->chain_start(q), e).has_value();
@@ -856,6 +866,26 @@ public:
             q.space = space_;
             q.key = *key;
             return ok_of(c.space_member_remove(q), e).has_value();
+        });
+    }
+
+    Result<ui::Ask_to_edit_response> ask_to_edit(Invocation&, const ui::Ask_to_edit_request&) override {
+        return listed<ui::Ask_to_edit_response>([&](HubClient& c, Err& e) {
+            hw::Space_ask_request q;
+            q.space = space_;
+            q.name = handle_;
+            return ok_of(c.space_ask(q), e).has_value();
+        });
+    }
+
+    Result<ui::Dismiss_asker_response> dismiss_asker(Invocation&, const ui::Dismiss_asker_request& r) override {
+        return listed<ui::Dismiss_asker_response>([&](HubClient& c, Err& e) {
+            auto key = parse_id(r.key);
+            if (!key) return fail(e, "invalid-argument", "not a key");
+            hw::Space_request_dismiss_request q;
+            q.space = space_;
+            q.key = *key;
+            return ok_of(c.space_request_dismiss(q), e).has_value();
         });
     }
 
@@ -2106,6 +2136,7 @@ private:
         auto ok = ok_of(c.space_status(q), e);
         if (!ok) return;
         set(view_.catching_up, patch_.catching_up, ok->status.catching_up);
+        set(view_.asking, patch_.asking, ok->status.asking);
         const bool reads = ok->status.access == hw::Access_mode::Read;
         if (reads == view_.read_only) return;
         set(view_.read_only, patch_.read_only, reads);
@@ -2124,6 +2155,7 @@ private:
             set(view_.presence, patch_.presence, {});
             set(view_.catching_up, patch_.catching_up, false);
             set(view_.read_only, patch_.read_only, false);
+            set(view_.asking, patch_.asking, uint64_t{0});
             return;
         }
         Err e;

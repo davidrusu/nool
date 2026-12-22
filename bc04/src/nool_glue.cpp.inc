@@ -27,6 +27,8 @@ QVariant NoolBackend::connect_chain(QVariantMap args) { return forward("connect_
 QVariant NoolBackend::guard_space(QVariantMap args) { return forward("guard_space", args); }
 QVariant NoolBackend::set_member(QVariantMap args) { return forward("set_member", args); }
 QVariant NoolBackend::remove_member(QVariantMap args) { return forward("remove_member", args); }
+QVariant NoolBackend::ask_to_edit(QVariantMap args) { return forward("ask_to_edit", args); }
+QVariant NoolBackend::dismiss_asker(QVariantMap args) { return forward("dismiss_asker", args); }
 QVariant NoolBackend::show_version(QVariantMap args) { return forward("show_version", args); }
 QVariant NoolBackend::mark_ready(QVariantMap args) { return forward("mark_ready", args); }
 QVariant NoolBackend::withdraw_ready(QVariantMap args) { return forward("withdraw_ready", args); }
@@ -81,6 +83,7 @@ void NoolBackend::setStateField(const QString& field, const QVariant& value)
     if (field == QLatin1String("presence")) { setPresence(value); return; }
     if (field == QLatin1String("catching_up")) { setCatchingUp(value); return; }
     if (field == QLatin1String("read_only")) { setReadOnly(value); return; }
+    if (field == QLatin1String("asking")) { setAsking(value); return; }
     if (field == QLatin1String("review")) { setReview(value); return; }
     if (field == QLatin1String("shown_version")) { setShownVersion(value); return; }
 }

@@ -154,6 +154,8 @@ nool_view.get_view_state_response = {
   ; The open space has an editor list without this hub on it (the hub's space_status `access`):
   ; every gesture that edits fails with `read-only`.
   read_only: bool,
+  ; How many ask to edit the open space and wait for this user, an admin.
+  asking: uint64,
   review: nool_view.review,
   ; The version of the open document `layout` shows, which nobody can edit; "" is the draft. In a
   ; space one may only read, a document opens on its committed version.
@@ -174,6 +176,7 @@ nool_view.view_state_changed_event = {
   ? presence: [* nool_view.peer],
   ? catching_up: bool,
   ? read_only: bool,
+  ? asking: uint64,
   ? review: nool_view.review,
   ? shown_version: nool_view.ref,
 }
@@ -395,6 +398,14 @@ nool_view.space_chain = {
   refused: tstr .size (0..512),
 }
 
+; Someone who asks to edit. `name` is what they call themselves; the key is theirs for certain.
+nool_view.asker = {
+  key: nool_view.hex,
+  chain: nool_view.hex,
+  name: tstr .size (0..64),
+  asked_ms: uint64,
+}
+
 ; `me` is this Nool's own key, `my_chain` its other half once there is a connection to the chain.
 ; `guarded`: only the members edit; otherwise anyone does. `role` is one's own: "" when not on the
 ; list.
@@ -407,12 +418,16 @@ nool_view.people_response =
     role: tstr .size (0..16),
     members: [* nool_view.member],
     ? chain: nool_view.space_chain,
+    ; For an admin: who waits for an answer. set_member with both keys says yes.
+    requests: [* nool_view.asker],
+    ; When oneself asked, until one may edit.
+    ? asked_ms: uint64,
   } /
   { failure: nool_view.failure }
 
-; nool_module's chain_start: the plugin says where the library is, a test the other two.
+; nool_module's chain_start: the plugin says where it is itself, a test the other two.
 nool_view.connect_chain_request = {
-  ? library: tstr .size (1..1024),
+  ? plugin: tstr .size (1..1024),
   ? node: tstr .size (0..256),
   ? funds: tstr .size (0..64),
 }
@@ -428,6 +443,13 @@ nool_view.set_member_response = {} / { failure: nool_view.failure }
 
 nool_view.remove_member_request = { key: nool_view.hex }
 nool_view.remove_member_response = {} / { failure: nool_view.failure }
+
+; Asks the space's admins to be let edit, under the name one goes by here.
+nool_view.ask_to_edit_request = {}
+nool_view.ask_to_edit_response = {} / { failure: nool_view.failure }
+
+nool_view.dismiss_asker_request = { key: nool_view.hex }
+nool_view.dismiss_asker_response = {} / { failure: nool_view.failure }
 
 ; -- committed versions --
 

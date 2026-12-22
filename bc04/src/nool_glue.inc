@@ -26,6 +26,8 @@
     QVariant guard_space(QVariantMap args) override;
     QVariant set_member(QVariantMap args) override;
     QVariant remove_member(QVariantMap args) override;
+    QVariant ask_to_edit(QVariantMap args) override;
+    QVariant dismiss_asker(QVariantMap args) override;
     QVariant show_version(QVariantMap args) override;
     QVariant mark_ready(QVariantMap args) override;
     QVariant withdraw_ready(QVariantMap args) override;

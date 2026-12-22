@@ -764,12 +764,13 @@ Rectangle {
     readonly property bool catchingUp: !!(d.ready && d.backend && d.backend.catchingUp)
     // The space has an editor list, and this Nool is not on it.
     readonly property bool readOnly: !!(d.ready && d.backend && d.backend.readOnly)
+    readonly property int asking: d.ready && d.backend ? Number(d.backend.asking || 0) : 0
     // The version of the open document that is shown; "" is the draft, the one that is written in.
     readonly property string shownVersion: (d.ready && d.backend && d.backend.shownVersion) || ""
     readonly property var review: (d.ready && d.backend && d.backend.review) || ({ draft: true, commits: 0 })
     readonly property bool pageReadOnly: readOnly || shownVersion !== ""
     function sayReadOnly() {
-        toast.show(readOnly ? "you can read this space, not change it" : "this is a committed version — go back to the draft to change it", th.amber)
+        toast.show(readOnly ? "you can read this space, not change it: ask on its people page" : "this is a committed version — go back to the draft to change it", th.amber)
     }
     // A blank page's first line: one of a few, stable per page.
     readonly property var blankLines: [
@@ -2630,7 +2631,19 @@ Rectangle {
                     TapHandler { onTapped: peoplePanel.ask() }
                     ToolTip.visible: readOnlyHover.hovered
                     ToolTip.delay: 600
-                    ToolTip.text: "only this space's editors can change it"
+                    ToolTip.text: "only this space's editors can change it; click to ask"
+                }
+                // Someone waits for an answer from this user, an admin.
+                Label {
+                    objectName: "askingNote"
+                    visible: root.asking > 0 && root.joinedSpace !== ""
+                    Layout.leftMargin: 4
+                    text: root.asking === 1 ? "someone asks to edit" : root.asking + " people ask to edit"
+                    color: askingHover.hovered ? root.th.text : root.th.dim
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                    HoverHandler { id: askingHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: peoplePanel.ask() }
                 }
                 Item { Layout.fillWidth: true }
                 Row {
