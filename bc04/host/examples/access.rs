@@ -1,0 +1,246 @@
+//! Who may edit: two of the real hub + backend, their deliveries joined, in a space with an editor
+//! list. A reader follows and changes nothing; made an editor it can; taken off the list again,
+//! its edits are refused by the other even though its own hub still lets it make them.
+//!
+//! cargo run --example access -- <nool_lcn_hub.dylib> <nool_lcn_ui.dylib> <empty dir>
+
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::sync::{Condvar, Mutex, OnceLock, mpsc};
+use std::time::{Duration, Instant};
+
+use logos_sdk::cbor::{DecodeOptions, Value, decode, encode};
+use nool_host::{Hooks, Host};
+
+type Message = (usize, String, Vec<u8>);
+static RELAY: OnceLock<Mutex<mpsc::Sender<Message>>> = OnceLock::new();
+/// (who, object) -> the text last pushed to that view, with its revision.
+static TEXTS: Mutex<Option<HashMap<(usize, String), (String, u64)>>> = Mutex::new(None);
+static CHANGED: Condvar = Condvar::new();
+
+fn text(v: &Value) -> Option<String> {
+    match v {
+        Value::Text { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
+        _ => None,
+    }
+}
+
+fn get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    let Value::Map(m) = v else { return None };
+    m.iter().find(|(k, _)| text(k).as_deref() == Some(key)).map(|(_, v)| v)
+}
+
+unsafe extern "C" fn view_event(who: *mut c_void, name: *const c_char, data: *const u8, len: usize) {
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
+    if name.contains("error") {
+        println!("{}: {name}: {:?}", who as usize, unsafe { std::slice::from_raw_parts(data, len) }.escape_ascii().to_string());
+    }
+    if !name.contains("block_updated") {
+        return;
+    }
+    let v = decode(unsafe { std::slice::from_raw_parts(data, len) }, &DecodeOptions::STRICT).unwrap();
+    let Some(Value::Uint(rev)) = get(&v, "rev") else { panic!("no rev") };
+    let (object, t) = (text(get(&v, "object").unwrap()).unwrap(), text(get(&v, "text").unwrap()).unwrap());
+    TEXTS.lock().unwrap().get_or_insert_default().insert((who as usize, object), (t, *rev));
+    CHANGED.notify_all();
+}
+
+unsafe extern "C" fn delivery(
+    who: *mut c_void,
+    op: *const c_char,
+    topic: *const c_char,
+    payload: *const u8,
+    len: usize,
+    _: *mut c_char,
+    _: usize,
+) -> c_int {
+    if unsafe { CStr::from_ptr(op) }.to_bytes() == b"send" {
+        let topic = unsafe { CStr::from_ptr(topic) }.to_string_lossy().into_owned();
+        let bytes = unsafe { std::slice::from_raw_parts(payload, len) }.to_vec();
+        let _ = RELAY.get().unwrap().lock().unwrap().send((who as usize, topic, bytes));
+    }
+    0
+}
+
+unsafe extern "C" fn log(who: *mut c_void, line: *const c_char) {
+    println!("{}: {}", who as usize, unsafe { CStr::from_ptr(line) }.to_string_lossy());
+}
+
+fn call(host: &Host, method: &str, fields: &[(&str, Value)]) -> Value {
+    let req = encode(&Value::Map(fields.iter().map(|(k, v)| (Value::text(k), v.clone())).collect())).unwrap();
+    let out = host.call(method, &req).unwrap_or_else(|e| panic!("{method}: {:?} {:?}", e.code(), e.message()));
+    let v = decode(&out, &DecodeOptions::STRICT).unwrap();
+    assert!(get(&v, "failure").is_none(), "{method}: {:?}", get(&v, "failure"));
+    v
+}
+
+/// Waits for `who`'s view of `object` to read as `want` says.
+fn until(who: usize, object: &str, want: impl Fn(&str) -> bool) -> (String, u64) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut texts = TEXTS.lock().unwrap();
+    loop {
+        let now = texts.get_or_insert_default().get(&(who, object.to_string())).cloned();
+        if let Some(t) = now.as_ref().filter(|(t, _)| want(t)) {
+            return t.clone();
+        }
+        assert!(Instant::now() < deadline, "{who} still reads {:?}", now.map(|(t, _)| t.chars().take(80).collect::<String>()));
+        texts = CHANGED.wait_timeout(texts, Duration::from_millis(200)).unwrap().0;
+    }
+}
+
+
+fn hub(host: &Host, method: &str, fields: &[(&str, Value)]) -> Value {
+    let req = encode(&Value::Map(fields.iter().map(|(k, v)| (Value::text(k), v.clone())).collect())).unwrap();
+    let out = host.call_hub(method, &req).unwrap_or_else(|e| panic!("{method}: {:?} {:?}", e.code(), e.message()));
+    let v = decode(&out, &DecodeOptions::STRICT).unwrap();
+    assert!(get(&v, "failure").is_none(), "{method}: {:?}", get(&v, "failure"));
+    v
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let dir = std::path::Path::new(&args[3]);
+    let (tx, rx) = mpsc::channel::<Message>();
+    RELAY.set(Mutex::new(tx)).unwrap();
+    let mut hosts = Vec::new();
+    for who in 1..=2usize {
+        // An image of its own for each: one image would share its state.
+        let d = dir.join(who.to_string());
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        std::fs::copy(&args[1], d.join("hub.dylib")).unwrap();
+        std::fs::copy(&args[2], d.join("ui.dylib")).unwrap();
+        let hooks = Hooks { user_data: who as *mut c_void, view_event: Some(view_event), delivery: Some(delivery), log: Some(log) };
+        let host = Host::start(&d.join("hub.dylib"), &d.join("ui.dylib"), &d.join("state"), hooks).expect("start");
+        hosts.push(Box::into_raw(Box::new(host)) as usize);
+    }
+    let ends = hosts.clone();
+    std::thread::spawn(move || {
+        for (n, (_, topic, bytes)) in rx.into_iter().enumerate() {
+            let (id, topic) = (CString::new(format!("0x{n:x}")).unwrap(), CString::new(topic).unwrap());
+            for h in &ends {
+                unsafe { nool_host::ffi_delivery_message(*h as *mut Host, id.as_ptr(), topic.as_ptr(), bytes.as_ptr(), bytes.len(), 1) };
+            }
+        }
+    });
+    let host = |who: usize| unsafe { &*(hosts[who - 1] as *const Host) };
+    for who in 1..=2 {
+        call(host(who), "start", &[]);
+        call(host(who), "join_space", &[("space", Value::text("access"))]);
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let key = |who: usize| get(&hub(host(who), "identity", &[]), "key").expect("a key").clone();
+    let keys = [key(1), key(2)];
+    assert_ne!(keys[0], keys[1]);
+    let allow = |who: usize, editors: &[Value]| {
+        hub(host(who), "space_access_set", &[("space", Value::text("access")), ("editors", Value::Array(editors.to_vec()))]);
+    };
+    for who in 1..=2 {
+        allow(who, &keys[..1]);
+    }
+    let read_only = |who: usize| get(&call(host(who), "get_view_state", &[]), "read_only").cloned();
+    let turns = |who: usize, want: bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while read_only(who) != Some(Value::Bool(want)) {
+            assert!(Instant::now() < deadline, "{who}: read_only is {:?}, not {want}", read_only(who));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    turns(1, false);
+    turns(2, true);
+
+    call(host(1), "new_page", &[]);
+    std::thread::sleep(Duration::from_millis(500));
+    let state = call(host(1), "get_view_state", &[]);
+    let Some(Value::Array(layout)) = get(&state, "layout") else { panic!("no layout: {state:?}") };
+    let object = text(get(&layout[0], "obj").or_else(|| get(&layout[0], "object")).expect("a block")).unwrap();
+    let page = get(&state, "current_page").expect("a page").clone();
+    let mut seq = 0;
+    let mut edit = |who: usize, inserted: &str| -> Option<String> {
+        seq += 1;
+        let f = [("object", Value::text(&object)), ("pos", Value::Uint(0)), ("removed", Value::Uint(0)),
+                 ("inserted", Value::text(inserted)), ("seq", Value::Uint(seq))];
+        let req = encode(&Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect())).unwrap();
+        let v = decode(&host(who).call("apply_block_edit", &req).unwrap(), &DecodeOptions::STRICT).unwrap();
+        get(&v, "failure").map(|f| get(f, "code").and_then(text).expect("a code"))
+    };
+
+    // The reader opens the page and follows it; its own edit goes nowhere.
+    assert_eq!(edit(1, "one"), None);
+    std::thread::sleep(Duration::from_secs(3));
+    call(host(2), "open_page", &[("page", page)]);
+    let t0 = Instant::now();
+    assert_eq!(edit(1, "two "), None);
+    until(2, &object, |t| t == "two one");
+    println!("a reader follows: ok, after {:?}", t0.elapsed());
+    assert_eq!(edit(2, "NO ").as_deref(), Some("read-only"));
+    println!("a reader's edit is refused: ok");
+
+    // Committed, the reader is shown that; what is typed after is a draft it has to ask for.
+    let state = |who: usize| call(host(who), "get_view_state", &[]);
+    let version = |who: usize| get(&state(who), "shown_version").and_then(text).unwrap();
+    let shows = |who: usize, want: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !want(&version(who)) {
+            assert!(Instant::now() < deadline, "{who} shows version {:?}", version(who));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        version(who)
+    };
+    call(host(1), "mark_ready", &[("note", Value::text("first"))]);
+    call(host(1), "commit_page", &[]);
+    let t0 = Instant::now();
+    let first = shows(2, &|v| !v.is_empty());
+    println!("a reader is shown the commit: ok, after {:?}", t0.elapsed());
+    assert_eq!(version(1), "", "an editor stays on the draft");
+    assert_eq!(edit(1, "draft "), None);
+    std::thread::sleep(Duration::from_secs(4));
+    until(2, &object, |t| t == "two one");
+    let review = get(&state(2), "review").cloned().unwrap();
+    assert_eq!(get(&review, "draft"), Some(&Value::Bool(true)));
+    call(host(2), "show_version", &[]);
+    until(2, &object, |t| t == "draft two one");
+    call(host(2), "show_version", &[("version", Value::text(&first))]);
+    until(2, &object, |t| t == "two one");
+    let changes = call(host(2), "page_changes", &[("from", Value::text(&first))]);
+    assert!(matches!(get(&changes, "changes"), Some(Value::Array(c)) if c.len() == 1), "{changes:?}");
+    let refused = encode(&Value::Map(vec![])).unwrap();
+    let refused = decode(&host(2).call("commit_page", &refused).unwrap(), &DecodeOptions::STRICT).unwrap();
+    assert_eq!(get(&refused, "failure").and_then(|f| get(f, "code")).and_then(text).as_deref(), Some("read-only"));
+    call(host(1), "commit_page", &[("note", Value::text("second"))]);
+    shows(2, &|v| !v.is_empty() && v != first);
+    until(2, &object, |t| t == "draft two one");
+    println!("a reader moves on with the next commit: ok");
+
+    // Put on both lists, it edits.
+    for who in 1..=2 {
+        allow(who, &keys);
+    }
+    turns(2, false);
+    let t0 = Instant::now();
+    assert_eq!(edit(2, "three "), None);
+    for who in 1..=2 {
+        until(who, &object, |t| t == "three draft two one");
+    }
+    println!("a new editor's edit arrives: ok, after {:?}", t0.elapsed());
+
+    // Taken off the first's list only: the second's hub still lets it edit, as a hostile one would.
+    allow(1, &keys[..1]);
+    assert_eq!(edit(2, "BAD "), None);
+    until(2, &object, |t| t == "BAD three draft two one");
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(edit(1, "four "), None);
+    until(1, &object, |t| t == "four three draft two one");
+    until(2, &object, |t| t.contains("four ") && t.contains("BAD "));
+    std::thread::sleep(Duration::from_secs(6));
+    until(1, &object, |t| t == "four three draft two one");
+    let health = hub(host(1), "space_status", &[("space", Value::text("access"))]);
+    let refused = get(&health, "status").and_then(|s| get(s, "refused_frames")).cloned();
+    assert!(matches!(refused, Some(Value::Uint(n)) if n > 0), "refused_frames: {refused:?}");
+    println!("a removed editor's edits stay out: ok ({refused:?} refused)");
+
+    for h in hosts {
+        unsafe { drop(Box::from_raw(h as *mut Host)) };
+    }
+    println!("done");
+    std::process::exit(0);
+}

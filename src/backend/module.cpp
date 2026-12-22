@@ -135,6 +135,7 @@ std::string code_name(hw::Failure_code c) {
         case hw::Failure_code::Not_joined: return "not-joined";
         case hw::Failure_code::Out_of_range: return "out-of-range";
         case hw::Failure_code::Too_large: return "too-large";
+        case hw::Failure_code::Read_only: return "read-only";
         case hw::Failure_code::Failed: break;
     }
     return "failed";
@@ -433,6 +434,7 @@ public:
             set_space_locked(space);
             set(view_.status_message, patch_.status_message, "Joined " + space);
             set(view_.catching_up, patch_.catching_up, true);  // the hub says hello on a join
+            read_space_locked(*c);
             refresh_spaces_locked(*c);
             rebuild_pages_locked(*c);
             if (!hub_pages_.empty()) open_page_locked(*c, hub_pages_.front().obj);
@@ -455,6 +457,7 @@ public:
             last_presence_.clear();
             set(view_.presence, patch_.presence, {});
             set(view_.catching_up, patch_.catching_up, false);
+            set(view_.read_only, patch_.read_only, false);
             refresh_spaces_locked(*c);
             return true;
         });
@@ -560,6 +563,7 @@ public:
             if (!c) return false;
             hw::Kb_canvas_request q;
             q.space = space_;
+            if (view_.read_only) q.committed = true;
             auto ok = ok_of(c->kb_canvas(q), e);
             if (!ok) return false;
             out.canvas.root = hex(ok->root);
@@ -755,6 +759,99 @@ public:
                 u.x = h.x;
                 u.y = h.y;
                 out.entries.push_back(std::move(u));
+            }
+            return true;
+        });
+    }
+
+    // -- committed versions --
+
+    Result<ui::Show_version_response> show_version(Invocation&, const ui::Show_version_request& r) override {
+        return run<ui::Show_version_response>([&](Err& e) {
+            std::optional<Id> version;
+            if (!version_arg(r.version, version, e) || !need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            read_review_locked(*c);
+            follow_ = version && view_.review.committed && *r.version == view_.review.committed->version;
+            version_ = version;
+            show_anew();
+            return rebuild_blocks_locked(*c, &e);
+        });
+    }
+
+    Result<ui::Mark_ready_response> mark_ready(Invocation&, const ui::Mark_ready_request& r) override {
+        return reviewed<ui::Mark_ready_response>([&](HubClient& c, Err& e) {
+            hw::Kb_mark_ready_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.note = r.note;
+            sign(q);
+            return ok_of(c.kb_mark_ready(q), e).has_value();
+        });
+    }
+
+    Result<ui::Withdraw_ready_response> withdraw_ready(Invocation&, const ui::Withdraw_ready_request&) override {
+        return reviewed<ui::Withdraw_ready_response>([&](HubClient& c, Err& e) {
+            hw::Kb_withdraw_ready_request q;
+            q.space = space_;
+            q.page = *page_;
+            sign(q);
+            return ok_of(c.kb_withdraw_ready(q), e).has_value();
+        });
+    }
+
+    Result<ui::Commit_page_response> commit_page(Invocation&, const ui::Commit_page_request& r) override {
+        return reviewed<ui::Commit_page_response>([&](HubClient& c, Err& e) {
+            hw::Kb_commit_page_request q;
+            if (!version_arg(r.version, q.version, e)) return false;
+            q.space = space_;
+            q.page = *page_;
+            q.note = r.note;
+            sign(q);
+            return ok_of(c.kb_commit_page(q), e).has_value();
+        });
+    }
+
+    Result<ui::Page_commits_response> page_commits(Invocation&, const ui::Page_commits_request&) override {
+        return answer<ui::Page_commits_response>([&](Err& e, auto& out) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_page_commits_request q;
+            q.space = space_;
+            q.page = *page_;
+            auto ok = ok_of(c->kb_page_commits(q), e);
+            if (!ok) return false;
+            for (const auto& commit : ok->commits) out.commits.push_back(commit_of(commit));
+            return true;
+        });
+    }
+
+    Result<ui::Page_changes_response> page_changes(Invocation&, const ui::Page_changes_request& r) override {
+        return answer<ui::Page_changes_response>([&](Err& e, auto& out) {
+            hw::Kb_page_changes_request q;
+            if (!version_arg(r.from, q.from, e) || !version_arg(r.to, q.to, e) || !need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            q.space = space_;
+            q.page = *page_;
+            auto ok = ok_of(c->kb_page_changes(q), e);
+            if (!ok) return false;
+            out.changes.reserve(ok->changes.size());
+            for (const auto& h : ok->changes) {
+                ui::Change u;
+                u.change = change_name(h.change);
+                u.kind = clip(h.kind, 256);
+                u.gap = h.gap;
+                u.parts.reserve(h.parts.size());
+                for (const auto& p : h.parts) {
+                    ui::Change_part part;
+                    part.op = p.op == hw::Kb_change_part_Op::Same ? "same" : p.op == hw::Kb_change_part_Op::Added ? "added" : "removed";
+                    part.text = p.text;
+                    u.parts.push_back(std::move(part));
+                }
+                out.changes.push_back(std::move(u));
             }
             return true;
         });
@@ -1500,8 +1597,77 @@ private:
         watched_space_ = space;
     }
 
+    static ui::Commit commit_of(const hw::Kb_commit& h) {
+        ui::Commit u;
+        u.version = hex(h.version);
+        u.author = clip(h.author, 64);
+        u.at_ms = h.at_ms;
+        u.note = clip(h.note, 1024);
+        return u;
+    }
+
+    static std::string change_name(hw::Kb_change_Change c) {
+        switch (c) {
+            case hw::Kb_change_Change::Added: return "added";
+            case hw::Kb_change_Change::Removed: return "removed";
+            case hw::Kb_change_Change::Changed: return "changed";
+            case hw::Kb_change_Change::Moved: return "moved";
+            case hw::Kb_change_Change::Format: break;
+        }
+        return "format";
+    }
+
+    bool version_arg(const std::optional<std::string>& arg, std::optional<Id>& out, Err& e) {
+        if (!arg) return true;
+        out = parse_id(*arg);
+        return out.has_value() || fail(e, "invalid-argument", "not a version");
+    }
+
+    // A change to where the open document stands, and what the view shows of it after.
+    template <class Resp, class F>
+    Result<Resp> reviewed(F f) {
+        return run<Resp>([&](Err& e) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c || !f(*c, e)) return false;
+            read_review_locked(*c);
+            if (follow_) rebuild_blocks_locked(*c);
+            return true;
+        });
+    }
+
+    void read_review_locked(HubClient& c) {
+        review_due_ = false;
+        if (!page_) return;
+        hw::Kb_page_review_request q;
+        q.space = space_;
+        q.page = *page_;
+        Err e;
+        Timer t("  kb_page_review");
+        auto ok = ok_of(c.kb_page_review(q), e);
+        if (!ok) return;
+        ui::Review u;
+        u.draft = ok->review.draft;
+        u.commits = ok->review.commits;
+        if (ok->review.committed) u.committed = commit_of(*ok->review.committed);
+        if (ok->review.ready) u.ready = commit_of(*ok->review.ready);
+        set(view_.review, patch_.review, std::move(u));
+        // One may only read the space: the committed version is the document.
+        if (follow_ && view_.review.committed) version_ = parse_id(view_.review.committed->version);
+    }
+
+    // The next read is of another version: every text and the layout go out again.
+    void show_anew() {
+        structure_.clear();
+        shown_anew_ = true;
+    }
+
     void close_page_locked() {
         page_.reset();
+        version_.reset();
+        follow_ = false;
+        set(view_.review, patch_.review, ui::Review{});
+        set(view_.shown_version, patch_.shown_version, std::string());
         structure_.clear();
         content_.clear();
         set(view_.current_page, patch_.current_page, std::string());
@@ -1522,6 +1688,8 @@ private:
         close_page_locked();
         page_ = page;
         set(view_.current_page, patch_.current_page, hex(page));
+        follow_ = view_.read_only;
+        read_review_locked(c);
         rebuild_blocks_locked(c);
         return true;
     }
@@ -1629,6 +1797,7 @@ private:
         Timer t("rebuild_pages");
         hw::Kb_page_tree_request q;
         q.space = space_;
+        if (view_.read_only) q.committed = true;
         Err e;
         auto ok = ok_of(c.kb_page_tree(q), e);
         if (!ok) return unread("the page list", e);
@@ -1684,16 +1853,33 @@ private:
         emit(std::move(ev));
     }
 
-    void rebuild_blocks_locked(HubClient& c) {
-        if (!page_) return;
+    bool rebuild_blocks_locked(HubClient& c, Err* err = nullptr) {
+        if (!page_) return true;
         Timer total("rebuild_blocks");
-        Err e;
+        Err local;
+        Err& e = err ? *err : local;
+        review_due_ = true;
         hw::Kb_page_blocks_request q;
         q.space = space_;
         q.page = *page_;
+        q.version = version_;
         Timer read("  kb_page_blocks");
         auto ok = ok_of(c.kb_page_blocks(q), e);
-        if (!ok) return unread("the page", e);
+        if (!ok && version_) {
+            // Not all of it is here yet: the draft until it is.
+            if (err) version_.reset();
+            q.version.reset();
+            Err again;
+            ok = ok_of(c.kb_page_blocks(q), again);
+        }
+        if (!ok) {
+            unread("the page", e);
+            return false;
+        }
+        const std::string shown = q.version ? hex(*q.version) : std::string();
+        if (shown != view_.shown_version) show_anew();
+        set(view_.shown_version, patch_.shown_version, shown);
+        const bool anew = std::exchange(shown_anew_, false);
         read.detail = std::to_string(ok->page.leaves.size()) + " leaves";
         read.stop();
         told_unread_ = false;
@@ -1719,7 +1905,7 @@ private:
             Content content{leaf.text, leaf.rev, to_ui(leaf.spans), to_ui(leaf.embeds, applied_seq_)};
             const std::string obj = hex(leaf.block.obj);
             const auto it = content_.find(obj);
-            const bool changed = it != content_.end() && !(it->second == content);
+            const bool changed = it != content_.end() && (anew || !(it->second == content));
             // Also when only our edit seq moved (typed and deleted within one read; a block
             // edited before a read first saw it): the view waits for a push covering it.
             const std::uint64_t applied = seq_of(applied_seq_, obj);
@@ -1731,7 +1917,7 @@ private:
                 ev.rev = content.rev;
                 ev.spans = content.spans;
                 ev.embeds = content.embeds;
-                ev.forced = false;
+                ev.forced = anew;
                 ev.seq = applied;
                 reported = applied;
                 emit(std::move(ev));
@@ -1739,6 +1925,11 @@ private:
             next.emplace(obj, std::move(content));
         }
         content_ = std::move(next);
+        if (q.version) {
+            // Comments are on the draft.
+            set(view_.comments, patch_.comments, {});
+            return true;
+        }
 
         hw::Kb_comments_request cq;
         cq.space = space_;
@@ -1770,6 +1961,7 @@ private:
             }
             set(view_.comments, patch_.comments, std::move(out));
         }
+        return true;
     }
 
     // -- presence --
@@ -1798,21 +1990,41 @@ private:
         return ok_of(c.announce_presence(q), e).has_value();
     }
 
+    void read_space_locked(HubClient& c) {
+        hw::Space_status_request q;
+        q.space = space_;
+        Err e;
+        auto ok = ok_of(c.space_status(q), e);
+        if (!ok) return;
+        set(view_.catching_up, patch_.catching_up, ok->status.catching_up);
+        const bool reads = ok->status.access == hw::Access_mode::Read;
+        if (reads == view_.read_only) return;
+        set(view_.read_only, patch_.read_only, reads);
+        // One who may only read is shown what is committed.
+        follow_ = reads;
+        version_.reset();
+        read_review_locked(c);
+        rebuild_locked(c);
+        ui::Canvas_changed_event ev;
+        ev.space = space_;
+        emit(std::move(ev));
+    }
+
     void presence_tick_locked(HubClient& c) {
         if (space_.empty()) {
             set(view_.presence, patch_.presence, {});
             set(view_.catching_up, patch_.catching_up, false);
+            set(view_.read_only, patch_.read_only, false);
             return;
         }
         Err e;
         if (!last_presence_.empty()) announce_locked(c, e);  // outlive the hub's presence TTL
         read_status_locked(c, false);
-        {
-            hw::Space_status_request q;
-            q.space = space_;
-            Err se;
-            if (auto ok = ok_of(c.space_status(q), se))
-                set(view_.catching_up, patch_.catching_up, ok->status.catching_up);
+        read_space_locked(c);
+        if (review_due_) {
+            const auto was = version_;
+            read_review_locked(c);
+            if (version_ != was) rebuild_blocks_locked(c);
         }
         hw::Presence_request q;
         q.space = space_;
@@ -1950,6 +2162,11 @@ private:
     std::uint64_t max_frame_ = 0;
     std::optional<std::uint64_t> dropped_seen_;
     std::optional<Id> page_;
+    // The version of it shown (none: the draft), and whether that is whichever is committed.
+    std::optional<Id> version_;
+    bool follow_ = false;
+    bool shown_anew_ = false;
+    bool review_due_ = false;  // `review` may be behind the page
     ui::Get_view_state_response view_;
     ui::View_state_changed_event patch_;
     bool patched_ = false;

@@ -21,6 +21,12 @@
     QVariant canvas_tidy(QVariantMap args) override;
     QVariant canvas_delete(QVariantMap args) override;
     QVariant board_log(QVariantMap args) override;
+    QVariant show_version(QVariantMap args) override;
+    QVariant mark_ready(QVariantMap args) override;
+    QVariant withdraw_ready(QVariantMap args) override;
+    QVariant commit_page(QVariantMap args) override;
+    QVariant page_commits(QVariantMap args) override;
+    QVariant page_changes(QVariantMap args) override;
     QVariant title_enter(QVariantMap args) override;
     QVariant apply_block_edit(QVariantMap args) override;
     QVariant split_block(QVariantMap args) override;

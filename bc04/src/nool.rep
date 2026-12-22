@@ -17,6 +17,9 @@ class Nool
     PROP(QVariant recentSpaces READONLY)
     PROP(QVariant presence READONLY)
     PROP(QVariant catchingUp READONLY)
+    PROP(QVariant readOnly READONLY)
+    PROP(QVariant review READONLY)
+    PROP(QVariant shownVersion READONLY)
     // The hub link is up and the view may call (logos-core-nim's isViewModuleReady).
     PROP(bool hostReady=false READONLY)
     // The page list as rows: 0.4.x's model replica drops rows that land while it starts.
@@ -56,6 +59,12 @@ class Nool
     SLOT(QVariant canvas_tidy(QVariantMap args))
     SLOT(QVariant canvas_delete(QVariantMap args))
     SLOT(QVariant board_log(QVariantMap args))
+    SLOT(QVariant show_version(QVariantMap args))
+    SLOT(QVariant mark_ready(QVariantMap args))
+    SLOT(QVariant withdraw_ready(QVariantMap args))
+    SLOT(QVariant commit_page(QVariantMap args))
+    SLOT(QVariant page_commits(QVariantMap args))
+    SLOT(QVariant page_changes(QVariantMap args))
     SLOT(QVariant title_enter(QVariantMap args))
     SLOT(QVariant apply_block_edit(QVariantMap args))
     SLOT(QVariant split_block(QVariantMap args))

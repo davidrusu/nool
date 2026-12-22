@@ -22,6 +22,12 @@ QVariant NoolBackend::canvas_rename(QVariantMap args) { return forward("canvas_r
 QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward("canvas_tidy", args); }
 QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward("canvas_delete", args); }
 QVariant NoolBackend::board_log(QVariantMap args) { return forward("board_log", args); }
+QVariant NoolBackend::show_version(QVariantMap args) { return forward("show_version", args); }
+QVariant NoolBackend::mark_ready(QVariantMap args) { return forward("mark_ready", args); }
+QVariant NoolBackend::withdraw_ready(QVariantMap args) { return forward("withdraw_ready", args); }
+QVariant NoolBackend::commit_page(QVariantMap args) { return forward("commit_page", args); }
+QVariant NoolBackend::page_commits(QVariantMap args) { return forward("page_commits", args); }
+QVariant NoolBackend::page_changes(QVariantMap args) { return forward("page_changes", args); }
 QVariant NoolBackend::title_enter(QVariantMap args) { return forward("title_enter", args); }
 QVariant NoolBackend::apply_block_edit(QVariantMap args) { return forward("apply_block_edit", args); }
 QVariant NoolBackend::split_block(QVariantMap args) { return forward("split_block", args); }
@@ -69,6 +75,9 @@ void NoolBackend::setStateField(const QString& field, const QVariant& value)
     if (field == QLatin1String("recent_spaces")) { setRecentSpaces(value); return; }
     if (field == QLatin1String("presence")) { setPresence(value); return; }
     if (field == QLatin1String("catching_up")) { setCatchingUp(value); return; }
+    if (field == QLatin1String("read_only")) { setReadOnly(value); return; }
+    if (field == QLatin1String("review")) { setReview(value); return; }
+    if (field == QLatin1String("shown_version")) { setShownVersion(value); return; }
 }
 
 // A backend event (its qualified id) onto its signal; false for one the view does not take.

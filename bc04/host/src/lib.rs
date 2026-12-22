@@ -303,6 +303,17 @@ impl Host {
         }
     }
 
+    /// The same for one of the hub's own methods, which the view does not reach.
+    pub fn call_hub(&self, method: &str, params: &[u8]) -> Result<Vec<u8>, Failure> {
+        if self.inner.stopping.load(Ordering::Acquire) {
+            return Err(Failure::new(ErrorCode::NotReady, "nool is stopping"));
+        }
+        match self.inner.hub.get() {
+            Some(h) => h.call(method, params),
+            None => Err(Failure::new(ErrorCode::NotReady, "the hub is not loaded")),
+        }
+    }
+
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
     }

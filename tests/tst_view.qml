@@ -40,6 +40,16 @@ Item {
         property string pageTitle: "Home"
         property string statusMessage: "Online"
         property bool offline: false
+        property bool readOnly: false
+        property string shownVersion: ""
+        property var review: ({ draft: true, commits: 0 })
+        property var changes: []
+        function page_changes(a) { rec("page_changes", a); return { result: { changes: changes } } }
+        function page_commits(a) { rec("page_commits", a); return { result: { commits: review.committed ? [review.committed] : [] } } }
+        function commit_page(a) { return rec("commit_page", a) }
+        function mark_ready(a) { return rec("mark_ready", a) }
+        function withdraw_ready(a) { return rec("withdraw_ready", a) }
+        function show_version(a) { return rec("show_version", a) }
         property var comments: []
         property var presence: []
         property var titleConflict: []
@@ -73,6 +83,97 @@ Item {
     TestCase {
         name: "view"
         when: windowShown
+
+        function named(n) { return top.findBy(view.item, function(it) { return it.objectName === n }) }
+
+        function test_a_draft_is_reviewed_and_committed() {
+            reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])
+            var standing = named("standing"), v = function(c) { return String(c).repeat(64) }
+            compare(standing.text, "draft")
+            backend.changes = [
+                { change: "changed", kind: "title", gap: 0, parts: [{ op: "removed", text: "Plan" }, { op: "added", text: "Plans <b>" }] },
+                { change: "added", kind: "", gap: 3, parts: [{ op: "added", text: "a new line" }] },
+                { change: "moved", kind: "", gap: 1, parts: [{ op: "same", text: "x".repeat(400) }] }]
+            mouseClick(standing)
+            var panel = findChild(view.item, "reviewPanel")
+            tryCompare(panel, "opened", true)
+            compare(panel.changes.length, 3)
+            verify(panel.html(backend.changes[0]).indexOf("&lt;b&gt;") > 0, "a peer's text is text")
+            verify(top.calls.indexOf("page_changes {}") >= 0)
+            var inside = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n }) }
+            keyClick(Qt.Key_H); keyClick(Qt.Key_I)
+            mouseClick(inside("readyButton"))
+            tryVerify(function() { return top.calls.indexOf('mark_ready {"note":"hi"}') >= 0 })
+            tryCompare(panel, "visible", false)
+
+            // Marked: the panel compares and commits that version, whatever was typed since.
+            backend.review = { draft: true, commits: 0, ready: { version: v("a"), author: "ann", at_ms: Date.now(), note: "please" } }
+            compare(standing.text, "ready to commit")
+            top.calls = []
+            mouseClick(standing)
+            tryCompare(panel, "opened", true)
+            verify(top.calls.indexOf('page_changes {"to":"' + v("a") + '"}') >= 0)
+            verify(!inside("readyButton").visible && inside("withdrawButton").visible)
+            mouseClick(inside("commitButton"))
+            tryVerify(function() { return top.calls.indexOf('commit_page {"version":"' + v("a") + '"}') >= 0 })
+            tryCompare(panel, "visible", false)
+
+            // Committed: another version on screen takes no edits, and says how to get back.
+            backend.review = { draft: false, commits: 1, committed: { version: v("a"), author: "ann", at_ms: Date.now(), note: "" } }
+            compare(standing.text, "committed just now")
+            verify(!named("otherFace").visible)
+            backend.shownVersion = v("a")
+            verify(named("otherFace").visible)
+            top.calls = []
+            var ed = top.editorOf(Maps.m.leafRegistry[top.oid("1")])
+            ed.forceActiveFocus()
+            keyClick(Qt.Key_X); keyClick(Qt.Key_Return)
+            compare(top.calls.filter(function(c) { return /^(apply|split)/.test(c) }), [])
+            mouseClick(named("otherFace"))
+            tryVerify(function() { return top.calls.indexOf("show_version {}") >= 0 })
+            backend.shownVersion = ""
+            backend.review = { draft: true, commits: 0 }
+            top.calls = []
+        }
+        // A reader's keys, handle and gestures change nothing, on screen or in the hub.
+        function test_a_reader_changes_nothing() {
+            var v = view.item, l = null
+            reset([top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("3", "gamma")])
+            tryVerify(function() { l = Maps.m.leafRegistry[top.oid("1")]; return !!l })
+            backend.readOnly = true
+            top.calls = []
+            var ed = top.editorOf(l), was = ed.getText(0, ed.length)
+            ed.forceActiveFocus()
+            ed.cursorPosition = 2
+            keyClick(Qt.Key_X)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Backspace)
+            keyClick(Qt.Key_K, Qt.MetaModifier)
+            keyClick(Qt.Key_D, Qt.MetaModifier)
+            keyClick(Qt.Key_Up, Qt.AltModifier)
+            ed.cursorPosition = 0
+            keyClick(Qt.Key_Backspace)
+            ed.selectAll()
+            keyClick(Qt.Key_B, Qt.ControlModifier)
+            keyClick(Qt.Key_X, Qt.ControlModifier)
+            wait(400)
+            compare(ed.getText(0, ed.length), was)
+            var sent = top.calls.filter(function(c) { return !/^(announce_presence|set_handle|start) /.test(c) })
+            compare(sent, [])
+            verify(!top.handleOf(l).visible)
+            verify(top.findBy(v, function(it) { return it.objectName === "readOnlyNote" }).visible)
+            // An editor again: the same key goes through.
+            backend.readOnly = false
+            ed.deselect()
+            ed.cursorPosition = 2
+            keyClick(Qt.Key_X)
+            tryVerify(function() { return top.calls.some(function(c) { return /^apply_block_edit /.test(c) }) })
+            compare(top.findBy(v, function(it) { return it.objectName === "readOnlyNote" }).visible, false)
+            // As it was, for the tests after this one.
+            keyClick(Qt.Key_Backspace)
+            wait(300)
+            top.calls = []
+        }
         function v() { return view.item }
         function reset(layout) { backend.layout = layout; wait(150); top.calls = [] }
 

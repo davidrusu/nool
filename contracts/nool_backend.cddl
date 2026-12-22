@@ -113,6 +113,23 @@ nool_view.peer = {
   caret: uint32,
 }
 
+; A version of a document put up for commit, or committed: who by (a handle), when, and why.
+nool_view.commit = {
+  version: nool_view.hex,
+  author: tstr .size (0..64),
+  at_ms: uint64,
+  note: tstr .size (0..1024),
+}
+
+; Where the open document stands (nool_module's "committed versions"). `draft`: what editors wrote
+; differs from the committed version, or there is none.
+nool_view.review = {
+  draft: bool,
+  commits: uint32,
+  ? committed: nool_view.commit,
+  ? ready: nool_view.commit,
+}
+
 ; -- view state --
 
 nool_view.get_view_state_request = {}
@@ -134,6 +151,13 @@ nool_view.get_view_state_response = {
   presence: [* nool_view.peer],
   ; The open space is still arriving from a peer (the hub's space_status `catching_up`).
   catching_up: bool,
+  ; The open space has an editor list without this hub on it (the hub's space_status `access`):
+  ; every gesture that edits fails with `read-only`.
+  read_only: bool,
+  review: nool_view.review,
+  ; The version of the open document `layout` shows, which nobody can edit; "" is the draft. In a
+  ; space one may only read, a document opens on its committed version.
+  shown_version: nool_view.ref,
 }
 
 nool_view.view_state_changed_event = {
@@ -149,6 +173,9 @@ nool_view.view_state_changed_event = {
   ? recent_spaces: [* tstr .size (1..64)],
   ? presence: [* nool_view.peer],
   ? catching_up: bool,
+  ? read_only: bool,
+  ? review: nool_view.review,
+  ? shown_version: nool_view.ref,
 }
 
 ; -- the page list (sidebar) --
@@ -346,6 +373,42 @@ nool_view.board_log_entry = {
 
 nool_view.board_log_request = { ? limit: uint32 }
 nool_view.board_log_response = { entries: [* nool_view.board_log_entry] } / { failure: nool_view.failure }
+
+; -- committed versions --
+
+; Shows a version of the open document; without one, the draft. On the committed one, the view
+; moves on with later commits.
+nool_view.show_version_request = { ? version: nool_view.hex }
+nool_view.show_version_response = {} / { failure: nool_view.failure }
+
+; The draft as it is now is up for commit.
+nool_view.mark_ready_request = { ? note: tstr .size (0..1024) }
+nool_view.mark_ready_response = {} / { failure: nool_view.failure }
+
+nool_view.withdraw_ready_request = {}
+nool_view.withdraw_ready_response = {} / { failure: nool_view.failure }
+
+; Commits `version`, or the draft as it is now.
+nool_view.commit_page_request = { ? version: nool_view.hex, ? note: tstr .size (0..1024) }
+nool_view.commit_page_response = {} / { failure: nool_view.failure }
+
+; The open document's commits, newest first.
+nool_view.page_commits_request = {}
+nool_view.page_commits_response = { commits: [* nool_view.commit] } / { failure: nool_view.failure }
+
+; What differs from one version of the open document (absent: an empty one) to another (absent:
+; the draft): nool_module's kb_change.
+nool_view.change_part = { op: tstr .size (1..16), text: tstr }
+
+nool_view.change = {
+  change: tstr .size (1..16),
+  kind: tstr .size (0..256),
+  gap: uint32,
+  parts: [* nool_view.change_part],
+}
+
+nool_view.page_changes_request = { ? from: nool_view.hex, ? to: nool_view.hex }
+nool_view.page_changes_response = { changes: [* nool_view.change] } / { failure: nool_view.failure }
 
 ; Enter in the title: a fresh first block (kb.js title keydown).
 nool_view.title_enter_request = {}

@@ -393,9 +393,19 @@ Rectangle {
             var why = e && (e.message || e.detail || e.code) || String(e)
             root.reportError(method.replace(/_/g, " ") + " was refused: " + why)
         }
+        // The methods that change the space.
+        readonly property var edits: /^(withdraw|commit|new|delete|rename|drop|canvas|title|apply|split|join_block|set_block|mark|unmark|upload|add|reply|resolve|insert|table|move|make|paste)_?/
+        // Those that change the open document.
+        readonly property var pageEdits: /^(rename_page|title_enter|apply_|split_|join_block|set_block|mark_block|unmark|upload|add_|insert|table|move_block|drop_block|drop_to|make|paste)/
         function call(method, args, onOk, onErr) {
             if (!d.ready || !d.backend || typeof d.backend[method] !== "function")
                 return
+            // Refused here: the hub would only say so after the change had shown.
+            if ((root.readOnly && edits.test(method)) || (root.shownVersion !== "" && pageEdits.test(method))) {
+                root.sayReadOnly()
+                if (onErr) onErr({ kind: "domain", code: "read-only", message: "", detail: "" })
+                return
+            }
             queue.push({ method: method, args: args, onOk: onOk, onErr: onErr })
             pump()
         }
@@ -464,10 +474,13 @@ Rectangle {
         function dropPage(src, target, zone) {
             call("drop_page", { src: src, target: target, zone: zone })
         }
+        // A version of the open document, "" for the draft.
+        function showVersion(v) { titleField.commit(); call("show_version", v ? { version: v } : {}) }
         function titleEnter() { call("title_enter", {}) }
         // Each edit carries a sequence number; block_updated says which of
         // ours it includes (root.editCaughtUp).
         function applyBlockEdit(object, pos, removed, inserted) {
+            if (root.pageReadOnly) { root.sayReadOnly(); return }
             var seq = ++root.editSeq
             Maps.m.lastEditSeq[object] = seq
             var last = queue.length > 0 ? queue[queue.length - 1] : null
@@ -576,6 +589,7 @@ Rectangle {
         function insertImage(object) {
             if (!d.ready)
                 return
+            if (root.pageReadOnly) { root.sayReadOnly(); return }
             if (d.bc04) {
                 imagePicker.pick(object)
                 return
@@ -745,6 +759,15 @@ Rectangle {
     readonly property var presence: (d.ready && d.backend && d.backend.presence) || []
     // The open space is still arriving from a peer.
     readonly property bool catchingUp: !!(d.ready && d.backend && d.backend.catchingUp)
+    // The space has an editor list, and this Nool is not on it.
+    readonly property bool readOnly: !!(d.ready && d.backend && d.backend.readOnly)
+    // The version of the open document that is shown; "" is the draft, the one that is written in.
+    readonly property string shownVersion: (d.ready && d.backend && d.backend.shownVersion) || ""
+    readonly property var review: (d.ready && d.backend && d.backend.review) || ({ draft: true, commits: 0 })
+    readonly property bool pageReadOnly: readOnly || shownVersion !== ""
+    function sayReadOnly() {
+        toast.show(readOnly ? "you can read this space, not change it" : "this is a committed version — go back to the draft to change it", th.amber)
+    }
     // A blank page's first line: one of a few, stable per page.
     readonly property var blankLines: [
         "type, or / for headings, lists and code",
@@ -2088,6 +2111,24 @@ Rectangle {
             canvasView.arrive(row.obj)
         }
     }
+    ReviewPanel {
+        id: reviewPanel
+        parent: root
+        x: Math.round((root.width - width) / 2)
+        y: Math.round(Math.max(12, Math.min(90, root.height * 0.1)))
+        width: Math.min(620, root.width - 32)
+        room: root.height - y - 24
+        height: Math.min(implicitHeight, room)
+        hub: hub
+        th: root.th
+        light: root.light
+        proseFont: root.proseFont
+        review: root.review
+        canEdit: !root.readOnly
+        shown: root.shownVersion
+        page: root.currentPage
+        onDone: function(what) { toast.show(what, root.th.accent) }
+    }
     Popup {
         id: finder
         objectName: "finder"
@@ -2365,6 +2406,7 @@ Rectangle {
     // The pending-keys source for Enter in the page title (not a block id).
     readonly property string titleSrc: "#title"
     function structural(object, method, args, keys) {
+        if (pageReadOnly) { sayReadOnly(); return }
         pendingKeys.src = object
         pendingKeys.keys = keys || ""
         pendingTimeout.interval = 5000
@@ -2556,6 +2598,19 @@ Rectangle {
                             }
                         }
                     }
+                }
+                Label {
+                    objectName: "readOnlyNote"
+                    visible: root.readOnly && root.joinedSpace !== ""
+                    Layout.leftMargin: 4
+                    text: "read only"
+                    color: root.th.dim
+                    font.family: root.proseFont
+                    font.pixelSize: 12
+                    HoverHandler { id: readOnlyHover }
+                    ToolTip.visible: readOnlyHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "only this space's editors can change it"
                 }
                 Item { Layout.fillWidth: true }
                 Row {
@@ -3155,6 +3210,7 @@ Rectangle {
             light: root.light
             proseFont: root.proseFont
             hub: hub
+            readOnly: root.readOnly
             space: root.joinedSpace
             currentPage: root.currentPage
             pageRows: d.pagesView
@@ -3545,6 +3601,7 @@ Rectangle {
                             }
                         }
                         Label {
+                            id: escLabel
                             leftPadding: root.parentTrail.length > 0 ? 10 : 0
                             visible: root.joinedSpace !== ""
                             text: "Esc back to the card"
@@ -3555,12 +3612,48 @@ Rectangle {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: root.zoomOutToCanvas() }
                         }
+                        // Where the document stands; behind it, what changed and the way to commit it.
+                        Label {
+                            id: standing
+                            objectName: "standing"
+                            readonly property var last: root.review.committed || null
+                            visible: root.joinedSpace !== ""
+                            leftPadding: 14
+                            textFormat: Text.PlainText
+                            text: root.shownVersion !== "" && last && last.version !== root.shownVersion ? "an earlier commit"
+                                : root.shownVersion !== "" ? "committed " + reviewPanel.when(last ? last.at_ms : 0)
+                                : root.review.ready ? "ready to commit"
+                                : !last ? "draft"
+                                : root.review.draft ? "changed since the last commit" : "committed " + reviewPanel.when(last.at_ms)
+                            color: standingArea.containsMouse ? root.th.text : root.review.ready && root.shownVersion === "" ? root.th.accent : root.th.dim
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                            MouseArea { id: standingArea; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: { titleField.commit(); reviewPanel.ask() } }
+                        }
+                        // The other face of it: the draft, or for a reader the committed version.
+                        Label {
+                            objectName: "otherFace"
+                            visible: root.shownVersion !== "" ? root.review.draft || !root.readOnly || !standing.last || standing.last.version !== root.shownVersion
+                                                              : root.readOnly && standing.last !== null
+                            leftPadding: 14
+                            textFormat: Text.PlainText
+                            text: root.shownVersion === "" ? "see the committed version" : root.readOnly && root.review.draft ? "see the newer draft" : "back to the draft"
+                            color: otherArea.containsMouse ? root.th.text : root.th.accent
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                            MouseArea { id: otherArea; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: hub.showVersion(root.shownVersion === "" ? standing.last.version : "") }
+                        }
                     }
 
                     // The title is line zero of the document. It wraps: a
                     // one-line field scrolls a long title under its first letters.
                     TextArea {
                         id: titleField
+                        readOnly: root.pageReadOnly
                         wrapMode: TextEdit.Wrap
                         topPadding: 0; bottomPadding: 0
                         Layout.fillWidth: true
@@ -4404,6 +4497,7 @@ Rectangle {
                 })
             }
             function undoEdit(redo) {
+                if (root.pageReadOnly) return
                 var from = redo ? redos : undos, to = redo ? undos : redos
                 while (from.length > 0) {
                     var e = from.pop()
@@ -4417,6 +4511,7 @@ Rectangle {
             // One edit of our own, straight to the hub.
             function edit(e, unrecorded) {
                 if (!e || !d.ready || pendingKeys.src !== "") return false
+                if (root.pageReadOnly) { root.sayReadOnly(); return false }
                 var was = plainText().substr(e.pos, e.removed)
                 if (e.removed > 0) localRemove(e.pos, e.removed, true)
                 if (e.inserted !== "") localInsert(e.pos, e.inserted, true)
@@ -4970,6 +5065,7 @@ Rectangle {
                     // the block is hovered.
                     Label {
                         id: handle
+                        visible: !root.pageReadOnly
                         text: "⠿"
                         parent: leafRoot
                         x: -20
@@ -5097,6 +5193,7 @@ Rectangle {
 
                         TextArea {
                             id: blockEditor
+                            readOnly: root.pageReadOnly
                             Repeater {
                                 model: leafRoot.matchRects
                                 Rectangle {
@@ -5141,7 +5238,7 @@ Rectangle {
                             // swaps (or reflows) on focus/blur. Only the
                             // display-equation face still replaces it.
                             opacity: eqFace.visible ? 0 : 1
-                            placeholderText: root.flatLeaves.length === 1 ? root.blankLine(root.currentPage)
+                            placeholderText: root.pageReadOnly ? "" : root.flatLeaves.length === 1 ? root.blankLine(root.currentPage)
                                              : (activeFocus ? "type / for blocks" : "")
                             placeholderTextColor: root.th.dimmer
 
@@ -5991,6 +6088,7 @@ Rectangle {
                                                 model: tableRow.cells.length
                                                 TextArea {
                                                     id: cellField
+                                                    readOnly: root.pageReadOnly
                                                     required property int index
                                                     readonly property var cell: tableRow.cells[index] || ({ obj: "", text: "" })
                                                     // The text this cell's edit diffs from: the

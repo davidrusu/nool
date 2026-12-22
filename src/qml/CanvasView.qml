@@ -109,6 +109,7 @@ Item {
 
     // ── state ─────────────────────────────────────────────────────────────
     property var model: null          // { root, nodes } as read (plain JS)
+    property bool readOnly: false     // the space is not this Nool's to change
     property bool live: false         // read from the hub's canvas (else from the page list)
     property bool loading: false
     property bool loadAgain: false
@@ -1835,14 +1836,14 @@ Item {
                             if (!boardDel.isCur && !boardDel.b.root) cv.goTo({ k: "board", id: boardDel.b.obj })
                         }
                         onDoubleTapped: {
-                            if (boardDel.isCur) cv.newAt("doc")
+                            if (boardDel.isCur && !cv.readOnly) cv.newAt("doc")
                         }
                     }
 
                     // An empty board says so, once it is wide enough; a click there starts a
                     // document on it. Constant size on screen.
                     Item {
-                        visible: boardDel.b.empty && !boardDel.b.root && boardDel.px * boardDel.b.w >= 200
+                        visible: !cv.readOnly && boardDel.b.empty && !boardDel.b.root && boardDel.px * boardDel.b.w >= 200
                         width: emptyRow.implicitWidth + 16
                         height: 28
                         x: (boardDel.b.w - width) / 2
@@ -1925,6 +1926,7 @@ Item {
                         }
                         DragHandler {
                             target: null
+                            enabled: !cv.readOnly
                             // Once it has the drag, the pan underneath may not take it over.
                             grabPermissions: PointerHandler.CanTakeOverFromAnything
                             onActiveChanged: {
@@ -2203,6 +2205,7 @@ Item {
                     DragHandler {
                         target: null
                         acceptedModifiers: Qt.NoModifier
+                        enabled: !cv.readOnly
                         // Once it has the drag, the pan underneath may not take it over.
                         grabPermissions: PointerHandler.CanTakeOverFromAnything
                         onActiveChanged: card.dragActive(this, false)
@@ -2212,6 +2215,7 @@ Item {
                     DragHandler {
                         target: null
                         acceptedModifiers: Qt.AltModifier
+                        enabled: !cv.readOnly
                         // Once it has the drag, the pan underneath may not take it over.
                         grabPermissions: PointerHandler.CanTakeOverFromAnything
                         onActiveChanged: card.dragActive(this, true)
@@ -2414,7 +2418,7 @@ Item {
         anchors.rightMargin: cv.historyOpen ? 314 : 14
         y: 14
         spacing: 2
-        visible: cv.boards[cv.rootId] !== undefined
+        visible: cv.boards[cv.rootId] !== undefined && !cv.readOnly
         ChromeButton {
             text: "+ Board"
             tip: "A new board on this board (B: where the pointer is)"
@@ -2541,7 +2545,7 @@ Item {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             visible: cv.everLoaded
-            text: cv.live ? "Double-click to start a document, or press B for a board."
+            text: cv.readOnly ? "" : cv.live ? "Double-click to start a document, or press B for a board."
                           : "Start a document with + Document."
             color: cv.muted
             font.family: cv.proseFont; font.pixelSize: 13
@@ -2781,24 +2785,24 @@ Item {
         }
         MenuItem {
             text: "Rename…"
-            enabled: cv.live
+            enabled: cv.live && !cv.readOnly
             onTriggered: renamer.ask(cardMenu.target.obj, cardMenu.target.title)
         }
         MenuItem {
             text: "Tidy up"
-            visible: !!cardMenu.target.board && cv.live
+            visible: !!cardMenu.target.board && cv.live && !cv.readOnly
             height: visible ? implicitHeight : 0
             onTriggered: cv.gesture("canvas_tidy", { board: cardMenu.target.obj })
         }
         MenuItem {
             text: "Take off this board"
-            visible: !!cardMenu.target.ref
+            visible: !!cardMenu.target.ref && !cv.readOnly
             height: visible ? implicitHeight : 0
             onTriggered: cv.gesture("canvas_remove_ref", { board: cardMenu.target.boardObj, doc: cardMenu.target.obj })
         }
         MenuItem {
             text: "Delete…"
-            enabled: cv.live && !cardMenu.target.notes
+            enabled: cv.live && !cardMenu.target.notes && !cv.readOnly
             onTriggered: deleter.ask(cardMenu.target)
         }
     }
@@ -2816,16 +2820,17 @@ Item {
         }
         MenuItem {
             text: "Tidy up"
-            enabled: cv.live
+            enabled: cv.live && !cv.readOnly
             onTriggered: cv.gesture("canvas_tidy", { board: groundMenu.target.obj === cv.rootId ? "" : groundMenu.target.obj })
         }
         MenuItem {
             text: "New document here"
+            enabled: !cv.readOnly
             onTriggered: cv.newOn("doc", groundMenu.target, null)
         }
         MenuItem {
             text: "New board here"
-            enabled: cv.live
+            enabled: cv.live && !cv.readOnly
             onTriggered: cv.newOn("board", groundMenu.target, null)
         }
     }
