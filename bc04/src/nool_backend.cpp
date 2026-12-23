@@ -200,7 +200,7 @@ std::string callsAs;
 }  // namespace
 
 // This plugin's functions for calling other modules, for the hub, which has none of its own and
-// asks here (hashseq, basecamp/rust-lib/chain/src/protocol.rs: the same functions in the same
+// asks here (nool-module, rust-lib/chain/src/protocol.rs: the same functions in the same
 // order).
 struct NoolProtocol {
     decltype(&lp_protocol_version) version = &lp_protocol_version;

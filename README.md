@@ -6,7 +6,7 @@ images, tables, page links and comments, with live peers.
 
 ## Shape
 
-- **`nool_module`** (the hub, a separate package) owns the documents,
+- **`nool_module`** (the hub, in [nool-module](https://github.com/davidrusu/nool-module)) owns the documents,
   sync, and every editing gesture (`kb_*` calls).
 - **`nool_backend`** (`src/backend/`) is a Qt-free C++20
   logos-sdk-cpp module in sandbox placement, and this view's session:
