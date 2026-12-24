@@ -198,9 +198,10 @@ function leaf(origin, kind, c) {
 //   { do: "open", after, node }   a block after `after`, or first ("")
 //   { do: "close", obj }          a block goes (joined or deleted); or several, `objs`
 //   { do: "kind", kinds }         by obj
+function closed(op) { return op.do === "close" ? op.objs || [op.obj] : [] }
 function make(nodes, op) {
     var there = leaves(nodes)
-    var goes = op.do === "close" ? op.objs || [op.obj] : []
+    var goes = closed(op)
     function has(key, id) { return there.some(function(l) { return l[key] === id }) }
     if (op.do === "open") {
         if (has("origin", op.node.origin)) return nodes

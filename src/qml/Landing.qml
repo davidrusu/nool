@@ -1,0 +1,299 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Before a space is open: which one, and under what name.
+Item {
+    id: landingPage
+    property var view
+    Layout.fillWidth: true
+    Layout.fillHeight: true
+    visible: view.joinedSpace === ""
+
+    readonly property var recentSpaces:
+        (view.session.backend && view.session.backend.recentSpaces) || []
+    // Online or offline the view.hub takes edits. While delivery is still
+    // connecting, the slow-start line promises "you can start writing":
+    // past that point joining opens too (the view.hub is offline-first).
+    readonly property bool ready: view.hubStatus === "online"
+                                  || view.hubStatus === "offline"
+                                  || (wakeTimer.slow && view.session.ready
+                                      && view.hubStatus === "initialising")
+    // An invite (People page) is a name and the channel its editor list is in.
+    readonly property var invite: /^nool:([A-Za-z0-9._-]{1,64})#([0-9a-f]{64})$/.exec(spaceField.text.trim())
+    readonly property string spaceText: invite ? invite[1] : spaceField.text.trim()
+    readonly property bool spaceValid: /^[A-Za-z0-9._-]{1,64}$/.test(spaceText)
+    function join(space, channel) {
+        if (!view.session.ready) return
+        view.justJoined = true
+        view.hub.joinSpace(space, channel)
+    }
+    // The rings swing into place and the full stop lands each time
+    // the landing appears.
+    onVisibleChanged: if (visible) landingIntro.restart()
+
+    ColumnLayout {
+        id: landing
+        anchors.centerIn: parent
+        width: Math.min(360, parent.width - 48)
+        spacing: 0
+
+        Parts.NoolWord {
+            view: landingPage.view
+            id: landingWord
+            objectName: "landingWord"
+            Layout.alignment: Qt.AlignHCenter
+            rings: true
+            unit: 1.4
+            Component.onCompleted: landingIntro.restart()
+            SequentialAnimation {
+                id: landingIntro
+                ScriptAction { script: { landingWord.ringsItem.spin = -40; landingWord.dotItem.scale = 0 } }
+                NumberAnimation { target: landingWord.ringsItem; property: "spin"; to: 0
+                                  duration: 650; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+                NumberAnimation { target: landingWord.dotItem; property: "scale"; to: 1
+                                  duration: 260; easing.type: Easing.OutBack; easing.overshoot: 3 }
+            }
+        }
+        Label {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 14
+            text: "notes you write together."
+            color: view.th.dim
+            font.family: view.proseFont
+            font.pixelSize: 15
+        }
+
+        Label {
+            Layout.topMargin: 32
+            text: "space"
+            color: view.th.dim
+            font.family: view.proseFont
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
+        Parts.NoolField {
+            view: landingPage.view
+            id: spaceField
+            objectName: "spaceField"
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            placeholderText: "garden, book-club, anything"
+            enabled: landingPage.ready
+            onAccepted: if (joinButton.enabled) joinButton.clicked()
+        }
+        Label {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            text: landingPage.spaceText !== "" && !landingPage.spaceValid
+                  ? "letters, numbers, dots and dashes only"
+                  : landingPage.invite ? "an invite to " + landingPage.spaceText + ", whose admins choose who can edit."
+                  : "anyone who joins the same name shares these notes."
+            color: landingPage.spaceText !== "" && !landingPage.spaceValid
+                   ? view.th.amber : view.th.dim
+            wrapMode: Text.Wrap
+            font.family: view.proseFont
+            font.pixelSize: 12
+        }
+
+        Label {
+            Layout.topMargin: 20
+            text: "you'll appear as"
+            color: view.th.dim
+            font.family: view.proseFont
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
+        Item {
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            implicitHeight: handleField.implicitHeight
+            Parts.NoolField {
+                view: landingPage.view
+                id: handleField
+                width: parent.width
+                text: view.handle
+                leftPadding: 38
+                rightPadding: 40
+                Parts.PeerDot { view: landingPage.view; name: view.handle || "?"; size: 20; border.width: 0
+                          x: 10; anchors.verticalCenter: parent.verticalCenter }
+                onTextEdited: view.handle = text.trim()
+                onAccepted: if (joinButton.enabled) joinButton.clicked()
+                transform: Translate { id: handleShift }
+                // Roll a new name: the die spins, the old name slips up
+                // and the new one rises into place.
+                Item {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 36; height: 28
+                    Dice { view: landingPage.view; id: die; anchors.centerIn: parent }
+                    MouseArea {
+                        id: dieArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { die.roll(); handleRoll.restart() }
+                    }
+                    ToolTip.visible: dieArea.containsMouse
+                    ToolTip.delay: 600
+                    ToolTip.text: "roll a new name"
+                }
+                SequentialAnimation {
+                    id: handleRoll
+                    ParallelAnimation {
+                        NumberAnimation { target: handleField; property: "opacity"; to: 0.2; duration: 90 }
+                        NumberAnimation { target: handleShift; property: "y"; to: -6; duration: 90 }
+                    }
+                    ScriptAction { script: view.handle = view.rollHandle() }
+                    PropertyAction { target: handleShift; property: "y"; value: 6 }
+                    ParallelAnimation {
+                        NumberAnimation { target: handleField; property: "opacity"; to: 1; duration: 140 }
+                        NumberAnimation { target: handleShift; property: "y"; to: 0; duration: 140
+                                          easing.type: Easing.OutBack }
+                    }
+                }
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            text: "a random name. roll for another."
+            color: view.th.dim
+            wrapMode: Text.Wrap
+            font.family: view.proseFont
+            font.pixelSize: 12
+        }
+
+        Button {
+            id: joinButton
+            objectName: "joinButton"
+            Layout.fillWidth: true
+            Layout.topMargin: 24
+            implicitHeight: 36
+            text: landingPage.recentSpaces.indexOf(landingPage.spaceText) >= 0 ? "open" : "join"
+            enabled: landingPage.ready && landingPage.spaceValid
+            onClicked: landingPage.join(landingPage.spaceText, landingPage.invite ? landingPage.invite[2] : "")
+            font.family: view.proseFont
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
+            opacity: enabled ? 1 : 0.4
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+            background: Rectangle {
+                radius: 8
+                color: joinButton.down ? Qt.darker(view.th.accent, 1.15)
+                     : joinButton.hovered ? Qt.lighter(view.th.accent, 1.08) : view.th.accent
+                Behavior on color { ColorAnimation { duration: 120 } }
+            }
+            contentItem: Item {
+                Label {
+                    textFormat: Text.PlainText
+                    id: joinLabel
+                    anchors.centerIn: parent
+                    text: joinButton.text
+                    color: view.th.onAccent
+                    font: joinButton.font
+                }
+                // On hover, an arrow slides in: off you go.
+                Label {
+                    text: "→"
+                    color: view.th.onAccent
+                    font.pixelSize: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    opacity: joinButton.hovered && joinButton.enabled ? 1 : 0
+                    x: joinLabel.x + joinLabel.width + (opacity > 0.5 ? 8 : 4)
+                    Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                }
+            }
+        }
+
+        // recent spaces: one click opens
+        Label {
+            Layout.topMargin: 24
+            visible: landingPage.recentSpaces.length > 0
+            text: "recent"
+            color: view.th.dim
+            font.family: view.proseFont
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
+        Flow {
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            visible: landingPage.recentSpaces.length > 0
+            spacing: 6
+            Repeater {
+                model: landingPage.recentSpaces
+                Rectangle {
+                    id: spaceChip
+                    required property string modelData
+                    width: chipLabel.implicitWidth + 36
+                    height: 26
+                    radius: 13
+                    Rectangle { x: 12; width: 6; height: 6; radius: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: view.peerTint(spaceChip.modelData) }
+                    color: chipArea.containsMouse ? view.th.accentSoft : view.th.card
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Label {
+                        textFormat: Text.PlainText
+                        id: chipLabel
+                        x: 24
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: spaceChip.modelData
+                        color: chipArea.containsMouse ? view.th.accent : view.th.textMid
+                        font.family: view.proseFont
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        id: chipArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        enabled: landingPage.ready
+                        onClicked: landingPage.join(spaceChip.modelData)
+                    }
+                }
+            }
+        }
+
+        // Only while waking up: beads and a word, nothing once ready.
+        Row {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 28
+            spacing: 8
+            visible: !landingPage.ready
+            Beads {
+                view: landingPage.view
+                id: wakeBeads
+                running: !landingPage.ready
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Label {
+                textFormat: Text.PlainText
+                text: wakeTimer.slow ? "still connecting — you can start writing" : "waking up…"
+                color: view.th.dim
+                font.family: view.proseFont
+                font.pixelSize: 12
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Timer {
+                id: wakeTimer
+                property bool slow: false
+                interval: 11000
+                running: !landingPage.ready
+                onRunningChanged: if (running) slow = false
+                onTriggered: slow = true
+            }
+        }
+        Label {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: landingPage.ready ? 32 : 8
+            text: "works offline. syncs peer to peer."
+            color: view.th.dimmer
+            font.family: view.proseFont
+            font.pixelSize: 12
+        }
+    }
+}

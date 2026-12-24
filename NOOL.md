@@ -51,8 +51,9 @@ Released once this list is done (there is no 0.6.2 release).
 - [x] A selection across blocks, by mouse or keys, with the Emacs region: copied and cut as
       markdown, typed over, deleted, bold, lists (`PageSelection.qml`)
 - [ ] One text box follows the caret through the page: set aside, it may be no better
-- [x] What was typed is not dropped when the hub refuses a change: it is written again in the
-      blocks there are, or the nearest, and on the clipboard if that is refused too. Random keys
+- [x] What was typed is not dropped when the hub refuses a change: the page goes back to what the
+      hub has, and the text is typed again where it stood, or is on the clipboard if that is
+      refused too. Random keys
       against a hub that refuses now and then check it
 - [ ] Two people splitting the same block at the same moment get its second half twice
 - [ ] A trash: the space's deleted pages, with who deleted each and when. They can be read there,
@@ -64,7 +65,7 @@ Released once this list is done (there is no 0.6.2 release).
 - [ ] A faked sync message can delay a sync, never stop it
 - [ ] Pictures only when something in the space names them, and a limit on how much a space takes
 - [ ] `web/kb.js` still repairs layouts by op: move it to the new rules, or retire it
-- [ ] Split up `NoolView.qml`
+- [x] Split up `NoolView.qml`
 - [ ] Shutdown: calls that can outlive the host; say goodbye to peers on quit
 - [ ] Space names that differ only in case share a file on a Mac
 

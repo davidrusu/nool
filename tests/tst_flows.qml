@@ -173,7 +173,7 @@ Item {
         function split_block(a) {
             return rec("split_block", a, function() {
                 var i = top.find(a.object), b = top.blocks[i]
-                if (top.refuseSplits) { top.applied[b.id] = a.seq; top.push(b, a.seq, true); return { error: "no" } }
+                if (top.refuseSplits) return { error: "no" }
                 var nb = top.make(a.origin, b.text.substring(a.caret), Blocks.nextKind(b.kind), a.seq)
                 b.text = b.text.substring(0, a.caret)
                 top.blocks.splice(i + 1, 0, nb)
@@ -788,7 +788,7 @@ Item {
             compare(shown(), ["ab", "cd", "eyz"])
             settle(); settle()
             top.refuseSplits = false
-            compare(top.texts(), ["abcd\neyz"]); compare(shown(), top.texts())
+            compare(top.texts(), ["ab\ncd\neyz"]); compare(shown(), top.texts())  // Enter as a line break
             compare(top.focused().n, "1")
             typeStr("!"); settle()
             compare(shown(), top.texts())

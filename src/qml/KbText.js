@@ -409,14 +409,14 @@ function diff(a, b) {
 }
 
 // The same in as many pieces as there are, in order: what is alike between them stays (all one
-// piece where that would take long to work out).
+// piece where that would take long to work out). Letters before \0s, which part blocks.
 function pieces(a, b) {
     var d = diff(a, b), n = d.removed, m = d.inserted.length
     if (n === 0 || m === 0 || n * m > 1e6) return n + m > 0 ? [d] : []
     var x = a.substr(d.pos, n), y = d.inserted, w = m + 1, len = new Array((n + 1) * w).fill(0), i, j
     for (i = n - 1; i >= 0; i--)
         for (j = m - 1; j >= 0; j--)
-            len[i * w + j] = x[i] === y[j] ? 1 + len[(i + 1) * w + j + 1] : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
+            len[i * w + j] = x[i] === y[j] ? (x[i] === "\0" ? 1 : 1000) + len[(i + 1) * w + j + 1] : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
     var out = [], at = null
     for (i = 0, j = 0; i < n || j < m;) {
         if (i < n && j < m && x[i] === y[j]) { i++; j++; at = null; continue }

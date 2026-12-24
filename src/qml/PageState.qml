@@ -8,7 +8,7 @@ QtObject {
     id: page
     // Which page. What was done to another is the hub's to finish.
     property string name: ""
-    onNameChanged: reset()
+    onNameChanged: takeBack()
     // The hub's { nodes, seq }.
     property var hub: null
     // While true, what the hub says waits (a block is being dragged).
@@ -30,14 +30,8 @@ QtObject {
         pending = pending.concat([op])
         nodes = Blocks.make(nodes, op)
     }
-    // The hub refused gesture `seq`: it and those after it are undone, and returned.
-    function refused(seq) {
-        var lost = pending.filter(function(op) { return op.seq >= seq })
-        pending = pending.filter(function(op) { return op.seq < seq })
-        settle()
-        return lost
-    }
-    function reset() {
+    // As the hub has it: none of the gestures it has not taken.
+    function takeBack() {
         pending = []
         settle()
     }

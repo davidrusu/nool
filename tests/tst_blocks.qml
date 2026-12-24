@@ -75,14 +75,8 @@ Item {
         return view.item.flatLeaves.map(function(l) { return Maps.m.leafRegistry[l.obj].plainText().replace(/\n/g, "") }).join("")
     }
     // As the backend does then (module.cpp `shown_gesture`).
-    function refused(seq, objs) {
-        objs.forEach(function(o) {
-            applied[o] = Math.max(applied[o] || 0, seq)
-            chain[o] = null
-            if (where(o) < 0) return
-            told[o] = ids(docs[o]) + "|" + applied[o]
-            backend.blockUpdated({ object: o, text: str(docs[o]), rev: revOf(o), spans: spans({ obj: o }), embeds: [], forced: true, seq: applied[o] })
-        })
+    function refused(objs) {
+        objs.forEach(function(o) { chain[o] = null })
         tell()
     }
     function where(obj) { for (var i = 0; i < order.length; i++) if (order[i].obj === obj) return i; return -1 }
@@ -185,7 +179,7 @@ Item {
         function set_handle(a) { return {} }
         function announce_presence(a) { return {} }
         function apply_block_edit(a) {
-            return { m: "edit", a: a, no: function() { top.refused(a.seq, [a.object]) }, fx: function() {
+            return { m: "edit", a: a, no: function() { top.refused([a.object]) }, fx: function() {
                 var now = top.edit(a.object, top.base(a.object, a.base), a.pos, a.removed, a.inserted)
                 top.chain[a.object] = { took: a.base, now: now }
                 top.applied[a.object] = a.seq
@@ -193,7 +187,7 @@ Item {
             } }
         }
         function split_block(a) {
-            return { m: "split", a: a, no: function() { top.refused(a.seq, [a.object]) }, fx: function() {
+            return { m: "split", a: a, no: function() { top.refused([a.object]) }, fx: function() {
                 var i = top.where(a.object), made = { origin: a.origin, obj: Blocks.objectId(a.origin), kind: Blocks.nextKind(top.order[i].kind) }
                 top.docs[made.obj] = []
                 top.order.splice(i + 1, 0, made)
@@ -205,7 +199,7 @@ Item {
             } }
         }
         function join_block(a) {
-            return { m: "join", a: a, no: function() { top.refused(a.seq, [a.into, a.object]) }, fx: function() {
+            return { m: "join", a: a, no: function() { top.refused([a.into, a.object]) }, fx: function() {
                 var revs = top.move(a.object, top.base(a.object, a.base), 0, a.into, top.base(a.into, a.into_base))
                 top.order.splice(top.where(a.object), 1)
                 top.chain[a.into] = { took: a.into_base, now: revs[1] }
@@ -214,12 +208,12 @@ Item {
             } }
         }
         function delete_blocks(a) {
-            return { m: "delete", a: a, no: function() { top.refused(a.seq, []) }, fx: function() {
+            return { m: "delete", a: a, no: function() { top.refused([]) }, fx: function() {
                 top.order = top.order.filter(function(b) { return a.objects.indexOf(b.obj) < 0 }); top.done(a.seq, []); top.tell()
             } }
         }
         function set_block_kind(a) {
-            return { m: "kind", a: a, no: function() { top.refused(a.seq, []) }, fx: function() { top.order[top.where(a.object)].kind = a.kind; top.done(a.seq, []); top.tell() } }
+            return { m: "kind", a: a, no: function() { top.refused([]) }, fx: function() { top.order[top.where(a.object)].kind = a.kind; top.done(a.seq, []); top.tell() } }
         }
     }
     Loader { id: view; anchors.fill: parent; source: "../src/qml/NoolView.qml" }

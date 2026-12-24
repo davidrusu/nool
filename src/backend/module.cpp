@@ -989,9 +989,6 @@ public:
         return run<ui::Apply_block_edit_response>([&](Err& e) {
             auto block = id_arg(r.object, e);
             if (!block || !need_page(e)) return false;
-            // Processed, applied or not: the next read reports it (the view waits on it).
-            auto& applied = applied_seq_[r.object];
-            applied = std::max(applied, r.seq);
             auto c = hub_locked(e);
             if (c) {
                 hw::Kb_edit_request q;
@@ -1004,12 +1001,12 @@ public:
                 q.base = base_of(r.object, r.base);
                 if (auto ok = ok_of(c->kb_edit(q), e)) {
                     if (r.base) chain_[r.object] = {*r.base, ok->rev};
+                    applied_locked(r.object, r.seq);
                     return true;  // the hub's frame echo refreshes the view
                 }
                 chain_.erase(r.object);
                 rebuild_blocks_locked(*c);
             }
-            force_locked(r.object, applied);
             return false;
         });
     }
@@ -1028,7 +1025,7 @@ public:
             q.page = *page_;
             q.origin = *origin;
             auto ok = ok_of(c.kb_open_block(q), e);
-            if (ok) made_locked(hex(ok->block), r.seq);
+            if (ok) applied_locked(hex(ok->block), r.seq);
             return ok.has_value();
         });
     }
@@ -1049,7 +1046,7 @@ public:
             if (!ok) return false;
             if (r.base) chain_[r.object] = {*r.base, ok->rev};
             const std::string made = hex(ok->made);
-            made_locked(made, r.seq);
+            applied_locked(made, r.seq);
             chain_[made] = {0, ok->made_rev};
             return true;
         });
@@ -1720,51 +1717,29 @@ private:
         });
     }
 
-    // A gesture the view has already made on screen, and numbered. The next layout covers it, and
-    // the next text of `blocks`; when it failed, that is the hub's whatever the view shows.
-    template <class Resp, class F>
-    Result<Resp> shown_gesture(std::uint64_t seq, std::initializer_list<std::string> blocks, F&& f) {
-        return run<Resp>([&](Err& e) {
-            for (const auto& b : blocks) {
-                auto& applied = applied_seq_[b];
-                applied = std::max(applied, seq);
-            }
-            if (!need_page(e)) return false;
-            auto c = hub_locked(e);
-            const bool ok = c && f(*c, e);
-            // Not when it failed: the view takes it back on hearing so.
-            if (ok) layout_seq_ = std::max(layout_seq_, seq);
-            if (c) rebuild_blocks_locked(*c);
-            if (ok) return true;
-            for (const auto& b : blocks) {
-                chain_.erase(b);
-                force_locked(b, applied_seq_[b]);
-            }
-            return false;
-        });
-    }
-
-    // A block the view named and shows already: its first text covers the gesture that made it.
-    void made_locked(const std::string& block, std::uint64_t seq) {
+    // The next read of `block` covers the view's edits up to `seq`: the hub has taken them. One it
+    // refused is never covered; the view takes it back on hearing so.
+    void applied_locked(const std::string& block, std::uint64_t seq) {
         auto& applied = applied_seq_[block];
         applied = std::max(applied, seq);
     }
 
-    // The hub did not take what the view shows: its text (or the last read of it, with the hub
-    // unreachable) goes out as authoritative, so the view does not keep text the hub never had.
-    void force_locked(const std::string& block, std::uint64_t applied) {
-        const auto it = content_.find(block);
-        if (it == content_.end()) return;
-        ui::Block_updated_event ev;
-        ev.object = block;
-        ev.text = it->second.text;
-        ev.rev = it->second.rev;
-        ev.spans = it->second.spans;
-        ev.embeds = it->second.embeds;
-        ev.forced = true;
-        ev.seq = applied;
-        reported_seq_[block] = applied;
-        emit(std::move(ev));
+    // A gesture the view has already made on screen, and numbered. The next layout covers it, and
+    // the next text of `blocks`.
+    template <class Resp, class F>
+    Result<Resp> shown_gesture(std::uint64_t seq, std::initializer_list<std::string> blocks, F&& f) {
+        return run<Resp>([&](Err& e) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            const bool ok = c && f(*c, e);
+            if (ok) layout_seq_ = std::max(layout_seq_, seq);
+            for (const auto& b : blocks) {
+                if (ok) applied_locked(b, seq);
+                else chain_.erase(b);
+            }
+            if (c) rebuild_blocks_locked(*c);
+            return ok;
+        });
     }
 
     // `run` for a query or a gesture that answers something: `f` fills the success arm.

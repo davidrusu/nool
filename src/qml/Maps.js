@@ -10,13 +10,12 @@
 var m = {
     lastEditSeq: {},
     tookRev: {},
-    overruled: {},
-    passedOver: {},
     imagePending: {},
     imageCache: {},
     originals: {},
     mathCache: {},
     blockAuthority: {},
+    said: {},           // the hub's last word on each block
     pageRowRegistry: new Map(),
     spaceGraphs: new Map(),
     spaceOutlines: new Map(),

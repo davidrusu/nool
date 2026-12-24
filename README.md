@@ -21,7 +21,9 @@ images, tables, page links and comments, with live peers.
   `logos.module("nool_backend")`. Blocks edit as rich text built by
   `src/qml/KbText.js`. `MathRender.js` draws formulas on a Canvas, which
   reach the sandboxed engine through `SandboxImages`, as artifact images
-  do.
+  do. `NoolView.qml` holds the page and what is done to it; a block is `TextBlock.qml`, the queue
+  of calls `Hub.qml`, and the bar, the panels and the menus have a file each. All of them have
+  it as `view`.
 
 Positions are UTF-16 code units end to end, the unit QML editors count in.
 

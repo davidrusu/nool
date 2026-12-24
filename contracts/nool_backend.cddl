@@ -513,8 +513,8 @@ nool_view.apply_block_edit_response = {} / { failure: nool_view.failure }
 
 ; The gestures the view makes on screen before it asks: none of them moves the caret. `seq`
 ; numbers them along with the edits; `origin` names the block they bring about (32 random bytes),
-; whose object the view works out as the hub does. One that fails sends the text of the blocks it
-; named again, `forced`.
+; whose object the view works out as the hub does. One that fails is in
+; no `seq` a push or layout reports: the view takes it back on the answer.
 
 ; An empty paragraph after `after`, or first on the page.
 nool_view.open_block_request = { ? after: nool_view.hex, origin: nool_view.hex, seq: uint64 }
@@ -812,8 +812,8 @@ nool_view.error_event = { message: tstr .size (1..1024) }
 ; A block's content, re-read. `seq` is the last of this view's edits the hub had applied to the
 ; block when it was read (0: none): the view shows the push once it covers every edit it sent.
 ; Emitted whenever the content or `seq` moved, and always before a layout patch from the same
-; read. `forced`: the hub refused an edit, so this text is authoritative whatever the editor
-; holds.
+; read. `forced`: another version of the page, to show whatever the editor holds. An edit
+; the hub refused is never in `seq`.
 ; `rev` numbers the version the text is, for the `base` of the edits made on it.
 nool_view.block_updated_event = {
   object: nool_view.hex,
