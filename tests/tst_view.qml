@@ -64,7 +64,9 @@ Item {
         property var presence: []
         property var titleConflict: []
         property var recentSpaces: []
-        property var layout: [top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("3", "gamma")]
+        readonly property var layout: ({ nodes: nodes, seq: seq })
+        property double seq: 0
+        property var nodes: [top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("3", "gamma")]
         signal blockUpdated(var ev)
         signal focusBlock(var ev)
         signal focusTitle(var ev)
@@ -96,6 +98,8 @@ Item {
 
         function named(n) { return top.findBy(view.item, function(it) { return it.objectName === n }) }
 
+        // Where the caret is goes out when it will.
+        function done() { return top.calls.filter(function(c) { return c.indexOf("announce_presence") !== 0 }) }
         function test_an_admin_keeps_the_list_of_editors() {
             reset([top.leaf("1", "alpha")])
             var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), bob = "bb".repeat(32)
@@ -131,10 +135,10 @@ Item {
             top.calls = []
             mouseClick(all("guardButton"))
             wait(50)
-            compare(top.calls, [])
+            compare(done(), [])
             compare(panel.sure, "open")
             mouseClick(all("guardButton"))
-            compare(top.calls, [], "a double-click is not an answer")
+            compare(done(), [], "a double-click is not an answer")
             wait(450)
             mouseClick(all("guardButton"))
             tryVerify(function() { return top.calls.indexOf('guard_space {"guarded":false}') >= 0 })
@@ -377,7 +381,7 @@ Item {
             top.calls = []
         }
         function v() { return view.item }
-        function reset(layout) { backend.layout = layout; wait(150); top.calls = [] }
+        function reset(layout) { backend.nodes = layout; wait(150); top.calls = [] }
 
         function test_0_zoom_out_of_the_page_data() {
             return [{ tag: "ctrl", mod: Qt.ControlModifier }, { tag: "cmd", mod: Qt.MetaModifier }]
@@ -484,7 +488,7 @@ Item {
             // The hub puts the caret in the dropped block; that and the layout come in any order.
             var focus = function() { backend.focusBlock({ object: top.oid("42"), caret: 0 }) }
             if (data.focus === "before") { focus(); wait(30) }
-            backend.layout = flat
+            backend.nodes = flat
             // A busy page: the timer fires before the new row has a place.
             if (data.focus === "at once") v().focusBlockAt(top.oid("42"), 0)
             if (data.focus === "with") focus()
@@ -516,7 +520,7 @@ Item {
             var p3 = l3.mapToItem(top, l3.width / 2, l3.height - 2)
             mouseMove(top, p3.x, p3.y - 5); mouseMove(top, p3.x, p3.y)
             console.log(data.tag, "hover before", JSON.stringify(v().hoverDrop))
-            backend.layout = data.next
+            backend.nodes = data.next
             wait(120)
             console.log(data.tag, "after layout: dragOrigin", v().dragOrigin, "hover", JSON.stringify(v().hoverDrop), "ghost visible", v().dragOrigin !== "")
             mouseMove(top, p3.x + 1, p3.y - 3)
@@ -538,7 +542,7 @@ Item {
             var sent = JSON.parse(top.calls.filter(function(x){return x.indexOf("apply_block_edit")===0})[0].substring(17))
             console.log("typed:", l1.plainText(), JSON.stringify(top.calls))
             // a peer's structural change, read by the backend BEFORE our X reached the hub
-            backend.layout = [top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("9", "peer")]
+            backend.nodes = [top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("9", "peer")]
             wait(100)
             console.log("after stale layout:", l1.plainText(), "shadow", l1.shadow, "focus", ed.activeFocus)
             compare(l1.plainText(), "alphaX")
@@ -567,7 +571,7 @@ Item {
             var many = [], i
             for (i = 0; i < 400; i++) many.push(top.leaf("c" + i + "e", "line " + i))
             var t = Date.now()
-            backend.layout = many
+            backend.nodes = many
             var took = Date.now() - t
             verify(v().unbuilt, "the rest is still to come")
             verify(took < 150, "blocked for " + took + " ms")
@@ -578,11 +582,11 @@ Item {
             verify(!v().unbuilt)
             // Changed while it is being made: ends as the last layout says.
             reset([top.leaf("1", "alpha")])
-            backend.layout = many
+            backend.nodes = many
             verify(v().unbuilt)
             var fewer = many.filter(function(n, k) { return k % 3 !== 0 })
             fewer.splice(5, 0, top.leaf("77", "new"))
-            backend.layout = fewer
+            backend.nodes = fewer
             tryVerify(function() { return !v().unbuilt }, 5000)
             var y = -1
             for (i = 0; i < fewer.length; i++) {
@@ -610,25 +614,25 @@ Item {
             v().canvasOpen = false
             reset([top.leaf("1", "alpha")])
             var t = Date.now()
-            backend.layout = table(80)
+            backend.nodes = table(80)
             verify(Date.now() - t < 150, "blocked for " + (Date.now() - t) + " ms")
             tryVerify(function() { return cells().length === 320 }, 5000)
             compare(cells()[319].text, "r79c3")
             var first = cells()[0]
-            backend.layout = table(81); tryVerify(function() { return cells().length === 324 })
+            backend.nodes = table(81); tryVerify(function() { return cells().length === 324 })
             compare(cells()[0], first); compare(cells()[323].text, "r80c3")
-            backend.layout = table(3); tryVerify(function() { return cells().length === 12 })
+            backend.nodes = table(3); tryVerify(function() { return cells().length === 12 })
             compare(cells()[0], first)
             reset([top.leaf("1", "alpha")])
         }
         function test_3_layout_change_cost() {
             var n = 300, a = []
             for (var i = 0; i < n; i++) a.push(top.leaf("" + (100 + i), "Paragraph " + i + " lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor."))
-            var t0 = Date.now(); backend.layout = a; wait(0); var t1 = Date.now()
+            var t0 = Date.now(); backend.nodes = a; wait(0); var t1 = Date.now()
             wait(300)
             var revs = 0; for (var o in Maps.m.leafPool) if (Maps.m.leafPool[o]) revs += Maps.m.leafPool[o].renderRev
             var b = a.slice(); b.splice(150, 0, top.leaf("x", ""))
-            var t2 = Date.now(); backend.layout = b; wait(0); var t3 = Date.now()
+            var t2 = Date.now(); backend.nodes = b; wait(0); var t3 = Date.now()
             var revs2 = 0; for (var o2 in Maps.m.leafPool) if (Maps.m.leafPool[o2]) revs2 += Maps.m.leafPool[o2].renderRev
             console.log("initial", n, "blocks:", t1 - t0, "ms; one-block insert (an Enter):", t3 - t2, "ms; editor re-renders on insert:", revs2 - revs)
             var t4 = Date.now()

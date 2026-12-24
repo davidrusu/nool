@@ -203,24 +203,6 @@ function comment(t, a, b, lang) {
     return r
 }
 
-// ── undo in code ── own edits, newest last: {pos, removed, inserted, at}, with the text of both.
-function record(log, e, now) {
-    var last = log[log.length - 1]
-    // A run of typing, or of deleting, is one step.
-    if (last && now - last.at < 1000 && e.inserted.indexOf("\n") < 0 && last.inserted.indexOf("\n") < 0) {
-        if (e.removed === "" && last.removed === "" && e.pos === last.pos + last.inserted.length) {
-            last.inserted += e.inserted; last.at = now
-            return
-        }
-        if (e.inserted === "" && last.inserted === "" && e.pos + e.removed.length === last.pos) {
-            last.removed = e.removed + last.removed; last.pos = e.pos; last.at = now
-            return
-        }
-    }
-    log.push({ pos: e.pos, removed: e.removed, inserted: e.inserted, at: now })
-    if (log.length > 300) log.shift()
-}
-
 // ── search ── small letters find either case.
 // The match from `at` {i, pos} on (or before it), through the blocks' texts and round: {i, pos}.
 function find(texts, q, at, dir) {

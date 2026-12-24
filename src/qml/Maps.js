@@ -10,6 +10,8 @@
 var m = {
     lastEditSeq: {},
     tookRev: {},
+    overruled: {},
+    passedOver: {},
     imagePending: {},
     imageCache: {},
     originals: {},

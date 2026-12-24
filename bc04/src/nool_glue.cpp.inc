@@ -35,10 +35,14 @@ QVariant NoolBackend::withdraw_ready(QVariantMap args) { return forward("withdra
 QVariant NoolBackend::commit_page(QVariantMap args) { return forward("commit_page", args); }
 QVariant NoolBackend::page_commits(QVariantMap args) { return forward("page_commits", args); }
 QVariant NoolBackend::page_changes(QVariantMap args) { return forward("page_changes", args); }
-QVariant NoolBackend::title_enter(QVariantMap args) { return forward("title_enter", args); }
 QVariant NoolBackend::apply_block_edit(QVariantMap args) { return forward("apply_block_edit", args); }
+QVariant NoolBackend::open_block(QVariantMap args) { return forward("open_block", args); }
 QVariant NoolBackend::split_block(QVariantMap args) { return forward("split_block", args); }
 QVariant NoolBackend::join_block(QVariantMap args) { return forward("join_block", args); }
+QVariant NoolBackend::delete_block(QVariantMap args) { return forward("delete_block", args); }
+QVariant NoolBackend::delete_blocks(QVariantMap args) { return forward("delete_blocks", args); }
+QVariant NoolBackend::set_block_kinds(QVariantMap args) { return forward("set_block_kinds", args); }
+QVariant NoolBackend::mark_ranges(QVariantMap args) { return forward("mark_ranges", args); }
 QVariant NoolBackend::set_block_kind(QVariantMap args) { return forward("set_block_kind", args); }
 QVariant NoolBackend::mark_block_range(QVariantMap args) { return forward("mark_block_range", args); }
 QVariant NoolBackend::unmark_block_range(QVariantMap args) { return forward("unmark_block_range", args); }
@@ -59,6 +63,8 @@ QVariant NoolBackend::insert_page_link(QVariantMap args) { return forward("inser
 QVariant NoolBackend::move_block(QVariantMap args) { return forward("move_block", args); }
 QVariant NoolBackend::drop_block(QVariantMap args) { return forward("drop_block", args); }
 QVariant NoolBackend::drop_to_end(QVariantMap args) { return forward("drop_to_end", args); }
+QVariant NoolBackend::undo(QVariantMap args) { return forward("undo", args); }
+QVariant NoolBackend::undo_group(QVariantMap args) { return forward("undo_group", args); }
 QVariant NoolBackend::add_block_at_end(QVariantMap args) { return forward("add_block_at_end", args); }
 QVariant NoolBackend::make_heading(QVariantMap args) { return forward("make_heading", args); }
 QVariant NoolBackend::make_block_region(QVariantMap args) { return forward("make_block_region", args); }

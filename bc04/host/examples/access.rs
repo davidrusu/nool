@@ -244,7 +244,7 @@ fn main() {
     call(host(1), "new_page", &[]);
     std::thread::sleep(Duration::from_millis(500));
     let state = call(host(1), "get_view_state", &[]);
-    let Some(Value::Array(layout)) = get(&state, "layout") else { panic!("no layout: {state:?}") };
+    let Some(Value::Array(layout)) = get(&state, "layout").and_then(|l| get(l, "nodes")) else { panic!("no layout: {state:?}") };
     let object = text(get(&layout[0], "obj").or_else(|| get(&layout[0], "object")).expect("a block")).unwrap();
     let page = get(&state, "current_page").expect("a page").clone();
     let mut seq = 0;

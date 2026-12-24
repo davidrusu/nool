@@ -115,7 +115,7 @@ fn main() {
     std::thread::sleep(Duration::from_millis(300));
     let vs = call(host, "get_view_state", map(&[]));
     // Type into the first block of the layout.
-    let first = vs.as_ref().and_then(|v| get(v, "layout")).and_then(|l| match l {
+    let first = vs.as_ref().and_then(|v| get(v, "layout")).and_then(|l| get(l, "nodes")).and_then(|l| match l {
         Value::Array(a) => a.first().cloned(),
         _ => None,
     });

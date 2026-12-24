@@ -34,10 +34,14 @@
     QVariant commit_page(QVariantMap args) override;
     QVariant page_commits(QVariantMap args) override;
     QVariant page_changes(QVariantMap args) override;
-    QVariant title_enter(QVariantMap args) override;
     QVariant apply_block_edit(QVariantMap args) override;
+    QVariant open_block(QVariantMap args) override;
     QVariant split_block(QVariantMap args) override;
     QVariant join_block(QVariantMap args) override;
+    QVariant delete_block(QVariantMap args) override;
+    QVariant delete_blocks(QVariantMap args) override;
+    QVariant set_block_kinds(QVariantMap args) override;
+    QVariant mark_ranges(QVariantMap args) override;
     QVariant set_block_kind(QVariantMap args) override;
     QVariant mark_block_range(QVariantMap args) override;
     QVariant unmark_block_range(QVariantMap args) override;
@@ -58,6 +62,8 @@
     QVariant move_block(QVariantMap args) override;
     QVariant drop_block(QVariantMap args) override;
     QVariant drop_to_end(QVariantMap args) override;
+    QVariant undo(QVariantMap args) override;
+    QVariant undo_group(QVariantMap args) override;
     QVariant add_block_at_end(QVariantMap args) override;
     QVariant make_heading(QVariantMap args) override;
     QVariant make_block_region(QVariantMap args) override;

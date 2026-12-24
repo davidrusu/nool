@@ -7,6 +7,7 @@ Item {
     id: top; width: 1400; height: 900
     property var calls: []; property int reads: 0; property int lat: 60
     property var nodes: []
+    property var done: []; property var undone: []   // { id, was }
     property string changed: ""
     Component { id: later; Timer { property var f; running: true; onTriggered: { f(); destroy() } } }
     function after(ms, f) { later.createObject(top, { interval: ms, f: f }) }
@@ -14,7 +15,13 @@ Item {
     QtObject { id: mock
         function requestImage(a) {}
         function call(m, a, ok, err) { top.calls.push(m); top.after(top.lat, function() {
+            if (m === "undo") {
+                var to = a.redo ? top.undone.pop() : top.done.pop()
+                if (to) { (a.redo ? top.done : top.undone).push({ id: to.id, was: JSON.stringify(top.find(to.id)) }); Object.assign(top.find(to.id), JSON.parse(to.was)) }
+                ok(to ? { did: true, node: to.id } : { did: false }); top.after(50, function() { cv.requestRefresh() }); return
+            }
             var n = top.find(a.child || a.node)
+            if (n && m.indexOf("canvas_") === 0) top.done.push({ id: n.obj, was: JSON.stringify(n) })
             if (n && (m === "canvas_set_pos" || m === "canvas_reparent")) { n.x = a.x; n.y = a.y; n.placed = true; if (m === "canvas_reparent") n.parent = a.board }
             if (ok) ok({}); top.after(50, function() { cv.requestRefresh() }) }) }
         function direct(m, a, ok) { if (m !== "read_canvas") return; top.reads++; var c = JSON.parse(JSON.stringify({ root: "r", nodes: top.nodes })); top.after(15, function() { ok({ canvas: c }) }) }
@@ -123,6 +130,18 @@ Item {
         function test_onto_another_board() {
             var b3 = at("board:B3"), c = at("B1d0")
             drop("B1d0", b3.x + 40 - c.x, b3.y + 60 - c.y, "board:B2"); compare(del("B1d0").p.board, "B3")
+        }
+        function test_undo_on_the_canvas() {
+            top.done = []; top.undone = []
+            var home = JSON.stringify(at("B1d0")), b3 = at("board:B3"), c = at("B1d0"), ring = findChild(cv, "pickRing")
+            drop("B1d0", b3.x + 40 - c.x, b3.y + 60 - c.y, "board:B2"); compare(del("B1d0").p.board, "B3")
+            cv.goTo({ k: "board", id: "B2" }); wait(700); cv.forceActiveFocus()
+            keySequence(StandardKey.Undo); wait(900)
+            compare(del("B1d0").p.board, "B1"); compare(cv.pick, "card:B1d0"); verify(ring.visible)
+            var r = at("B1d0"); verify(r.x >= 0 && r.x < 1400 && r.y >= 0 && r.y < 900, "in view: " + JSON.stringify(r))
+            keySequence(StandardKey.Redo); wait(900); compare(del("B1d0").p.board, "B3")
+            keySequence(StandardKey.Undo); wait(900); compare(del("B1d0").p.board, "B1")
+            keySequence(StandardKey.Undo); wait(900); compare(del("B1d0").p.board, "B1", "nothing more to undo")
         }
         function test_the_board_grows() {
             cv.goTo({ k: "board", id: "B1" }); wait(700); cv.panBy(0, -300); wait(50)

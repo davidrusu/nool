@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import "MathRender.js" as MathJS
 import "FuzzyFind.js" as Fuzzy
 import "KbText.js" as KbText
+import "Blocks.js" as Blocks
 import "Emacs.js" as Emacs
 import "Brand.js" as Brand
 import "Maps.js" as Maps
@@ -394,9 +395,9 @@ Rectangle {
             root.reportError(method.replace(/_/g, " ") + " was refused: " + why)
         }
         // The methods that change the space.
-        readonly property var edits: /^(withdraw|commit|new|delete|rename|drop|canvas|title|apply|split|join_block|set_block|mark|unmark|upload|add|reply|resolve|insert|table|move|make|paste)_?/
+        readonly property var edits: /^(withdraw|commit|new|delete|rename|drop|canvas|title|apply|split|join_block|open_block|set_block|mark|unmark|upload|add|reply|resolve|insert|table|move|make|paste|undo)_?/
         // Those that change the open document.
-        readonly property var pageEdits: /^(rename_page|title_enter|apply_|split_|join_block|set_block|mark_block|unmark|upload|add_|insert|table|move_block|drop_block|drop_to|make|paste)/
+        readonly property var pageEdits: /^(rename_page|open_block|delete_block|apply_|split_|join_block|set_block|mark_block|unmark|upload|add_|insert|table|move_block|drop_block|drop_to|make|paste|undo)/
         function call(method, args, onOk, onErr) {
             if (!d.ready || !d.backend || typeof d.backend[method] !== "function")
                 return
@@ -442,20 +443,31 @@ Rectangle {
             inflight = null
             // A new backend has seen none of our edits, and will report none.
             Maps.m.lastEditSeq = {}
+            pageState.reset()
         }
         // `args` with the version of the block's text its positions count in:
         // the one the editor last took from the hub (root.took).
         function based(args) {
             var rev = Maps.m.tookRev[args.object]
-            if (rev)
+            if (rev !== undefined)
                 args.base = rev
             return args
         }
-        // Unsent edits to a block whose shadow turned out wrong.
-        function dropQueuedEdits(object) {
-            queue = queue.filter(function(j) {
-                return !(j.method === "apply_block_edit" && j.args.object === object)
-            })
+        // What `f` does is one step to undo (with `really` false, no more than itself).
+        property bool grouped: false
+        function together(f, really) {
+            if (grouped || really === false) { f(); return }
+            grouped = true
+            call("undo_group", { on: true })
+            f()
+            call("undo_group", { on: false })
+            grouped = false
+        }
+        // Takes out what is still to be done and `f` picks, and answers it.
+        function takeBack(f) {
+            var out = queue.filter(f)
+            queue = queue.filter(function(j) { return !f(j) })
+            return out
         }
         function setHandle(h) { direct("set_handle", { handle: h }) }
         function announcePresence(page, block, caret) {
@@ -471,15 +483,20 @@ Rectangle {
         function openPage(page) { titleField.commit(); call("open_page", { page: page }) }
         function newPage() { titleField.commit(); call("new_page", {}) }
         function newSubpage() { titleField.commit(); call("new_subpage", {}) }
-        function deletePage() { call("delete_page", {}) }
+        function deletePage() {
+            call("delete_page", {}, function() {
+                root.deletedAt = root.editSeq
+                toast.show("page deleted — " + canvasView.undoKey + " brings it back", root.th.amber)
+            })
+        }
         function renameNode(node, title) { call("canvas_rename", { node: node, title: title }) }
-        function renamePage(title) { call("rename_page", { title: title }) }
+        // By its title above the page: undone there.
+        function renamePage(page, title) { call("canvas_rename", { node: page, title: title, in_page: true }) }
         function dropPage(src, target, zone) {
             call("drop_page", { src: src, target: target, zone: zone })
         }
         // A version of the open document, "" for the draft.
         function showVersion(v) { titleField.commit(); call("show_version", v ? { version: v } : {}) }
-        function titleEnter() { call("title_enter", {}) }
         // Each edit carries a sequence number; block_updated says which of
         // ours it includes (root.editCaughtUp).
         function applyBlockEdit(object, pos, removed, inserted) {
@@ -501,30 +518,10 @@ Rectangle {
                     return
                 }
             }
-            call("apply_block_edit", based({ object: object, pos: pos, removed: removed,
-                                             inserted: inserted, seq: seq }),
-                 null,
-                 function() {
-                     // The hub refused it: later edits were diffed against
-                     // a shadow it never had. Drop them; the backend pushes
-                     // the hub's text (forced) to resync on.
-                     hub.dropQueuedEdits(object)
-                     Maps.m.lastEditSeq[object] = seq
-                 })
+            var args = based({ object: object, pos: pos, removed: removed, inserted: inserted, seq: seq })
+            var again = root.rescuing
+            call("apply_block_edit", args, null, function() { root.editRefused(args, again) })
         }
-        // Key repeat on Backspace (or a second Enter) must not queue a gesture
-        // on a block the first one already consumed.
-        function pendingFor(method, object) {
-            if (inflight && inflight.method === method && inflight.args.object === object)
-                return true
-            return queue.some(function(j) { return j.method === method && j.args.object === object })
-        }
-        function splitBlock(object, caret) { call("split_block", based({ object: object, caret: caret })) }
-        function joinBlock(object) {
-            if (!pendingFor("join_block", object))
-                call("join_block", { object: object })
-        }
-        function setBlockKind(object, kind) { call("set_block_kind", { object: object, kind: kind }) }
         function markBlockRange(object, start, end, kind, value) {
             call("mark_block_range", based({ object: object, start: start, end: end, kind: kind, value: value }))
         }
@@ -533,6 +530,12 @@ Rectangle {
         }
         function makeHeading(object) { call("make_heading", { object: object }) }
         function makeBlockRegion(object, kind) { call("make_block_region", { object: object, kind: kind }) }
+        // `act`: how it is shaped; a plain one opens here first (root.openBlock).
+        function markRanges(ranges, kind, value) {
+            call("mark_ranges", { kind: kind, value: value, ranges: ranges.map(function(r) {
+                return based({ object: r.obj, start: r.start, end: r.end })
+            }) })
+        }
         function insertBlockAfter(object, act) { call("insert_block_after", { object: object, act: act }) }
         function addBlockAtEnd() { call("add_block_at_end", {}) }
         function moveBlock(object, delta) { call("move_block", { object: object, delta: delta }) }
@@ -614,6 +617,8 @@ Rectangle {
         }
     }
     property bool uploading: false
+    // The hub has answered all that was done here.
+    readonly property bool quiet: hub.inflight === null && hub.queue.length === 0
 
     // A new comment takes the keyboard: the editor would otherwise keep its
     // selection, and the first keystrokes replaced the commented text. Keys
@@ -895,10 +900,384 @@ Rectangle {
     // ── the layout tree (structure-only updates) ──────────────────────────
     // Held still while a block is being dragged: a structural change under
     // the cursor rebuilt the slots, cancelling the drag. It lands on drop.
-    readonly property var liveLayout: (d.ready && d.backend && d.backend.layout) || []
-    property var layoutTree: []
-    onLiveLayoutChanged: if (dragOrigin === "") layoutTree = liveLayout
-    onDragOriginChanged: if (dragOrigin === "" && layoutTree !== liveLayout) layoutTree = liveLayout
+    PageState {
+        id: pageState
+        hub: (d.ready && d.backend && d.backend.layout) || null
+        held: root.dragOrigin !== ""
+        name: root.currentPage
+    }
+    readonly property var layoutTree: pageState.nodes
+
+    // ── the page's gestures ───────────────────────────────────────────────
+    // Enter, Backspace at a block's start, a new block, a list item: made here at once, like
+    // typing, and then by the hub. The next key finds the page as it will be, so none waits and
+    // none is lost. `touched`: the blocks left whose text it changes; pushes of theirs from before it
+    // are passed over (editCaughtUp).
+    function gesture(method, args, op, touched) {
+        op.seq = args.seq = ++editSeq
+        op.touched = touched
+        op.before = touched.map(function(o) { return Maps.m.lastEditSeq[o] || 0 })
+        touched.forEach(function(o) { Maps.m.lastEditSeq[o] = op.seq })
+        hub.call(method, args, null, function() { root.undone(op.seq) })
+    }
+    // Where no text has the keyboard (a picture, or nothing).
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        enabled: !root.canvasOpen && !root.spaceDagOpen && root.currentPage !== ""
+        onActivated: root.undo(false)
+    }
+    Shortcut {
+        sequences: [StandardKey.Redo]
+        enabled: !root.canvasOpen && !root.spaceDagOpen && root.currentPage !== ""
+        onActivated: root.undo(true)
+    }
+    PageSelection {
+        id: picked
+        page: root
+        // Scrolls along with the page. Not beside `docColumn`: a ScrollView sizes itself by
+        // the one item in it.
+        parent: pageTop
+        width: docColumn.width
+    }
+    // Over the page's text, so that it sees a press which a block then keeps to itself.
+    Item {
+        parent: docScroll
+        anchors.fill: parent
+        z: 1000
+        PointHandler {
+            id: pagePress
+            acceptedButtons: Qt.LeftButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            function at() { return root.mapFromItem(null, point.scenePosition.x, point.scenePosition.y) }
+            onActiveChanged: {
+                if (active) picked.press(at().x, at().y, (point.modifiers & Qt.ShiftModifier) !== 0)
+                else picked.release()
+            }
+            onPointChanged: if (active && root.dragOrigin === "") picked.drag(at().x, at().y)
+        }
+        // Held at the page's edge, it goes on.
+        Timer {
+            interval: 16
+            repeat: true
+            running: pagePress.active && picked.active
+            onTriggered: {
+                var f = docScroll.contentItem, y = pagePress.at().y - docScroll.mapToItem(root, 0, 0).y
+                var by = y < 24 ? y - 24 : y > docScroll.height - 24 ? y - docScroll.height + 24 : 0
+                var to = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), f.contentY + Math.max(-30, Math.min(30, by / 2))))
+                if (by === 0 || to === f.contentY) return
+                f.contentY = to
+                picked.drag(pagePress.at().x, pagePress.at().y)
+            }
+        }
+    }
+    // Undoes the last thing done here in the page, whichever block it was in, or does it again:
+    // the hub's to work out, as what peers have done since stays (nool-module, undo.rs). It comes
+    // as a peer's changes do, with the caret (onFocusBlock) unless there has been typing since.
+    property int undoing: 0
+    property double undoneAt: -1
+    // Edits made when a page was last deleted from here; until the next, undo is of that.
+    property double deletedAt: -1
+    function undo(redo) {
+        if (!mayEdit()) return
+        if (!redo && deletedAt === editSeq) {
+            deletedAt = -1
+            hub.call("undo", { redo: false, canvas: true }, function(r) { if (r && r.node) hub.openPage(r.node) })
+            return
+        }
+        titleField.commit()
+        undoing++
+        undoneAt = editSeq
+        var over = function() { Qt.callLater(function() { root.undoing-- }) }
+        hub.call("undo", { redo: redo, canvas: false }, function(r) {
+            over()
+            if (!r || !r.did) toast.show(redo ? "nothing to redo" : "nothing to undo", root.th.faint)
+            else if (r.node && root.undoneAt === root.editSeq && !(Maps.m.leafRegistry[r.node] || { editorFocused: false }).editorFocused)
+                root.landAt(r.node, 1e9)
+        }, function(e) { over(); root.reportError(root.errText(e)) })
+    }
+    function mayEdit() {
+        if (pageReadOnly) sayReadOnly()
+        return d.ready && !pageReadOnly
+    }
+    function leafOf(object) {
+        if (unbuilt && !Maps.m.leafRegistry[object]) build(0)
+        return Maps.m.leafRegistry[object] || null
+    }
+    // Enter.
+    function splitBlock(object, caret) {
+        var l = leafOf(object)
+        if (!l || !mayEdit()) return
+        // On an empty list item it ends the list instead.
+        if (l.listItem && l.plainText() === "") { setKind(object, ""); return }
+        var all = l.content(), origin = Blocks.newOrigin()
+        var node = Blocks.leaf(origin, Blocks.nextKind(l.blockKind), Blocks.slice(all, caret, all.text.length))
+        var op = { do: "open", after: object, node: node, from: { obj: object, all: all, caret: caret } }
+        gesture("split_block", hub.based({ object: object, caret: caret, origin: origin }), op, [object, node.obj])
+        l.setContent(Blocks.slice(all, 0, caret))
+        pageState.make(op)
+        focusBlockAt(node.obj, 0)
+    }
+    // An empty block after `object`, or first on the page (""), with the caret in it.
+    function openBlock(object) {
+        if (!mayEdit()) return
+        var origin = Blocks.newOrigin()
+        var op = { do: "open", after: object, node: Blocks.leaf(origin, "", { text: "", spans: [], embeds: [] }) }
+        var args = { origin: origin }
+        if (object !== "") args.after = object
+        gesture("open_block", args, op, [op.node.obj])
+        pageState.make(op)
+        focusBlockAt(op.node.obj, 0)
+        return op.node.obj
+    }
+    // Backspace at a block's start: a list item turns plain, a picture goes, text goes to the
+    // end of the block above.
+    function joinBlock(object) {
+        var i = leafIndex(object), l = leafOf(object)
+        if (!l || !mayEdit()) return
+        if (l.listItem) { setKind(object, ""); return }
+        var above = i > 0 ? leafOf(flatLeaves[i - 1].obj) : null, all = l.content()
+        var bare = all.text.split(Blocks.OBJ).join("") === ""
+        if (bare && all.embeds.length > 0 || above && above.isFigure && bare) {
+            if (flatLeaves.length < 2) return
+            var to = above ? above.object : flatLeaves[1].obj
+            var gone = { do: "close", obj: object }
+            gesture("delete_block", { object: object }, gone, [])
+            focusBlockAt(to, above ? 1e9 : 0)
+            pageState.make(gone)
+            return
+        }
+        if (!above) return
+        // Text has no place in a picture or a table: they are only gone to.
+        if (above.isFigure) { focusBlockAt(above.object, 1e9); return }
+        joinInto(object, above.object)
+    }
+    // The text of block `object` goes to the end of `into`, with the caret where they meet.
+    function joinInto(object, into) {
+        var l = leafOf(object), above = leafOf(into)
+        if (!l || !above) return
+        var all = l.content(), head = above.content(), op = { do: "close", obj: object, all: all, into: { obj: into, all: head } }
+        var args = hub.based({ object: object })
+        args.into = above.object
+        args.into_base = Maps.m.tookRev[above.object]
+        if (args.into_base === undefined) delete args.into_base
+        gesture("join_block", args, op, [above.object])
+        above.setContent(Blocks.concat(head, all))
+        focusBlockAt(above.object, head.text.length)
+        pageState.make(op)
+    }
+    // For a selection (PageSelection.qml).
+    function together(f) { hub.together(f) }
+    function markRanges(ranges, kind, value) {
+        if (ranges.length > 0) hub.together(function() { hub.markRanges(ranges, kind, value) }, ranges.length > 1)
+    }
+    function pasteAt(object, pos, md) { hub.pasteMarkdown(object, pos, md) }
+    function deleteBlocks(objects) {
+        var op = { do: "close", objs: objects }
+        gesture("delete_blocks", { objects: objects }, op, [])
+        pageState.make(op)
+    }
+    function setKinds(kinds) {
+        var objects = Object.keys(kinds)
+        if (objects.length === 0 || !mayEdit()) return
+        var op = { do: "kind", kinds: kinds }
+        hub.together(function() {
+            gesture("set_block_kinds", { kinds: objects.map(function(o) { return { object: o, kind: kinds[o] } }) }, op, [])
+        }, objects.length > 1)
+        pageState.make(op)
+    }
+    function leafAt(object) { return Maps.m.leafRegistry[object] || null }
+    // Where a selection from the caret begins.
+    function caretAnchor() { var l = caretBlock(); return l ? { obj: l.object, pos: l.selectionAnchor() } : null }
+    function revealAt(p) { var l = leafOf(p.obj); if (l) l.reveal(p.pos) }
+    // The block at a place in the view, or the nearest to it.
+    function leafNear(x, y) {
+        var on = leafUnder(x, y), best = null, bd = 1e12
+        if (on) return on
+        for (var i = 0; i < flatLeaves.length; i++) {
+            var l = Maps.m.leafRegistry[flatLeaves[i].obj]
+            if (!l) continue
+            var p = l.mapFromItem(root, x, y)
+            var dx = Math.max(0, -p.x, p.x - l.width), dy = Math.max(0, -p.y, p.y - l.height), far = dx / 4 + dy
+            if (far < bd) { bd = far; best = l }
+        }
+        return best
+    }
+    function setKind(object, kind) {
+        if (!mayEdit()) return
+        var op = { do: "kind", kinds: {} }
+        op.kinds[object] = kind
+        gesture("set_block_kind", { object: object, kind: kind }, op, [])
+        pageState.make(op)
+    }
+    // ── when the hub refuses ──
+    // It hardly ever does: a block that is gone, or a hub that is. What was typed stays all the
+    // same, in the blocks there are; the rest of what was done goes back.
+
+    // What a block showed when the hub's text took the place of it: { text, at (editSeq) }.
+    function overruled(object) {
+        var o = Maps.m.overruled[object]
+        Maps.m.overruled[object] = undefined
+        return o || null
+    }
+    property bool rescuing: false
+    // Text edit `a` was refused, and `again`: it was the second try.
+    function editRefused(a, again) {
+        var on = pageState.pending.filter(function(op) { return op.seq > a.seq && (op.obj === a.object || op.touched.indexOf(a.object) >= 0) })
+        if (on.length > 0) { undone(on[0].seq, a); return }
+        var was = overruled(a.object), at = was ? was.at : editSeq
+        // They were made on text the hub never had.
+        var lost = hub.takeBack(function(j) { return j.method === "apply_block_edit" && j.args.object === a.object && j.args.seq <= at })
+        if ((Maps.m.lastEditSeq[a.object] || 0) <= at) Maps.m.lastEditSeq[a.object] = a.seq
+        var edits = [a].concat(lost.map(function(j) { return j.args }))
+        var said = Maps.m.blockAuthority[a.object]
+        if (was && !again) rescue([a.object], was.text, edits, a.object, -1)
+        // (Typed and taken away again, it is as the hub has it.)
+        else if (again || !said || !said.forced || said.seq < a.seq) unsaved(typedIn(edits))
+        Maps.m.overruled = {}
+    }
+    // Gesture `seq` was, or text edit `edit` that it counted on: nor is what was done after it.
+    function undone(seq, edit) {
+        var lost = pageState.pending.filter(function(op) { return op.seq >= seq })
+        if (lost.length === 0) return
+        // Blocks whose text went from one to another belong together: { olds: those there were
+        // before, news: made since, near }.
+        var groups = [], groupOf = {}, was = {}, first = {}, before = {}
+        function group(obj, text) {
+            if (!groupOf[obj]) { groups.push(groupOf[obj] = { olds: [obj], news: [], near: obj }); was[obj] = text }
+            return groupOf[obj]
+        }
+        if (edit) before[edit.object] = first[edit.object] = edit.seq
+        lost.forEach(function(op) {
+            op.touched.forEach(function(o, i) { if (first[o] === undefined) { first[o] = op.seq; before[o] = op.before[i] } })
+            if (op.do === "open") {
+                var g = op.from ? group(op.from.obj, op.from.all) : { olds: [], news: [], near: op.after }
+                if (!op.from) groups.push(g)
+                g.news.push({ obj: op.node.obj, apart: !op.from || g.news.length > 0 })
+                groupOf[op.node.obj] = g
+            } else if (op.into) {
+                var a = group(op.into.obj, op.into.all), b = group(op.obj, op.all)
+                if (a === b) return
+                a.olds = a.olds.concat(b.olds)
+                a.news = a.news.concat(b.news)
+                groups.splice(groups.indexOf(b), 1)
+                Object.keys(groupOf).forEach(function(o) { if (groupOf[o] === b) groupOf[o] = a })
+            }
+        })
+        // What each group shows, and where the caret is in it.
+        groups.forEach(function(g) {
+            g.shown = ""
+            g.caret = -1
+            g.at = editSeq
+            flatLeaves.forEach(function(n) {
+                if (groupOf[n.obj] !== g) return
+                var l = Maps.m.leafRegistry[n.obj], made = g.news.filter(function(m) { return m.obj === n.obj })[0], o = overruled(n.obj)
+                if (!l) return
+                if (o) g.at = Math.min(g.at, o.at)
+                if (made && made.apart && l.plainText() !== "") g.shown += "\n"
+                if (l.editorFocused) g.caret = g.shown.length + l.caretPos()
+                g.shown += o ? o.text : l.plainText()
+            })
+        })
+        var order = flatLeaves.map(function(n) { return n.obj })
+        var jobs = hub.takeBack(function(j) {
+            var a = j.args, edit = j.method === "apply_block_edit"
+            if (!edit && j.method !== "paste_markdown") return a.seq !== undefined && a.seq >= seq
+            var g = groupOf[a.object]
+            return g !== undefined && (!edit || (a.seq <= g.at && a.seq >= first[a.object]))
+        })
+        Object.keys(first).forEach(function(o) {
+            Maps.m.lastEditSeq[o] = hub.queue.reduce(function(n, j) {
+                return j.method === "apply_block_edit" && j.args.object === o ? Math.max(n, j.args.seq) : n
+            }, before[o])
+        })
+        pageState.refused(seq)
+        groups.forEach(function(g) {
+            g.olds.forEach(function(o) {
+                var l = leafOf(o), a = Maps.m.blockAuthority[o]
+                var passed = Maps.m.passedOver[o]
+                if (l && passed && !(a && a.forced) && editCaughtUp(o, passed)) pushes.onBlockUpdated(passed)
+                else if (l && was[o] && !(a && a.forced)) l.setContent(was[o])
+                else if (l) {
+                    if (a) l.auth = a  // it may have come while the block was not shown
+                    l.syncAuth()
+                }
+            })
+            var mine = jobs.filter(function(j) { return groupOf[j.args.object] === g })
+            var edits = mine.filter(function(j) { return j.method === "apply_block_edit" }).map(function(j) { return j.args })
+            if (edit && groupOf[edit.object] === g) edits.unshift(edit)
+            if (g.olds.length === 0 && g.near === "" && typedIn(edits) !== "") {
+                titleField.forceActiveFocus()
+                titleField.insert(titleField.cursorPosition, typedIn(edits).replace(/\n/g, " "))
+                titleField.edited = true
+                titleField.commit()
+            } else rescue(g.olds, g.shown, edits, g.near, g.caret, order)
+            mine.filter(function(j) { return j.method === "paste_markdown" }).forEach(function(j) {
+                var l = homeNear(g.near, order)
+                if (l) hub.pasteMarkdown(l.object, l.plainText().length, j.args.md); else unsaved(j.args.md)
+            })
+        })
+        Maps.m.overruled = {}
+        errorBar.show("That didn't go through, so the page went back. What you typed is still here.")
+    }
+    function typedIn(edits) { return edits.map(function(a) { return a.inserted }).join("") }
+    // `edits` were made in blocks `olds`, which showed `shown` when put together and are now as
+    // the hub has them. They are made again there, or as near as can be; `caret`: in `shown`.
+    function rescue(olds, shown, edits, near, caret, order) {
+        var typed = typedIn(edits), cut = edits.reduce(function(n, a) { return n + a.removed }, 0)
+        var ls = olds.map(leafOf).filter(function(l) { return l && !l.isFigure })
+        var texts = ls.map(function(l) { return l.plainText() }), now = texts.join("")
+        var chs = typed === "" && cut === 0 ? [] : KbText.pieces(now, shown)
+        // Not what peers wrote meanwhile, nor what they took.
+        if (ls.length < olds.length) chs = [{ pos: KbText.diff(now, shown).pos, removed: 0, inserted: typed }]
+        else if (chs.reduce(function(n, c) { return n + c.removed }, 0) > cut) chs.forEach(function(c) { c.removed = 0 })
+        rescuing = true
+        if (ls.length > 0) {
+            // From the last on, so that the places of the others stay.
+            chs.reverse().forEach(function(ch) {
+                var from = 0, put = false
+                ls.forEach(function(l, i) {
+                    var to = from + texts[i].length, a = Math.max(ch.pos, from), b = Math.min(ch.pos + ch.removed, to)
+                    var here = !put && ch.pos <= to, e = { pos: a - from, removed: Math.max(0, b - a), inserted: here ? ch.inserted : "" }
+                    if (e.removed > 0 || e.inserted !== "") l.edit(e)
+                    put = put || here
+                    from = to
+                })
+            })
+            for (var i = 0; caret >= 0 && i < ls.length; i++) {
+                var n = ls[i].plainText().length
+                if (caret <= n || i === ls.length - 1) { focusBlockAt(ls[i].object, Math.min(caret, n)); break }
+                caret -= n
+            }
+        } else if (typed !== "") {
+            var home = homeNear(near, order)
+            if (home) {
+                var end = home.plainText().length
+                home.edit({ pos: end, removed: 0, inserted: (end > 0 ? "\n" : "") + typed })
+                focusBlockAt(home.object, home.plainText().length)
+            } else unsaved(typed)
+        }
+        rescuing = false
+    }
+    // The block of text nearest to where `object` was in `order`.
+    function homeNear(object, order) {
+        var i = order ? order.indexOf(object) : leafIndex(object), best = null, far = 1e9
+        flatLeaves.forEach(function(n, k) {
+            var l = leafOf(n.obj), at = order ? order.indexOf(n.obj) : k
+            var d = Math.abs((at < 0 ? k : at) - Math.max(0, i))
+            if (l && !l.isFigure && !l.isCodePanel && d < far) { best = l; far = d }
+        })
+        return best
+    }
+    // `text` has no place left: it is on the clipboard, all that was lost in one go together.
+    property string lostText: ""
+    Timer { id: lostTextOver; interval: 10000; onTriggered: root.lostText = "" }
+    function unsaved(text) {
+        if (text === "") return
+        lostText += text
+        lostTextOver.restart()
+        putOnClipboard(lostText)
+        errorBar.show("Nool could not save what you just typed. It is on the clipboard, to paste where you want it.")
+    }
 
     // Per-block content authority: block_updated pushes text/spans/embeds
     // (with the edit seq they include) for live blocks. The backend emits a
@@ -965,18 +1344,26 @@ Rectangle {
             }
         })(layoutTree)
         var l0 = caretBlock()
-        if (l0) pendingFocusRestore = { obj: l0.object, caret: l0.caretPos() }
+        if (l0 && byOrigin[l0.origin]) pendingFocusRestore = { obj: l0.object, caret: l0.caretPos() }
+        else if (l0) {
+            // A peer took the block the caret was in: on to the one now in its place.
+            var was = leafIndex(l0.object), now = Blocks.leaves(layoutTree)
+            pendingFocusRestore = now.length > 0 ? { obj: now[Math.max(0, Math.min(was, now.length - 1))].obj, caret: 1e9 } : null
+        }
         placing.restart()
         nodeByOrigin = byOrigin
+        Qt.callLater(picked.relaid)
         layoutRev++
         // First what left the page, so that none of it stands among the new blocks.
         for (var g = topSlots.count - 1; g >= 0; g--)
             if (!byOrigin[topSlots.get(g).key]) topSlots.remove(g)
         build(12)
         var live = {}
-        var leaves = flatLeaves || []  // not yet evaluated on the first layout
+        var leaves = Blocks.leaves(layoutTree)  // `flatLeaves` may still be the last ones
         for (var i = 0; i < leaves.length; i++)
             live[leaves[i].obj] = true
+        // Nor are those that wait for the hub to agree they are gone.
+        pageState.pending.forEach(function(op) { if (op.do === "close") (op.objs || [op.obj]).forEach(function(o) { live[o] = true }) })
         for (var o0 in Maps.m.blockAuthority)
             if (!live[o0]) Maps.m.blockAuthority[o0] = undefined
         // Slots that were rebuilt can cost the editor its focus; give it back, unless
@@ -1066,11 +1453,11 @@ Rectangle {
     // Keep the caret on screen as it moves. The editors sit deep inside the
     // page's ScrollView, so TextEdit's own follow-the-caret (direct Flickable
     // children only) never fires: arrowing or typing past the fold scrolled nothing.
-    function revealCaret(ed) {
+    function revealCaret(ed) { revealRect(ed, ed.cursorRectangle) }
+    function revealRect(ed, r) {
         var f = docScroll.contentItem
         if (keepScroll || !f || f.contentY === undefined || !ed.visible) return
         if (placing.running) { revealLater = ed; return }
-        var r = ed.cursorRectangle
         var p = ed.mapToItem(f.contentItem, r.x, r.y)
         var m = 32
         if (p.y < f.contentY + m)
@@ -1894,7 +2281,7 @@ Rectangle {
                         hoverEnabled: true
                         onClicked: {
                             if (d.ready && langMenu.target)
-                                hub.setBlockKind(
+                                root.setKind(
                                     langMenu.target.object,
                                     parent.modelData === "plain"
                                         ? "" : "lang:" + parent.modelData)
@@ -1976,37 +2363,24 @@ Rectangle {
                 return
             // Strip the typed "/query" (kb.js runSlash).
             var strip = query.length + 1
-            hub.applyBlockEdit(del.object, at, strip, "")
-            del.localRemove(at, strip)
-            ed.cursorPosition = at
-            var empty = del.plainText().length === 0
-            switch (it.act) {
-            case "heading":
-            case "codeblock":
-            case "eqblock":
-            case "bullet":
-            case "number":
-            case "table":
-                if (empty) {
-                    if (it.act === "heading") hub.makeHeading(del.object)
-                    else if (it.act === "table") hub.insertTable(del.object, 0)
-                    else if (it.act === "bullet" || it.act === "number")
-                        hub.setBlockKind(del.object, it.act)
-                    else hub.makeBlockRegion(del.object, it.act)
-                } else {
-                    // Block commands from mid-text: a fresh, pre-shaped
-                    // sibling right after this block (inline commands
-                    // like the page link stay at the slash).
-                    hub.insertBlockAfter(del.object, it.act)
-                }
-                break
-            case "image":
-                hub.insertImage(del.object)
-                break
-            case "pagelink":
-                finder.ask(hub.based({ object: del.object, pos: at }))
-                break
-            }
+            var asks = it.act === "image" || it.act === "pagelink"
+            hub.together(function() {
+                hub.applyBlockEdit(del.object, at, strip, "")
+                del.localRemove(at, strip)
+                ed.cursorPosition = at
+                if (!asks) shape(del, it.act)
+            }, !asks)
+            if (it.act === "image") hub.insertImage(del.object)
+            else if (asks) finder.ask(hub.based({ object: del.object, pos: at }))
+        }
+        // An empty block turns into it; from mid-text it is a fresh one below (inline commands
+        // like the page link stay at the slash).
+        function shape(del, act) {
+            if (del.plainText().length > 0) hub.insertBlockAfter(del.object, act)
+            else if (act === "heading") hub.makeHeading(del.object)
+            else if (act === "table") hub.insertTable(del.object, 0)
+            else if (act === "bullet" || act === "number") root.setKind(del.object, act)
+            else hub.makeBlockRegion(del.object, act)
         }
 
         contentItem: Column {
@@ -2334,6 +2708,7 @@ Rectangle {
 
     // Backend events: each handler takes the event's payload map.
     Connections {
+        id: pushes
         target: d.backend
         ignoreUnknownSignals: true
         function onError(ev) { if (ev && ev.message) root.reportError(ev.message) }
@@ -2346,6 +2721,13 @@ Rectangle {
             // (a forced one after a rejected edit); assign before bumping
             // authorityRev so re-evaluating bindings see the new record.
             var rev = root.authorityRev + 1
+            // Older than a split or join shown here: the one to come covers it.
+            var shown = Maps.m.blockAuthority[ev.object]
+            Maps.m.passedOver[ev.object] = undefined
+            if (shown && shown.ours && !ev.forced && !root.editCaughtUp(ev.object, ev)) {
+                Maps.m.passedOver[ev.object] = ev
+                return
+            }
             Maps.m.blockAuthority[ev.object] = {
                 text: ev.text || "",
                 // Plain JS copies: the signal's lists arrive as sequence wrappers
@@ -2366,140 +2748,35 @@ Rectangle {
         function onFocusBlock(ev) {
             if (!ev || !ev.object)
                 return
-            root.awaited = { obj: ev.object, caret: ev.caret || 0 }
-            awaitedTimeout.restart()
-            Qt.callLater(root.landCaret)  // after the layout it came with
+            if (root.undoing > 0 && root.undoneAt !== root.editSeq) return
+            root.landAt(ev.object, ev.caret || 0)
         }
         function onFocusTitle(ev) {
             titleField.forceActiveFocus()
-            titleField.selectAll()
+            if (root.undoing > 0) titleField.cursorPosition = titleField.length
+            else titleField.selectAll()
         }
     }
 
-    // A split or join takes a round trip, and its source block may be gone
-    // by the time the focus lands. Keys pressed meanwhile buffer here
-    // ("\n" Enter, "\b" Backspace, anything else typed text) and replay in
-    // the block the caret lands in: held Backspace walks up through empty
-    // blocks, Enter-Enter makes two, and nothing tears across the boundary.
-    QtObject {
-        id: pendingKeys
-        property string src: ""
-        property string keys: ""
-    }
-    // Takes the keys while no block can. The block that had the focus may go before the caret
-    // lands in the next, and the focus with it, out of the page and past any handler here;
-    // this is never rebuilt, so it stays.
-    Item {
-        id: keyHolder
-        objectName: "keyHolder"
-        Keys.onPressed: function(event) { root.holdKey(event) }
-    }
-    Window.onActiveFocusItemChanged: holdFocus()
-    function holdFocus() {
-        if (pendingKeys.src === "" || placingCaret || canvasOpen || dagOpen) return
-        var it = Window.activeFocusItem
-        if (it !== keyHolder && (!it || it.cursorPosition === undefined)) keyHolder.forceActiveFocus()
-    }
-    // Buffers a key pressed during a split or join; shortcuts are not text.
-    function holdKey(event) {
-        if (pendingKeys.src === "" || (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) return
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-            pendingKeys.keys += "\n"
-        else if (event.key === Qt.Key_Backspace)
-            pendingKeys.keys += "\b"
-        else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32)
-            pendingKeys.keys += event.text
-        else return
-        event.accepted = true
-    }
-    // Backstop only: the hub's answer normally settles the buffer
-    // (root.structural). Not while a block the caret goes to is on its way.
-    Timer {
-        id: pendingTimeout
-        interval: 5000
-        onTriggered: if (!root.awaited) root.replayPending(null, true)
-    }
-    // Sends a split/join with `keys` already buffered behind it. A failed
-    // call replays the buffer in place at once; a successful one that moved
-    // no caret (a no-op join) does so shortly after — the focus event
-    // normally lands first and takes the buffer to the new block.
-    // The pending-keys source for Enter in the page title (not a block id).
-    readonly property string titleSrc: "#title"
-    function structural(object, method, args, keys) {
-        if (pageReadOnly) { sayReadOnly(); return }
-        pendingKeys.src = object
-        pendingKeys.keys = keys || ""
-        pendingTimeout.interval = 5000
-        pendingTimeout.restart()
-        hub.call(method, args, function() {
-            if (pendingKeys.src === object) {
-                pendingTimeout.interval = 300
-                pendingTimeout.restart()
-            }
-        }, function() {
-            if (pendingKeys.src === object)
-                root.replayPending(null, true)
-        })
-    }
-    // Replays the buffer into `target`; with `inPlace` (no answer came),
-    // into the source block if it still exists, minus the structure.
-    function replayPending(target, inPlace) {
-        var src = pendingKeys.src
-        var keys = pendingKeys.keys
-        pendingKeys.src = ""
-        pendingKeys.keys = ""
-        pendingTimeout.stop()
-        if (!target && src === titleSrc) {
-            // No block opened: what was typed belongs to the title after all.
-            var typed = flattenKeys(keys)
-            if (typed !== "") {
-                titleField.insert(titleField.cursorPosition, typed)
-                titleField.edited = true
-                titleField.commit()
-            }
-            return
-        }
-        if (!target)
-            target = Maps.m.leafRegistry[src]
-        // Nothing took the caret from the holder, and it gives up here.
-        if (keyHolder.activeFocus) {
-            if (target) target.focusAt(target.caretPos())
-            else focusEditor()
-        }
-        if (target && keys !== "")
-            target.replayKeys(keys, inPlace)
-    }
-    // The buffer as plain text: Backspaces eat what was typed before them.
-    function flattenKeys(keys) {
-        var out = ""
-        for (var i = 0; i < keys.length; i++) {
-            if (keys[i] === "\b") out = KbText.dropLast(out)
-            else if (keys[i] !== "\n") out += keys[i]
-        }
-        return out
-    }
-    function isFirstLeaf(object) {
-        return flatLeaves.length > 0 && flatLeaves[0].obj === object
-    }
-
-    // Where the hub wants the caret: { obj, caret }. It lands at once if the block is there, else
-    // when it is (its onNodeChanged), and takes the buffered keys along.
+    // Where the hub wants the caret: { obj, caret }, after a gesture that is its own to make (a
+    // paste, a drop, a new page). It lands at once if the block is there, else when it is (its
+    // onNodeChanged).
     property var awaited: null
-    property bool placingCaret: false
+    function landAt(object, caret) {
+        awaited = { obj: object, caret: caret }
+        awaitedTimeout.restart()
+        Qt.callLater(landCaret)  // after the layout it came with
+    }
     function landCaret() {
         if (awaited && unbuilt && !Maps.m.leafRegistry[awaited.obj]) build(0)
         if (!awaited || !Maps.m.leafRegistry[awaited.obj]) return
         var to = awaited
         awaited = null
         awaitedTimeout.stop()
-        placingCaret = true
         keepScroll = to.obj === droppedObj
         focusBlockAt(to.obj, to.caret)
         keepScroll = false
-        placingCaret = false
         droppedObj = ""
-        if (pendingKeys.src !== "")
-            replayPending(Maps.m.leafRegistry[to.obj], false)
     }
     // A block that never comes (a peer deleted it meanwhile).
     Timer {
@@ -2508,8 +2785,6 @@ Rectangle {
         onTriggered: {
             root.awaited = null
             root.droppedObj = ""
-            if (pendingKeys.src !== "")
-                root.replayPending(null, true)
         }
     }
 
@@ -3578,8 +3853,6 @@ Rectangle {
             ScrollView {
                 id: docScroll
                 objectName: "docScroll"
-                // Keys that come here with a split or join under way are its (root.holdKey).
-                Keys.onPressed: function(event) { root.holdKey(event) }
                 visible: !root.dagOpen
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -3617,7 +3890,7 @@ Rectangle {
                     width: Math.max(200, Math.min(720, docScroll.width - x - (workspace.narrow ? 20 : 32)))
                     spacing: 4
 
-                    Item { implicitHeight: pathRow.visible ? 24 : 40 }
+                    Item { id: pageTop; z: 6; implicitHeight: pathRow.visible ? 24 : 40 }
 
                     // Sub-pages show where they live; then, quietly, the way back out.
                     Row {
@@ -3748,7 +4021,7 @@ Rectangle {
                             var t = root.clipUtf8(text.replace(/\n/g, " "), 1024)  // the contract's cap
                             if (edited && d.ready && editedPage !== ""
                                     && (t !== backendTitle || editedPage !== root.currentPage))
-                                hub.renameNode(editedPage, t)
+                                hub.renamePage(editedPage, t)
                             edited = false
                         }
                         Timer {
@@ -3774,19 +4047,17 @@ Rectangle {
                             titleDebounce.restart()
                         }
                         // Enter goes to the page's first block: an empty one
-                        // takes the caret at once; otherwise a new block opens
-                        // above it, and keys typed before it lands buffer and
-                        // follow the caret there instead of landing in the title.
+                        // takes the caret, otherwise a new block opens above it.
                         Keys.onPressed: function(event) {
-                            if (pendingKeys.src !== root.titleSrc) {
-                                if (root.emacsKeys && Emacs.command(event.key, event.modifiers, false) === "down") {
-                                    root.emacsX = titleField.mapToItem(root, titleField.cursorRectangle.x, 0).x
-                                    event.accepted = root.landOnLeaf(0, false)
-                                }
-                                return
+                            var cmd = event.matches(StandardKey.Undo) ? "undo" : event.matches(StandardKey.Redo) ? "redo"
+                                    : root.emacsKeys ? Emacs.command(event.key, event.modifiers, false) : ""
+                            if (cmd === "undo" || cmd === "redo") {
+                                event.accepted = true
+                                root.undo(cmd === "redo")
+                            } else if (cmd === "down") {
+                                root.emacsX = titleField.mapToItem(root, titleField.cursorRectangle.x, 0).x
+                                event.accepted = root.landOnLeaf(0, false)
                             }
-                            root.holdKey(event)
-                            event.accepted = true
                         }
                         Keys.onEnterPressed: function(event) { Keys.returnPressed(event) }  // the keypad's
                         Keys.onReturnPressed: function(event) {
@@ -3797,7 +4068,7 @@ Rectangle {
                             if (leaf && leaf.plainText() === "")
                                 root.focusBlockAt(first.obj, 0)
                             else
-                                root.structural(root.titleSrc, "title_enter", {}, "")
+                                root.openBlock("")
                         }
                         Keys.onDownPressed: function(event) {
                             event.accepted = root.flatLeaves.length > 0
@@ -3833,7 +4104,7 @@ Rectangle {
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: hub.renamePage(parent.modelData)
+                                    onClicked: hub.renamePage(root.currentPage, parent.modelData)
                                 }
                             }
                         }
@@ -4291,68 +4562,6 @@ Rectangle {
             property var pasteAt: null
             property int pendingCaret: -1
 
-            // Replays keys buffered during a split/join (root.pendingKeys)
-            // at the caret: text inserts, Backspace deletes or joins, Enter
-            // splits — a structural key re-arms the buffer with the rest.
-            function replayKeys(keys, inPlace) {
-                var run = ""
-                for (var i = 0; i < keys.length; i++) {
-                    var k = keys[i]
-                    if (k !== "\n" && k !== "\b") {
-                        run += k
-                        continue
-                    }
-                    if (k === "\b" && run !== "") {
-                        run = KbText.dropLast(run)
-                        continue
-                    }
-                    insertTyped(run)
-                    run = ""
-                    var c = caretPos()
-                    if (k === "\b" && c > 0) {
-                        deleteBefore(c)
-                        continue
-                    }
-                    if (inPlace || !d.ready || (k === "\b" && root.isFirstLeaf(object)))
-                        continue
-                    if (k === "\n")
-                        root.structural(object, "split_block", hub.based({ object: object, caret: c }), keys.substring(i + 1))
-                    else
-                        root.structural(object, "join_block", { object: object }, keys.substring(i + 1))
-                    return
-                }
-                insertTyped(run)
-            }
-            function deleteBefore(c) {
-                var t = plainText()
-                var n = c >= 2 && KbText.isLow(t.charCodeAt(c - 1)) && KbText.isHigh(t.charCodeAt(c - 2)) ? 2 : 1
-                noteEdit(c - n, t.substr(c - n, n), "")
-                localRemove(c - n, n, true)
-                blockEditor.cursorPosition = c - n
-                hub.applyBlockEdit(object, c - n, n, "")
-            }
-            function insertTyped(buf) {
-                if (buf === "" || !d.ready)
-                    return
-                var at = caretPos()
-                // Input rules apply to buffered text too: "- " typed during
-                // the split window still makes a list item.
-                if (at === 0 && blockKind === "") {
-                    var m = buf.match(/^(- |\* )/) ? "bullet"
-                          : buf.match(/^\d{1,2}\. /) ? "number" : ""
-                    if (m !== "") {
-                        buf = buf.replace(/^(- |\* |\d{1,2}\. )/, "")
-                        hub.setBlockKind(object, m)
-                        if (buf === "")
-                            return
-                    }
-                }
-                localInsert(at, buf, true)
-                noteEdit(at, "", buf)
-                blockEditor.cursorPosition = at + buf.length
-                hub.applyBlockEdit(object, at, 0, buf)
-            }
-
             // Heading styling is for BARE text blocks only: a code/equation
             // region starting with a "#" comment is not a title, nor is a
             // list item.
@@ -4369,7 +4578,7 @@ Rectangle {
             function indentItem(by) {
                 var level = Math.max(0, Math.min(7, listLevel + by))
                 if (level !== listLevel)
-                    hub.setBlockKind(object, listItem[1] + (level > 0 ? ":" + level : ""))
+                    root.setKind(object, listItem[1] + (level > 0 ? ":" + level : ""))
             }
             // An image block: nothing but one image (or still-fetching)
             // embed. Renders as a picture, not an editor.
@@ -4386,6 +4595,26 @@ Rectangle {
             readonly property bool isTableBlock: embedsParsed.length === 1
                                                  && embedsParsed[0].kind === "table"
                                                  && authText.replace(/\uFFFC/g, "").trim() === ""
+
+            // Nothing in it to write in or after.
+            readonly property bool isFigure: isImageBlock || isTableBlock
+
+            // What the block holds as shown: the hub's last word with the typing since.
+            function content() {
+                var c = { text: authText, spans: root.plainList(spansParsed), embeds: root.plainList(embedsParsed) }, t = plainText()
+                return Blocks.typed(c, t, KbText.diff(authText, t))
+            }
+            // Shows `c` ahead of the hub (root.splitBlock, root.joinBlock).
+            function setContent(c) {
+                var ch = KbText.diff(plainText(), c.text)
+                mark = mark < 0 ? -1 : KbText.shift(ch, mark)
+                Maps.m.blockAuthority[object] = {
+                    text: c.text, spans: c.spans, embeds: c.embeds, ours: true, forced: false,
+                    seq: auth ? auth.seq : 0, rev: ++root.authorityRev, hubRev: Maps.m.tookRev[object] || 0,
+                }
+                auth = Maps.m.blockAuthority[object]
+                renderAuth(true)
+            }
 
             // Is [start,end) entirely covered by `kind`? Drives toggling:
             // fully-marked selections unmark, anything else marks.
@@ -4523,41 +4752,12 @@ Rectangle {
             property bool marking: false     // moves select from the mark
             property bool stepping: false    // the caret is being moved by a command
             readonly property bool isCode: isCodePanel && !hasEqblock
-            // Own edits, for undo: the editor's own history is lost each time the block is
-            // drawn anew, and in code it holds our restyling of its lines.
-            property var undos: []
-            property var redos: []
-            function noteEdit(pos, removed, inserted) {
-                Emacs.record(undos, { pos: pos, removed: removed, inserted: inserted }, Date.now())
-                redos = []
-            }
-            // The text changed by something that is not undone by itself: what is logged moves
-            // along, and what the change went into is no longer ours to take back.
-            function carryLog(ch) {
-                undos.concat(redos).forEach(function(e) {
-                    e.pos = e.pos < ch.pos + ch.removed && e.pos + e.inserted.length > ch.pos ? -1 : KbText.shift(ch, e.pos)
-                })
-            }
-            function undoEdit(redo) {
-                if (root.pageReadOnly) return
-                var from = redo ? redos : undos, to = redo ? undos : redos
-                while (from.length > 0) {
-                    var e = from.pop()
-                    // Someone else has since changed it: there is nothing of it to take back.
-                    if (e.pos < 0 || plainText().substr(e.pos, e.inserted.length) !== e.inserted) continue
-                    edit({ pos: e.pos, removed: e.inserted.length, inserted: e.removed, caret: e.pos + e.removed.length }, true)
-                    to.push({ pos: e.pos, removed: e.inserted, inserted: e.removed, at: 0 })
-                    return
-                }
-            }
             // One edit of our own, straight to the hub.
-            function edit(e, unrecorded) {
-                if (!e || !d.ready || pendingKeys.src !== "") return false
+            function edit(e) {
+                if (!e || !d.ready) return false
                 if (root.pageReadOnly) { root.sayReadOnly(); return false }
-                var was = plainText().substr(e.pos, e.removed)
-                if (e.removed > 0) localRemove(e.pos, e.removed, true)
-                if (e.inserted !== "") localInsert(e.pos, e.inserted, true)
-                if (!unrecorded) noteEdit(e.pos, was, e.inserted)
+                if (e.removed > 0) localRemove(e.pos, e.removed)
+                if (e.inserted !== "") localInsert(e.pos, e.inserted)
                 forceRender = true
                 marking = false
                 hub.applyBlockEdit(object, e.pos, e.removed, e.inserted)
@@ -4587,6 +4787,53 @@ Rectangle {
                 var n = root.flatLeaves[root.leafIndex(object) + 1], l = n ? Maps.m.leafRegistry[n.obj] : null
                 return l && !isCodePanel && !l.isCodePanel && !l.isImageBlock ? n.obj : ""
             }
+            // ── for a selection across blocks (PageSelection.qml) ──
+            property bool chosen: false      // some or all of it is in one
+            function choose(from, to) {
+                var was = chosen
+                chosen = from >= 0
+                if (isFigure || (!chosen && !was)) return
+                applyingRemote = true
+                if (chosen) blockEditor.select(from, to)
+                else blockEditor.deselect()
+                applyingRemote = false
+            }
+            // It is all in this block after all.
+            function selectFrom(from, to, on) {
+                blockEditor.forceActiveFocus()
+                stepping = true
+                blockEditor.select(from, to)
+                stepping = false
+                mark = on ? from : -1
+                marking = on
+            }
+            function selectionAnchor() {
+                return blockEditor.cursorPosition === blockEditor.selectionStart ? blockEditor.selectionEnd : blockEditor.selectionStart
+            }
+            function inText(x, y) {
+                var p = blockEditor.mapFromItem(root, x, y)
+                return p.x >= 0 && p.y >= 0 && p.x <= blockEditor.width && p.y <= blockEditor.height
+            }
+            function posAt(x, y) { var p = blockEditor.mapFromItem(root, x, y); return blockEditor.positionAt(p.x, p.y) }
+            function spotOf(pos, item) {
+                var r = blockEditor.positionToRectangle(isFigure ? 0 : pos)
+                return blockEditor.mapToItem(item, r.x, r.y)
+            }
+            function reveal(pos) { if (isFigure) root.revealRect(leafRoot, Qt.rect(0, 0, 1, height)); else root.revealRect(blockEditor, blockEditor.positionToRectangle(pos)) }
+            // Lines as they are wrapped; columns are the view's.
+            function columnOf(pos) { return blockEditor.mapToItem(root, blockEditor.positionToRectangle(pos).x, 0).x }
+            function lineBeside(pos, column, down) {
+                var r = blockEditor.positionToRectangle(pos)
+                return blockEditor.positionAt(blockEditor.mapFromItem(root, column, 0).x, down ? r.y + r.height * 1.5 : r.y - r.height * 0.5)
+            }
+            function lineAt(column, last) {
+                var r = blockEditor.positionToRectangle(last ? blockEditor.length : 0)
+                return blockEditor.positionAt(blockEditor.mapFromItem(root, column, 0).x, r.y + r.height / 2)
+            }
+            function lineEdge(pos, end) {
+                var r = blockEditor.positionToRectangle(pos)
+                return blockEditor.positionAt(end ? blockEditor.width : 0, r.y + r.height / 2)
+            }
             // Carries out what `event` asks for; false when it is no Emacs key.
             function emacs(event) {
                 if (Emacs.isModifier(event.key)) return false
@@ -4615,6 +4862,12 @@ Rectangle {
                     edit({ pos: from, removed: to - from, inserted: "" })
                     last = "kill"
                     root.yanked = { obj: object, pos: from, len: 0 }
+                }
+                // The region goes on into the next block.
+                if (marking && mark >= 0 && picked.over(leafRoot, cmd, Math.min(mark, t.length), p)) {
+                    picked.carry = true
+                    root.emacsLast = ""
+                    return true
                 }
                 switch (cmd) {
                 case "right": if (p === t.length && !marking) root.focusNeighbor(object, 1, 0); else moveTo(Emacs.right(t, p)); break
@@ -4679,12 +4932,12 @@ Rectangle {
                     if (p < t.length) { killed(p, Emacs.killLineEnd(t, p)); break }
                     // The end of a block: the next one comes up, as a line would.
                     q = textBelow()
-                    if (q !== "" && d.ready && pendingKeys.src === "") root.structural(q, "join_block", { object: q })
+                    if (q !== "") root.joinBlock(q)
                     break
                 case "delete":
                     if (a !== b) edit({ pos: a, removed: b - a, inserted: "" })
                     else if (p < t.length) edit({ pos: p, removed: Emacs.right(t, p) - p, inserted: "" })
-                    else if ((q = textBelow()) !== "" && d.ready && pendingKeys.src === "") root.structural(q, "join_block", { object: q })
+                    else if ((q = textBelow()) !== "") root.joinBlock(q)
                     break
                 case "yank":
                     q = root.fromClipboard()
@@ -4712,8 +4965,8 @@ Rectangle {
                             && edit({ pos: root.yanked.pos, removed: root.yanked.len, inserted: q }))
                         root.yanked = { obj: object, pos: root.yanked.pos, len: q.length }
                     break
-                case "undo": undoEdit(false); break
-                case "redo": undoEdit(true); break
+                case "undo": root.undo(false); break
+                case "redo": root.undo(true); break
                 case "search": seeker.ask(1); break
                 case "searchBack": seeker.ask(-1); break
                 case "transpose": edit(Emacs.transpose(t, p)); break
@@ -4731,16 +4984,13 @@ Rectangle {
             }
 
             // Optimistic local edits that keep the editor's formatting.
-            // `own`: undo has a note of it (noteEdit).
-            function localRemove(at, n, own) {
-                if (!own) carryLog({ pos: at, removed: n, inserted: "" })
+            function localRemove(at, n) {
                 applyingRemote = true
                 blockEditor.remove(at, at + n)
                 shadow = plainText()
                 applyingRemote = false
             }
-            function localInsert(at, str, own) {
-                if (!own) carryLog({ pos: at, removed: 0, inserted: str })
+            function localInsert(at, str) {
                 applyingRemote = true
                 blockEditor.insert(at, "<span style=\"white-space:pre-wrap\">" + KbText.esc(str).replace(/\n/g, "<br>") + "</span>")
                 shadow = plainText()
@@ -4820,7 +5070,7 @@ Rectangle {
             property bool editorReady: false
             // Rewrites the editor from the authority (spans for authText),
             // keeping the caret and selection. Skipped when the face would
-            // not change, so typing keeps the editor's undo and IME state.
+            // not change, so typing keeps the editor's IME state.
             function renderAuth(force) {
                 // A RichText editor defers setText until it completes; a seed
                 // before then would land later, unguarded, and diff as an
@@ -4968,6 +5218,7 @@ Rectangle {
                 // truth whatever the editor holds.
                 if (auth && auth.forced && auth.rev !== forcedRevSeen) {
                     forcedRevSeen = auth.rev
+                    if (plainText() !== authText) Maps.m.overruled[object] = { text: plainText(), at: root.editSeq }
                     applyRemote(authText)
                     return
                 }
@@ -5011,12 +5262,12 @@ Rectangle {
                 }
                 if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
                     event.accepted = true
-                    hub.joinBlock(object)
+                    root.joinBlock(object)
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     // A fresh paragraph below, as under any block: an image at the
                     // page's end otherwise had no way to write after it by keyboard.
                     event.accepted = true
-                    hub.insertBlockAfter(object, "text")  // any act the hub doesn't know is plain; the contract wants one
+                    root.openBlock(object)
                 } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) {
                     event.accepted = root.focusNeighbor(object, -1, 1e9)
                 } else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) {
@@ -5031,6 +5282,8 @@ Rectangle {
                 var old = plainText()
                 if (old === t) {
                     renderAuth(false)
+                    shadow = t
+                    root.took(object, authHubRev)
                     return
                 }
                 var ch = KbText.diff(old, t)
@@ -5039,11 +5292,11 @@ Rectangle {
                 var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
                 var c = KbText.shift(ch, blockEditor.cursorPosition)
                 mark = mark < 0 ? -1 : KbText.shift(ch, mark)
-                carryLog(ch)
+                picked.shift(object, ch)
                 if (slashMenu.visible && slashMenu.target === leafRoot)
                     slashMenu.startPos = KbText.shift(ch, slashMenu.startPos)
                 // Someone else wrote here: a short ink mark in the gutter.
-                if (seeded && Date.now() - root.pageOpenedAt > 1500)
+                if (seeded && root.undoing === 0 && Date.now() - root.pageOpenedAt > 1500)
                     inkBar.flash(root.inkFor(origin))
                 renderAuth(true)
                 if (pendingCaret >= 0) {
@@ -5077,6 +5330,16 @@ Rectangle {
             Rectangle {
                 visible: leafRoot.dropHovered && root.hoverDrop.edge === "right"
                 anchors.right: parent.right; height: parent.height; width: 2; color: root.th.amber
+            }
+
+            // A picture or a table that is in a selection.
+            Rectangle {
+                visible: leafRoot.chosen && leafRoot.isFigure
+                anchors.fill: parent
+                z: 5
+                radius: 6
+                color: root.th.sel
+                opacity: 0.45
             }
 
             Column {
@@ -5236,6 +5499,13 @@ Rectangle {
                         TextArea {
                             id: blockEditor
                             readOnly: root.pageReadOnly
+                            // An empty line in a selection.
+                            Rectangle {
+                                visible: leafRoot.chosen && blockEditor.length === 0
+                                x: blockEditor.leftPadding; y: blockEditor.topPadding
+                                width: 5; height: edFm.height
+                                color: root.th.sel
+                            }
                             Repeater {
                                 model: leafRoot.matchRects
                                 Rectangle {
@@ -5269,6 +5539,7 @@ Rectangle {
                             selectionColor: root.th.sel
                             selectedTextColor: root.th.text
                             selectByMouse: true
+                            persistentSelection: leafRoot.chosen
                             background: null
                             leftPadding: leafRoot.isCodePanel ? 14 : 0
                             // Code keeps clear of the language chip in the corner.
@@ -5331,25 +5602,6 @@ Rectangle {
                                     }
                                 }
                                 leafRoot.pasteAt = null
-                                if (pendingKeys.src !== "") {
-                                    if (removed === 0) {
-                                        // typed while the split is in flight:
-                                        // buffer for the new block, keep the
-                                        // editor at its pre-split face.
-                                        pendingKeys.keys += inserted
-                                        leafRoot.applyingRemote = true
-                                        remove(prefix, prefix + inserted.length)
-                                        cursorPosition = Math.max(0, Math.min(prefix, length))
-                                        leafRoot.applyingRemote = false
-                                        return
-                                    }
-                                    // deletions can't buffer: flush in place.
-                                    var held = root.flattenKeys(pendingKeys.keys)
-                                    pendingKeys.src = ""
-                                    pendingKeys.keys = ""
-                                    pendingTimeout.stop()
-                                    inserted = held + inserted
-                                }
                                 // A paste: rich content can carry formats and
                                 // objects the model doesn't have. Multi-line
                                 // text becomes markdown blocks (hub-side);
@@ -5363,20 +5615,18 @@ Rectangle {
                                         remove(prefix, prefix + inserted.length)
                                         leafRoot.applyingRemote = false
                                         leafRoot.shadow = leafRoot.plainText()
-                                        if (removed > 0) {
-                                            leafRoot.noteEdit(prefix, oldText.substr(prefix, removed), "")
-                                            hub.applyBlockEdit(leafRoot.object, prefix, removed, "")
-                                        }
                                         if (multi) {
-                                            hub.pasteMarkdown(leafRoot.object, prefix, clean)
+                                            hub.together(function() {
+                                                if (removed > 0) hub.applyBlockEdit(leafRoot.object, prefix, removed, "")
+                                                hub.pasteMarkdown(leafRoot.object, prefix, clean)
+                                            })
                                             return
                                         }
-                                        leafRoot.localInsert(prefix, clean, true)
+                                        leafRoot.localInsert(prefix, clean)
                                         cursorPosition = prefix + clean.length
-                                        removed = 0
                                         inserted = clean
                                         newText = leafRoot.shadow
-                                        if (inserted === "")
+                                        if (inserted === "" && removed === 0)
                                             return
                                     }
                                     leafRoot.forceRender = true
@@ -5390,7 +5640,6 @@ Rectangle {
                                     leafRoot.forceRender = true
                                 leafRoot.shadow = newText
                                 leafRoot.marking = false
-                                leafRoot.noteEdit(prefix, oldText.substr(prefix, removed), inserted)
                                 hub.applyBlockEdit(leafRoot.object, prefix, removed, inserted)
                                 updateSlash()
                                 maybeInputRule(inserted)
@@ -5458,10 +5707,12 @@ Rectangle {
                                 else if (/^\d{1,2}\. $/.test(head)) kind = "number"
                                 if (kind === "")
                                     return
-                                hub.applyBlockEdit(leafRoot.object, 0, head.length, "")
-                                leafRoot.localRemove(0, head.length)
-                                blockEditor.cursorPosition = 0
-                                hub.setBlockKind(leafRoot.object, kind)
+                                hub.together(function() {
+                                    hub.applyBlockEdit(leafRoot.object, 0, head.length, "")
+                                    leafRoot.localRemove(0, head.length)
+                                    blockEditor.cursorPosition = 0
+                                    root.setKind(leafRoot.object, kind)
+                                })
                             }
 
                             function mathRule() {
@@ -5482,10 +5733,11 @@ Rectangle {
                                     content = text.substring(k + 2, p - 1)
                                     if (bad(content) || content.indexOf("$") !== -1)
                                         return
-                                    hub.markBlockRange(leafRoot.object, k + 2, p - 1,
-                                                             "eqblock", "on")
-                                    hub.applyBlockEdit(leafRoot.object, p - 1, 2, "")
-                                    hub.applyBlockEdit(leafRoot.object, k, 2, "")
+                                    hub.together(function() {
+                                        hub.markBlockRange(leafRoot.object, k + 2, p - 1, "eqblock", "on")
+                                        hub.applyBlockEdit(leafRoot.object, p - 1, 2, "")
+                                        hub.applyBlockEdit(leafRoot.object, k, 2, "")
+                                    })
                                     leafRoot.localRemove(p - 1, 2)
                                     leafRoot.localRemove(k, 2)
                                     start = k
@@ -5521,9 +5773,11 @@ Rectangle {
                                     return  // a code or math span is still open
                                 if (ch === "_" && open > 0 && /\w/.test(text[open - 1]))
                                     return  // snake_case
-                                hub.markBlockRange(leafRoot.object, open + d.length, close, kind, "on")
-                                hub.applyBlockEdit(leafRoot.object, close, d.length, "")
-                                hub.applyBlockEdit(leafRoot.object, open, d.length, "")
+                                hub.together(function() {
+                                    hub.markBlockRange(leafRoot.object, open + d.length, close, kind, "on")
+                                    hub.applyBlockEdit(leafRoot.object, close, d.length, "")
+                                    hub.applyBlockEdit(leafRoot.object, open, d.length, "")
+                                })
                                 leafRoot.localRemove(close, d.length)
                                 leafRoot.localRemove(open, d.length)
                                 blockEditor.cursorPosition = open + content.length
@@ -5546,25 +5800,34 @@ Rectangle {
                                 } else if (leafRoot.isCodePanel) {
                                     // plain Enter inside code: a newline, indented as
                                     // the code is — code flows as one block.
-                                    event.accepted = leafRoot.isCode && pendingKeys.src === ""
+                                    event.accepted = leafRoot.isCode
                                     if (event.accepted)
                                         leafRoot.edit(Emacs.newline(leafRoot.plainText(), selectionStart, selectionEnd,
                                                                     KbText.langOf(leafRoot.language)))
                                     return
                                 }
                                 event.accepted = true
-                                if (pendingKeys.src !== "") {
-                                    pendingKeys.keys += "\n"  // replays after the one in flight
-                                    return
-                                }
-                                if (d.ready)
-                                    root.structural(leafRoot.object, "split_block",
-                                                    hub.based({ object: leafRoot.object, caret: cursorPosition }))
+                                hub.together(function() {
+                                    if (selectionStart !== selectionEnd)
+                                        leafRoot.edit({ pos: selectionStart, removed: selectionEnd - selectionStart, inserted: "" })
+                                    root.splitBlock(leafRoot.object, cursorPosition)
+                                }, selectionStart !== selectionEnd)
                             }
                             Keys.onPressed: function(event) {
                                 if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
                                     event.accepted = true
-                                    leafRoot.undoEdit(event.matches(StandardKey.Redo))
+                                    root.undo(event.matches(StandardKey.Redo))
+                                    return
+                                }
+                                if (picked.goesOver(leafRoot, event, leafRoot.selectionAnchor(), cursorPosition)) {
+                                    event.accepted = true
+                                    return
+                                }
+                                // Once more, and it is the whole page.
+                                if (event.matches(StandardKey.SelectAll) && selectionStart === 0 && selectionEnd === length
+                                        && root.flatLeaves.length > 1) {
+                                    event.accepted = true
+                                    picked.all()
                                     return
                                 }
                                 if (slashMenu.visible && slashMenu.target === leafRoot) {
@@ -5607,15 +5870,10 @@ Rectangle {
                                         leafRoot.indentItem(event.key === Qt.Key_Tab ? 1 : -1)
                                     return
                                 }
-                                if (event.key === Qt.Key_Backspace && pendingKeys.src !== ""
+                                if (event.key === Qt.Key_Backspace && cursorPosition === 0
                                         && selectionStart === selectionEnd) {
                                     event.accepted = true
-                                    pendingKeys.keys += "\b"  // replays after the split/join
-                                } else if (event.key === Qt.Key_Backspace && cursorPosition === 0
-                                        && selectionStart === selectionEnd) {
-                                    event.accepted = true
-                                    if (d.ready && !root.isFirstLeaf(leafRoot.object))
-                                        root.structural(leafRoot.object, "join_block", { object: leafRoot.object })
+                                    root.joinBlock(leafRoot.object)
                                 } else if (event.key === Qt.Key_Up && selectionStart === selectionEnd && !leafRoot.modded(event)
                                            && leafRoot.onEdgeLine(cursorPosition, false)) {
                                     event.accepted = root.focusNeighbor(leafRoot.object, -1, 1e9)

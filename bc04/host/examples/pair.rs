@@ -121,7 +121,7 @@ fn main() {
     call(host(1), "new_page", &[]);
     std::thread::sleep(Duration::from_millis(500));
     let state = call(host(1), "get_view_state", &[]);
-    let Some(Value::Array(layout)) = get(&state, "layout") else { panic!("no layout: {state:?}") };
+    let Some(Value::Array(layout)) = get(&state, "layout").and_then(|l| get(l, "nodes")) else { panic!("no layout: {state:?}") };
     let object = text(get(&layout[0], "obj").or_else(|| get(&layout[0], "object")).expect("a block")).unwrap();
     let page = get(&state, "current_page").expect("a page").clone();
     let mut seqs = [0u64; 2];
@@ -149,6 +149,51 @@ fn main() {
         until(who, &object, |t| t == want);
     }
     println!("typing under a peer's edit: ok");
+
+    // 1 presses Enter before "brown" while its view lacks what 2 has just written there, types in
+    // the new block without waiting for word of it, and joins the two again. The new block's id
+    // is what the view makes of its origin (Blocks.js); it has seen no version of it, 0.
+    let (_, base) = until(1, &object, |t| t == want);
+    let (_, base2) = until(2, &object, |t| t == want);
+    edit(2, Some(base2), 24, 0, "ish");
+    until(1, &object, |t| t == "Look: the quick dk brownish fox.");
+    let made = "1c7ad3c30818e73da36ab0e125fbb26225b98918ca6a7cc8651077ec17fe9ec0";
+    let gesture = |method: &str, seq: u64, more: &[(&str, Value)]| {
+        let mut f = vec![("seq", Value::Uint(seq))];
+        f.extend(more.iter().cloned());
+        call(host(1), method, &f);
+    };
+    gesture("split_block", 1001, &[("object", Value::text(&object)), ("base", Value::Uint(base)), ("caret", Value::Uint(18)),
+                                   ("origin", Value::text(&"07".repeat(32)))]);
+    gesture("apply_block_edit", 1002, &[("object", Value::text(made)), ("base", Value::Uint(0)), ("pos", Value::Uint(0)),
+                                        ("removed", Value::Uint(0)), ("inserted", Value::text("A"))]);
+    for who in 1..=2 {
+        until(who, &object, |t| t == "Look: the quick dk");
+    }
+    until(1, made, |t| t == "A brownish fox.");
+    // A block new to a view comes with the layout, or with that and an update.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let state = call(host(2), "get_view_state", &[]);
+        let Some(Value::Array(nodes)) = get(&state, "layout").and_then(|l| get(l, "nodes")) else { panic!("no layout") };
+        let read: Vec<_> = nodes.iter().map(|n| get(n, "text").and_then(text).unwrap()).collect();
+        if read == ["Look: the quick dk", "A brownish fox."] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{read:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (_, base) = until(1, &object, |_| true);
+    let (_, base2) = until(1, made, |_| true);
+    let state = call(host(1), "get_view_state", &[]);
+    assert_eq!(get(&state, "layout").and_then(|l| get(l, "seq")), Some(&Value::Uint(1001)));
+    gesture("join_block", 1003, &[("object", Value::text(made)), ("base", Value::Uint(base2)), ("into", Value::text(&object)),
+                                  ("into_base", Value::Uint(base))]);
+    for who in 1..=2 {
+        until(who, &object, |t| t == "Look: the quick dkA brownish fox.");
+    }
+    let want = "Look: the quick dkA brownish fox.";
+    println!("a split, typing in the new block, and a join: ok");
 
     // A long text goes in and out in one edit each, and the peer keeps what it wrote meanwhile.
     let long = "All work and no play makes a dull test. ".repeat(1500);
@@ -192,6 +237,83 @@ fn main() {
         assert_eq!(titled(1), title);
     }
     println!("empty title: ok");
+
+    // What 1 did is undone, not what 2 has written since; and done again.
+    let undo = |who: usize, redo: bool, canvas: bool| {
+        let r = call(host(who), "undo", &[("redo", Value::Bool(redo)), ("canvas", Value::Bool(canvas))]);
+        get(&r, "did") == Some(&Value::Bool(true))
+    };
+    let shows = |who: usize, want: &[&str]| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let state = call(host(who), "get_view_state", &[]);
+            let Some(Value::Array(nodes)) = get(&state, "layout").and_then(|l| get(l, "nodes")) else { panic!("no layout") };
+            let read: Vec<_> = nodes.iter().map(|n| {
+                let kind = get(n, "kind").and_then(text).map(|k| k + ": ").unwrap_or_default();
+                // The update that came last has the text; a layout has what it was when it was made.
+                let obj = get(n, "obj").and_then(text).unwrap();
+                let now = TEXTS.lock().unwrap().get_or_insert_default().get(&(who, obj)).map(|(t, _)| t.clone());
+                kind + &now.unwrap_or_else(|| get(n, "text").and_then(text).unwrap())
+            }).collect();
+            if read == want {
+                return nodes.iter().map(|n| get(n, "obj").and_then(text).unwrap()).collect::<Vec<_>>();
+            }
+            assert!(Instant::now() < deadline, "{who} shows {read:?}, not {want:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    call(host(1), "open_page", &[("page", page.clone())]);
+    call(host(1), "paste_markdown", &[("object", Value::text(&object)), ("pos", Value::Uint(want.len() as u64)),
+                                      ("md", Value::text("\n\n- one\n  - **two**\n\nlast"))]);
+    let pasted = [want, "bullet: one", "bullet:1: two", "last"];
+    let ids = shows(1, &pasted);
+    shows(2, &pasted);
+    let (_, base2) = until(2, &object, |t| t == want);
+    edit(2, Some(base2), 4, 0, " here");
+    let theirs = want.replacen("Look", "Look here", 1);
+    until(1, &object, |t| t == theirs);
+    assert!(undo(1, false, false));
+    for who in 1..=2 {
+        shows(who, &[&theirs]);
+    }
+    assert!(undo(1, true, false));
+    let again = [&theirs, "bullet: one", "bullet:1: two", "last"];
+    let ids2 = shows(1, &again);
+    shows(2, &again);
+    assert_eq!(ids[0], ids2[0]);
+    println!("undo beside a peer's edit: ok");
+
+    // A selection over blocks: two of them plain, then gone, in one step to undo each.
+    let list = |of: &[&String]| Value::Array(of.iter().map(|o| Value::text(o)).collect());
+    let kind = |o: &String| Value::Map(vec![(Value::text("object"), Value::text(o)), (Value::text("kind"), Value::text(""))]);
+    let group = |on: bool| drop(call(host(1), "undo_group", &[("on", Value::Bool(on))]));
+    group(true);
+    gesture("set_block_kinds", 1010, &[("kinds", Value::Array(vec![kind(&ids2[1]), kind(&ids2[2])]))]);
+    group(false);
+    shows(2, &[&theirs, "one", "two", "last"]);
+    group(true);
+    gesture("delete_blocks", 1011, &[("objects", list(&[&ids2[1], &ids2[2]]))]);
+    group(false);
+    for who in 1..=2 {
+        shows(who, &[&theirs, "last"]);
+    }
+    assert!(undo(1, false, false));
+    shows(2, &[&theirs, "one", "two", "last"]);
+    assert!(undo(1, false, false));
+    for who in 1..=2 {
+        shows(who, &again);
+    }
+    let range = |o: &String, n: u64| Value::Map(vec![(Value::text("object"), Value::text(o)), (Value::text("start"), Value::Uint(0)), (Value::text("end"), Value::Uint(n))]);
+    call(host(1), "mark_ranges", &[("ranges", Value::Array(vec![range(&ids2[1], 3), range(&ids2[3], 4)])), ("kind", Value::text("bold")), ("value", Value::text("on"))]);
+    println!("several blocks at once: ok");
+
+    // On the canvas, the page's name goes back; 2 has nothing of its own to undo there.
+    call(host(1), "canvas_rename", &[("node", page.clone()), ("title", Value::text("Named"))]);
+    assert_eq!(titled(1), "Named");
+    assert!(undo(1, false, true));
+    assert_eq!(titled(1), "");
+    assert!(!undo(2, false, true));
+    println!("undo on the canvas: ok");
 
     for h in hosts {
         unsafe { drop(Box::from_raw(h as *mut Host)) };

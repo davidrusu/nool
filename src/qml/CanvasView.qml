@@ -183,6 +183,8 @@ Item {
     // Something just made: open it (doc) or name it (board) once the read shows it.
     property string pendingOpen: ""
     property string pendingName: ""
+    // What an undo changed: ringed, and in view.
+    property string pendingShow: ""
 
     property bool historyOpen: false
     property var historyEntries: []
@@ -788,6 +790,11 @@ Item {
             goTo({ k: "card", key: k }, function() { cv.enterEditor(cv.byKey[k]) })
             return
         }
+        if (pendingShow !== "" && (homeKeys[pendingShow] || boards[pendingShow])) {
+            setPick(boards[pendingShow] ? "board:" + pendingShow : "card:" + homeKeys[pendingShow])
+            pendingShow = ""
+            if (rectOf(pick)) bringInView(rectOf(pick))
+        }
         if (pendingName !== "" && boards[pendingName]) {
             var b = pendingName
             pendingName = ""
@@ -1199,6 +1206,15 @@ Item {
         hub.call(method, args, function(r) { if (onOk) onOk(r); done() },
                  function(e) { if (onErr) onErr(e); done() })
     }
+    // What was made, moved, named or deleted here, not what was written in a document: that is
+    // undone in it.
+    function undo(redo) {
+        gesture("undo", { redo: redo, canvas: true }, function(r) {
+            if (!r || !r.did) notify(redo ? "Nothing to redo." : "Nothing to undo.")
+            else cv.pendingShow = r.node || ""
+        })
+    }
+    readonly property string undoKey: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
     function boardLocal(bid, w) {
         var b = boards[bid]
         return { x: Math.round((w.x - b.ox) / b.ws), y: Math.round((w.y - b.oy) / b.ws) }
@@ -1319,8 +1335,10 @@ Item {
         }
         if (p.ref) {
             // A second place moved to a third board: put it there, take it off here.
-            gesture("canvas_add_ref", { board: t.obj, doc: p.obj, x: at.x, y: at.y })
-            gesture("canvas_remove_ref", { board: p.board, doc: p.obj })
+            hub.together(function() {
+                gesture("canvas_add_ref", { board: t.obj, doc: p.obj, x: at.x, y: at.y })
+                gesture("canvas_remove_ref", { board: p.board, doc: p.obj })
+            })
             placeLocally(p.obj, t.obj, at, true, p.board)
             notify(p.title + " moved from " + board.title + " to " + t.title + ".")
             return
@@ -1630,8 +1648,12 @@ Item {
                                : Emacs.command(event.key, event.modifiers, false)) : ""
         if (cmd === "wordRight") cmd = "right"
         if (cmd === "wordLeft") cmd = "left"
-        if (lens.visible && cmd !== "" && cmd !== "undo") return true
+        if (event.matches(StandardKey.Undo)) cmd = "undo"
+        if (event.matches(StandardKey.Redo)) cmd = "redo"
+        if (lens.visible && cmd !== "") return true
         switch (cmd) {
+        case "undo": undo(false); return true
+        case "redo": undo(true); return true
         case "left": case "right": case "up": case "down": case "lineStart": case "lineEnd": case "docStart": case "docEnd":
             movePick(cmd); return true
         case "pageDown": case "pageUp":
@@ -2895,7 +2917,10 @@ Item {
                     text: "Delete"
                     current: true
                     onClicked: {
-                        cv.gesture("canvas_delete", { node: deleter.target.obj })
+                        var title = deleter.target.title
+                        cv.gesture("canvas_delete", { node: deleter.target.obj }, function() {
+                            cv.notify(title + " is deleted. " + cv.undoKey + " brings it back.")
+                        })
                         deleter.close()
                     }
                 }

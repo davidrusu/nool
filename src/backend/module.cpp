@@ -715,6 +715,7 @@ public:
             q.space = space_;
             q.page = *node;
             q.title = r.title;
+            if (!r.in_page.value_or(false)) q.canvas = true;
             sign(q);
             if (!ok_of(c->kb_set_title(q), e)) return false;
             if (page_ == *node)
@@ -982,16 +983,12 @@ public:
         });
     }
 
-    Result<ui::Title_enter_response> title_enter(Invocation&, const ui::Title_enter_request&) override {
-        return run<ui::Title_enter_response>([&](Err& e) { return insert_block_locked(std::nullopt, "", e); });
-    }
-
     // -- blocks --
 
     Result<ui::Apply_block_edit_response> apply_block_edit(Invocation&, const ui::Apply_block_edit_request& r) override {
         return run<ui::Apply_block_edit_response>([&](Err& e) {
             auto block = id_arg(r.object, e);
-            if (!block || !need_space(e)) return false;
+            if (!block || !need_page(e)) return false;
             // Processed, applied or not: the next read reports it (the view waits on it).
             auto& applied = applied_seq_[r.object];
             applied = std::max(applied, r.seq);
@@ -999,6 +996,7 @@ public:
             if (c) {
                 hw::Kb_edit_request q;
                 q.space = space_;
+                q.page = *page_;
                 q.block = *block;
                 q.pos = r.pos;
                 q.removed = r.removed;
@@ -1011,57 +1009,162 @@ public:
                 chain_.erase(r.object);
                 rebuild_blocks_locked(*c);
             }
-            // The editor's shadow advanced but the hub did not: push the hub's text (or the last
-            // read of it, with the hub unreachable) as authoritative, so the editor resyncs
-            // instead of keeping text the hub never took.
-            if (auto it = content_.find(r.object); it != content_.end()) {
-                ui::Block_updated_event ev;
-                ev.object = r.object;
-                ev.text = it->second.text;
-                ev.rev = it->second.rev;
-                ev.spans = it->second.spans;
-                ev.embeds = it->second.embeds;
-                ev.forced = true;
-                ev.seq = applied;
-                reported_seq_[r.object] = applied;
-                emit(std::move(ev));
-            }
+            force_locked(r.object, applied);
             return false;
         });
     }
 
+    Result<ui::Open_block_response> open_block(Invocation&, const ui::Open_block_request& r) override {
+        return shown_gesture<ui::Open_block_response>(r.seq, {}, [&](HubClient& c, Err& e) {
+            hw::Kb_open_block_request q;
+            auto origin = id_arg(r.origin, e);
+            if (!origin) return false;
+            if (r.after) {
+                auto after = id_arg(*r.after, e);
+                if (!after) return false;
+                q.after = *after;
+            }
+            q.space = space_;
+            q.page = *page_;
+            q.origin = *origin;
+            auto ok = ok_of(c.kb_open_block(q), e);
+            if (ok) made_locked(hex(ok->block), r.seq);
+            return ok.has_value();
+        });
+    }
+
     Result<ui::Split_block_response> split_block(Invocation&, const ui::Split_block_request& r) override {
-        return block_gesture<ui::Split_block_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+        return shown_gesture<ui::Split_block_response>(r.seq, {r.object}, [&](HubClient& c, Err& e) {
+            auto block = id_arg(r.object, e);
+            auto origin = id_arg(r.origin, e);
+            if (!block || !origin) return false;
             hw::Kb_split_block_request q;
             q.space = space_;
             q.page = *page_;
-            q.block = b;
+            q.block = *block;
             q.caret = r.caret;
+            q.origin = *origin;
             q.base = base_of(r.object, r.base);
             auto ok = ok_of(c.kb_split_block(q), e);
-            return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
+            if (!ok) return false;
+            if (r.base) chain_[r.object] = {*r.base, ok->rev};
+            const std::string made = hex(ok->made);
+            made_locked(made, r.seq);
+            chain_[made] = {0, ok->made_rev};
+            return true;
         });
     }
 
     Result<ui::Join_block_response> join_block(Invocation&, const ui::Join_block_request& r) override {
-        return block_gesture<ui::Join_block_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+        return shown_gesture<ui::Join_block_response>(r.seq, {r.into, r.object}, [&](HubClient& c, Err& e) {
+            auto block = id_arg(r.object, e);
+            auto into = id_arg(r.into, e);
+            if (!block || !into) return false;
             hw::Kb_join_block_request q;
             q.space = space_;
             q.page = *page_;
-            q.block = b;
+            q.block = *block;
+            q.into = *into;
+            q.base = base_of(r.object, r.base);
+            q.into_base = base_of(r.into, r.into_base);
             auto ok = ok_of(c.kb_join_block(q), e);
-            return ok ? std::optional<std::optional<hw::Kb_focus>>(ok->focus) : std::nullopt;
+            if (!ok) return false;
+            if (r.into_base) chain_[r.into] = {*r.into_base, ok->rev};
+            chain_.erase(r.object);
+            return true;
+        });
+    }
+
+    Result<ui::Delete_block_response> delete_block(Invocation&, const ui::Delete_block_request& r) override {
+        return shown_gesture<ui::Delete_block_response>(r.seq, {r.object}, [&](HubClient& c, Err& e) {
+            auto block = id_arg(r.object, e);
+            if (!block) return false;
+            hw::Kb_delete_block_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = *block;
+            return ok_of(c.kb_delete_block(q), e).has_value();
         });
     }
 
     Result<ui::Set_block_kind_response> set_block_kind(Invocation&, const ui::Set_block_kind_request& r) override {
-        return block_gesture<ui::Set_block_kind_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
+        return shown_gesture<ui::Set_block_kind_response>(r.seq, {}, [&](HubClient& c, Err& e) {
+            auto block = id_arg(r.object, e);
+            if (!block) return false;
             hw::Kb_set_block_kind_request q;
             q.space = space_;
             q.page = *page_;
-            q.block = b;
+            q.block = *block;
             q.kind = r.kind;
-            return done(ok_of(c.kb_set_block_kind(q), e));
+            return ok_of(c.kb_set_block_kind(q), e).has_value();
+        });
+    }
+
+    // -- several blocks at once: what is selected across them --
+
+    Result<ui::Delete_blocks_response> delete_blocks(Invocation&, const ui::Delete_blocks_request& r) override {
+        return shown_gesture<ui::Delete_blocks_response>(r.seq, {}, [&](HubClient& c, Err& e) {
+            for (const auto& object : r.objects) {
+                auto block = id_arg(object, e);
+                if (!block) return false;
+                hw::Kb_delete_block_request q;
+                q.space = space_;
+                q.page = *page_;
+                q.block = *block;
+                if (!ok_of(c.kb_delete_block(q), e)) return false;
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Set_block_kinds_response> set_block_kinds(Invocation&, const ui::Set_block_kinds_request& r) override {
+        return shown_gesture<ui::Set_block_kinds_response>(r.seq, {}, [&](HubClient& c, Err& e) {
+            for (const auto& k : r.kinds) {
+                auto block = id_arg(k.object, e);
+                if (!block) return false;
+                hw::Kb_set_block_kind_request q;
+                q.space = space_;
+                q.page = *page_;
+                q.block = *block;
+                q.kind = k.kind;
+                if (!ok_of(c.kb_set_block_kind(q), e)) return false;
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Mark_ranges_response> mark_ranges(Invocation&, const ui::Mark_ranges_request& r) override {
+        return run<ui::Mark_ranges_response>([&](Err& e) {
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            bool ok = true;
+            for (const auto& range : r.ranges) {
+                auto block = id_arg(range.object, e);
+                if (!block) { ok = false; break; }
+                const auto fill = [&](auto& q) {
+                    q.space = space_;
+                    q.page = *page_;
+                    q.block = *block;
+                    q.start = range.start;
+                    q.end = range.end;
+                    q.kind = r.kind;
+                    q.base = base_of(range.object, range.base);
+                };
+                if (r.value.empty()) {
+                    hw::Kb_unmark_request q;
+                    fill(q);
+                    ok = ok_of(c->kb_unmark(q), e).has_value();
+                } else {
+                    hw::Kb_mark_request q;
+                    fill(q);
+                    q.value = r.value;
+                    ok = ok_of(c->kb_mark(q), e).has_value();
+                }
+                if (!ok) break;
+            }
+            after_locked(*c, std::nullopt);
+            return ok;
         });
     }
 
@@ -1069,6 +1172,7 @@ public:
         return block_gesture<ui::Mark_block_range_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
             hw::Kb_mark_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             q.start = r.start;
             q.end = r.end;
@@ -1083,6 +1187,7 @@ public:
         return block_gesture<ui::Unmark_block_range_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
             hw::Kb_unmark_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             q.start = r.start;
             q.end = r.end;
@@ -1096,6 +1201,7 @@ public:
         return block_gesture<ui::Make_heading_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
             hw::Kb_make_heading_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             return done(ok_of(c.kb_make_heading(q), e));
         });
@@ -1105,6 +1211,7 @@ public:
         return block_gesture<ui::Make_block_region_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
             hw::Kb_make_region_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             if (r.kind == "codeblock") {
                 q.kind = hw::Kb_make_region_request_Kind::Codeblock;
@@ -1208,12 +1315,59 @@ public:
         });
     }
 
+    // The page's last step, or the canvas's. What it changes in a page comes as a peer's changes do;
+    // what is typed on meanwhile is placed in it by the version it was typed on.
+    Result<ui::Undo_response> undo(Invocation&, const ui::Undo_request& r) override {
+        return answer<ui::Undo_response>([&](Err& e, auto& out) {
+            if (r.canvas ? !need_space(e) : !need_page(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_undo_request q;
+            q.space = space_;
+            if (!r.canvas) q.page = *page_;
+            q.redo = r.redo;
+            auto ok = ok_of(c->kb_undo(q), e);
+            if (!ok) return false;
+            out.did = ok->did;
+            if (!ok->did) return true;
+            if (ok->node) out.node = hex(*ok->node);
+            rebuild_pages_locked(*c);
+            if (r.canvas) {
+                // The page that is open may be what got its name back.
+                if (ok->node && page_ && *ok->node == *page_) rebuild_blocks_locked(*c);
+                return true;
+            }
+            const bool title = ok->node && page_ && *ok->node == *page_;
+            after_locked(*c, ok->focus);
+            if (title) {
+                out.node.reset();
+                ui::Focus_title_event ev;
+                ev.focus = true;
+                emit(std::move(ev));
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Undo_group_response> undo_group(Invocation&, const ui::Undo_group_request& r) override {
+        return run<ui::Undo_group_response>([&](Err& e) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_undo_group_request q;
+            q.space = space_;
+            q.on = r.on;
+            return ok_of(c->kb_undo_group(q), e).has_value();
+        });
+    }
+
     // -- embeds --
 
     Result<ui::Insert_table_response> insert_table(Invocation&, const ui::Insert_table_request& r) override {
         return block_gesture<ui::Insert_table_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
             hw::Kb_insert_table_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             q.pos = r.pos;
             q.base = base_of(r.object, r.base);
@@ -1225,6 +1379,7 @@ public:
         return block_gesture<ui::Table_add_row_response>(r.table, [&](HubClient& c, const Id& t, Err& e) {
             hw::Kb_table_add_row_request q;
             q.space = space_;
+            q.page = *page_;
             q.table = t;
             return done(ok_of(c.kb_table_add_row(q), e));
         });
@@ -1234,6 +1389,7 @@ public:
         return block_gesture<ui::Table_add_col_response>(r.table, [&](HubClient& c, const Id& t, Err& e) {
             hw::Kb_table_add_col_request q;
             q.space = space_;
+            q.page = *page_;
             q.table = t;
             return done(ok_of(c.kb_table_add_col(q), e));
         });
@@ -1245,6 +1401,7 @@ public:
             if (!target) return std::optional<std::optional<hw::Kb_focus>>();
             hw::Kb_insert_page_link_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             q.pos = r.pos;
             q.target = *target;
@@ -1563,6 +1720,53 @@ private:
         });
     }
 
+    // A gesture the view has already made on screen, and numbered. The next layout covers it, and
+    // the next text of `blocks`; when it failed, that is the hub's whatever the view shows.
+    template <class Resp, class F>
+    Result<Resp> shown_gesture(std::uint64_t seq, std::initializer_list<std::string> blocks, F&& f) {
+        return run<Resp>([&](Err& e) {
+            for (const auto& b : blocks) {
+                auto& applied = applied_seq_[b];
+                applied = std::max(applied, seq);
+            }
+            if (!need_page(e)) return false;
+            auto c = hub_locked(e);
+            const bool ok = c && f(*c, e);
+            // Not when it failed: the view takes it back on hearing so.
+            if (ok) layout_seq_ = std::max(layout_seq_, seq);
+            if (c) rebuild_blocks_locked(*c);
+            if (ok) return true;
+            for (const auto& b : blocks) {
+                chain_.erase(b);
+                force_locked(b, applied_seq_[b]);
+            }
+            return false;
+        });
+    }
+
+    // A block the view named and shows already: its first text covers the gesture that made it.
+    void made_locked(const std::string& block, std::uint64_t seq) {
+        auto& applied = applied_seq_[block];
+        applied = std::max(applied, seq);
+    }
+
+    // The hub did not take what the view shows: its text (or the last read of it, with the hub
+    // unreachable) goes out as authoritative, so the view does not keep text the hub never had.
+    void force_locked(const std::string& block, std::uint64_t applied) {
+        const auto it = content_.find(block);
+        if (it == content_.end()) return;
+        ui::Block_updated_event ev;
+        ev.object = block;
+        ev.text = it->second.text;
+        ev.rev = it->second.rev;
+        ev.spans = it->second.spans;
+        ev.embeds = it->second.embeds;
+        ev.forced = true;
+        ev.seq = applied;
+        reported_seq_[block] = applied;
+        emit(std::move(ev));
+    }
+
     // `run` for a query or a gesture that answers something: `f` fills the success arm.
     template <class Resp, class F>
     Result<Resp> answer(F&& f) {
@@ -1813,7 +2017,7 @@ private:
         set(view_.page_title, patch_.page_title, std::string());
         set(view_.title_conflict, patch_.title_conflict, {});
         set(view_.comments, patch_.comments, {});
-        set(view_.layout, patch_.layout, {});
+        set(view_.layout, patch_.layout, ui::Page_layout{{}, layout_seq_});
     }
 
     bool open_page_locked(HubClient& c, const Id& page, Err* err = nullptr) {
@@ -2032,12 +2236,14 @@ private:
         layout.reserve(pg.tree.size());
         for (const auto& n : pg.tree) layout.push_back(to_ui(n, applied_seq_));
         auto structure = structure_of(layout);
-        if (structure != structure_) {
-            structure_ = std::move(structure);
-            patch_.layout = layout;
+        const bool moved = structure != structure_ || view_.layout.seq != layout_seq_;
+        structure_ = std::move(structure);
+        view_.layout.nodes = std::move(layout);
+        view_.layout.seq = layout_seq_;
+        if (moved) {
+            patch_.layout = view_.layout;
             patched_ = true;
         }
-        view_.layout = std::move(layout);
 
         std::map<std::string, Content> next;
         for (const auto& leaf : pg.leaves) {
@@ -2323,6 +2529,7 @@ private:
     // Kept across pages: the view's numbering is per session.
     Seqs applied_seq_;
     Seqs reported_seq_;
+    std::uint64_t layout_seq_ = 0;  // the last of its gestures on the page's blocks, likewise
     // Per block object: the version the view last took, and the hub's number for that version
     // with this view's edits since. The view need not hear that number to type on.
     struct Chain {

@@ -408,6 +408,24 @@ function diff(a, b) {
     return { pos: p, removed: a.length - p - q, inserted: b.substring(p, b.length - q) }
 }
 
+// The same in as many pieces as there are, in order: what is alike between them stays (all one
+// piece where that would take long to work out).
+function pieces(a, b) {
+    var d = diff(a, b), n = d.removed, m = d.inserted.length
+    if (n === 0 || m === 0 || n * m > 1e6) return n + m > 0 ? [d] : []
+    var x = a.substr(d.pos, n), y = d.inserted, w = m + 1, len = new Array((n + 1) * w).fill(0), i, j
+    for (i = n - 1; i >= 0; i--)
+        for (j = m - 1; j >= 0; j--)
+            len[i * w + j] = x[i] === y[j] ? 1 + len[(i + 1) * w + j + 1] : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
+    var out = [], at = null
+    for (i = 0, j = 0; i < n || j < m;) {
+        if (i < n && j < m && x[i] === y[j]) { i++; j++; at = null; continue }
+        if (!at) out.push(at = { pos: d.pos + i, removed: 0, inserted: "" })
+        if (j >= m || i < n && len[(i + 1) * w + j] >= len[i * w + j + 1]) { at.removed++; i++ } else at.inserted += y[j++]
+    }
+    return out
+}
+
 // Where position `x` of `a` is in `b`, by diff(a, b): text put in before it pushes it along,
 // and one inside what was replaced goes to its end.
 function shift(d, x) {
@@ -417,9 +435,3 @@ function shift(d, x) {
 }
 function isHigh(c) { return c >= 0xD800 && c <= 0xDBFF }
 function isLow(c) { return c >= 0xDC00 && c <= 0xDFFF }
-
-// `s` without its last character (a whole surrogate pair).
-function dropLast(s) {
-    var n = s.length >= 2 && isLow(s.charCodeAt(s.length - 1)) && isHigh(s.charCodeAt(s.length - 2)) ? 2 : 1
-    return s.substring(0, Math.max(0, s.length - n))
-}

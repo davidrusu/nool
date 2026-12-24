@@ -44,7 +44,11 @@ Emacs keys work in the page (`src/qml/Emacs.js`); Nool's own shortcuts are on Cm
 | Edit | C-d, C-t, C-o, C-j, M-u M-l M-c, C-/ and C-x u undo, C-? redo |
 | Code | Return and } indent, Tab and Shift-Tab, M-; comments |
 
-A region stays inside one block.
+A region, like any selection, goes on over blocks (Shift+arrows, or the mouse), as text and as a
+list. It is copied as markdown.
+
+Cmd+Z undoes what you did last on the page, or on the canvas, whichever is shown, and Shift+Cmd+Z
+does it again. What others have done since stays.
 
 On the canvas C-f C-b C-n C-p (or the arrows) ring a card or board, C-a C-e and M-< M-> go to
 the ends, Return or C-m goes in and C-g out, C-v M-v scroll, C-l fits the board, C-s finds a page.
@@ -69,4 +73,5 @@ tests/run.sh
 Runs the real `NoolView.qml` headless against mock backends:
 
 - **`tst_flows`** drives the keyboard against a mock hub that applies edits, splits and joins with simulated latency. It covers typing, Enter and Backspace in quick succession, held Backspace, input rules, and edit merging under a slow hub.
+- **`tst_blocks`** presses keys at random while the hub answers late and a peer writes in the same blocks: each key must do what it would with no hub to wait for.
 - **`tst_view`** covers peer edits that land mid-drag or mid-keystroke, re-render cost on a 300-block page, and surrogate pairs.

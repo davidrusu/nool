@@ -81,6 +81,11 @@ nool_view.node = {
   ? children: [* nool_view.node],
 }
 
+; The open page's blocks. `seq` is the last of this view's gestures on them (open_block,
+; split_block, join_block, delete_block, set_block_kind) that `nodes` includes: the view makes
+; those on screen first, and makes the ones after `seq` again on what it is handed.
+nool_view.page_layout = { nodes: [* nool_view.node], seq: uint64 }
+
 nool_view.fragment = {
   obj: nool_view.hex,
   start: uint32,
@@ -144,7 +149,7 @@ nool_view.get_view_state_response = {
   ; Concurrent titles while the title register is conflicted; empty otherwise.
   title_conflict: [* tstr],
   ; The open page's layout, replaced only on a structural change.
-  layout: [* nool_view.node],
+  layout: nool_view.page_layout,
   comments: [* nool_view.thread],
   ; Every space this hub has joined: the landing page's rejoin list.
   recent_spaces: [* tstr .size (1..64)],
@@ -170,7 +175,7 @@ nool_view.view_state_changed_event = {
   ? current_page: nool_view.ref,
   ? page_title: tstr,
   ? title_conflict: [* tstr],
-  ? layout: [* nool_view.node],
+  ? layout: nool_view.page_layout,
   ? comments: [* nool_view.thread],
   ? recent_spaces: [* tstr .size (1..64)],
   ? presence: [* nool_view.peer],
@@ -350,7 +355,8 @@ nool_view.canvas_remove_ref_request = { board: nool_view.hex, doc: nool_view.hex
 nool_view.canvas_remove_ref_response = {} / { failure: nool_view.failure }
 
 ; Rename or delete any node (rename_page / delete_page act on the open page).
-nool_view.canvas_rename_request = { node: nool_view.hex, title: tstr .size (0..1024) }
+; `in_page`: by the title above the open page, where it is then undone.
+nool_view.canvas_rename_request = { node: nool_view.hex, title: tstr .size (0..1024), ? in_page: bool }
 nool_view.canvas_rename_response = {} / { failure: nool_view.failure }
 
 ; Hands `board`'s own children back to the view's layout ("" for the root board).
@@ -487,10 +493,6 @@ nool_view.change = {
 nool_view.page_changes_request = { ? from: nool_view.hex, ? to: nool_view.hex }
 nool_view.page_changes_response = { changes: [* nool_view.change] } / { failure: nool_view.failure }
 
-; Enter in the title: a fresh first block (kb.js title keydown).
-nool_view.title_enter_request = {}
-nool_view.title_enter_response = {} / { failure: nool_view.failure }
-
 ; -- blocks --
 
 ; One contiguous edit within a block: `removed` UTF-16 units at `pos` replaced by `inserted`.
@@ -509,17 +511,58 @@ nool_view.apply_block_edit_request = {
 }
 nool_view.apply_block_edit_response = {} / { failure: nool_view.failure }
 
-; Enter: split the block at `caret` into a new sibling below (an empty list item leaves the list).
-nool_view.split_block_request = { object: nool_view.hex, ? base: uint64, caret: uint32 }
+; The gestures the view makes on screen before it asks: none of them moves the caret. `seq`
+; numbers them along with the edits; `origin` names the block they bring about (32 random bytes),
+; whose object the view works out as the hub does. One that fails sends the text of the blocks it
+; named again, `forced`.
+
+; An empty paragraph after `after`, or first on the page.
+nool_view.open_block_request = { ? after: nool_view.hex, origin: nool_view.hex, seq: uint64 }
+nool_view.open_block_response = {} / { failure: nool_view.failure }
+
+; Enter: the text from `caret` on moves to a new block below, which continues a list. Edits of
+; the new block have the `base` 0 until the view takes its text from a push.
+nool_view.split_block_request = {
+  object: nool_view.hex,
+  ? base: uint64,
+  caret: uint32,
+  origin: nool_view.hex,
+  seq: uint64,
+}
 nool_view.split_block_response = {} / { failure: nool_view.failure }
 
-; Backspace at offset 0: unwrap a list item, else merge into the previous leaf; an empty block is
-; deleted.
-nool_view.join_block_request = { object: nool_view.hex }
+; Backspace at a block's start: its text goes to the end of `into`, and it is deleted.
+nool_view.join_block_request = {
+  object: nool_view.hex,
+  ? base: uint64,
+  into: nool_view.hex,
+  ? into_base: uint64,
+  seq: uint64,
+}
 nool_view.join_block_response = {} / { failure: nool_view.failure }
 
+nool_view.delete_block_request = { object: nool_view.hex, seq: uint64 }
+nool_view.delete_block_response = {} / { failure: nool_view.failure }
+
+; Several at once, for a selection of them; as many calls to the hub, and one read after.
+nool_view.delete_blocks_request = { objects: [* nool_view.hex], seq: uint64 }
+nool_view.delete_blocks_response = {} / { failure: nool_view.failure }
+
+nool_view.block_kind = { object: nool_view.hex, kind: tstr .size (0..256) }
+nool_view.set_block_kinds_request = { kinds: [* nool_view.block_kind], seq: uint64 }
+nool_view.set_block_kinds_response = {} / { failure: nool_view.failure }
+
+; `value` "" takes the mark away.
+nool_view.block_range = { object: nool_view.hex, ? base: uint64, start: uint32, end: uint32 }
+nool_view.mark_ranges_request = {
+  ranges: [* nool_view.block_range],
+  kind: tstr .size (1..1024),
+  value: tstr .size (0..1024),
+}
+nool_view.mark_ranges_response = {} / { failure: nool_view.failure }
+
 ; The blockKind register on the page kv: "" / "bullet" / "number" / "lang:<name>" ...
-nool_view.set_block_kind_request = { object: nool_view.hex, kind: tstr .size (0..256) }
+nool_view.set_block_kind_request = { object: nool_view.hex, kind: tstr .size (0..256), seq: uint64 }
 nool_view.set_block_kind_response = {} / { failure: nool_view.failure }
 
 nool_view.mark_block_range_request = {
@@ -717,6 +760,19 @@ nool_view.drop_block_response = {} / { failure: nool_view.failure }
 ; Drop onto empty space: the leaf becomes the body's last child.
 nool_view.drop_to_end_request = { src: nool_view.hex }
 nool_view.drop_to_end_response = {} / { failure: nool_view.failure }
+
+; Undoes the last thing done here in the open page, or on the canvas (`canvas`); `redo`: does the
+; last undone one again. `did` false: nothing is left. The caret goes to the text that changed
+; (focus_block) or to the title (focus_title); else `node` is the block, or the page or board,
+; that did.
+nool_view.undo_request = { redo: bool, canvas: bool }
+nool_view.undo_response =
+  { did: bool, ? node: nool_view.hex } /
+  { failure: nool_view.failure }
+
+; What is done from `on` true to `on` false is one step to undo.
+nool_view.undo_group_request = { on: bool }
+nool_view.undo_group_response = {} / { failure: nool_view.failure }
 
 ; kb.js addBlockAtEnd.
 nool_view.add_block_at_end_request = {}

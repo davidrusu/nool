@@ -40,10 +40,27 @@ Released once this list is done (there is no 0.6.2 release).
 - [x] Emacs keys on a Mac, search in the page (Cmd+F), indenting in code, and undo in code
 - [x] A picture keeps its size and place on its card at every zoom level
 - [x] The canvas by keyboard: Emacs keys or arrows move a ring, Return goes in, C-g out
-- [ ] Emacs keys: a region over several blocks, table cells, Linux (Ctrl is taken there)
+- [ ] Emacs keys: table cells, Linux (Ctrl is taken there)
 - [ ] Typing in a very long paragraph lays all of it out at each key (about 3 ms at 1,500 letters)
-- [ ] The page owns the caret, blocks only show it, and a split or join shows at once: the cause
-      of the lost keys and jumps, best done while splitting up `NoolView.qml`
+- [x] Enter and Backspace show at once, like typing, rather than after the hub's answer, which is
+      what lost keys and made the caret jump. The page's blocks are one state (`PageState.qml`,
+      `Blocks.js`), and random keys against a slow hub and a peer check every key (`tst_blocks`)
+- [x] Undo and redo across the whole page and the canvas (Cmd+Z, Shift+Cmd+Z): the hub's, by what
+      was done (nool-module, `undo.rs`), so it leaves what others have written since. Until the
+      space is left. Not undone: comments added, commits and ready marks, who may edit
+- [x] A selection across blocks, by mouse or keys, with the Emacs region: copied and cut as
+      markdown, typed over, deleted, bold, lists (`PageSelection.qml`)
+- [ ] One text box follows the caret through the page: set aside, it may be no better
+- [x] What was typed is not dropped when the hub refuses a change: it is written again in the
+      blocks there are, or the nearest, and on the clipboard if that is refused too. Random keys
+      against a hub that refuses now and then check it
+- [ ] Two people splitting the same block at the same moment get its second half twice
+- [ ] A trash: the space's deleted pages, with who deleted each and when. They can be read there,
+      and written in once put back, which is where they were on their board (deleting keeps the
+      slot), or the top level if that is gone. An open page that is deleted stays open and says so.
+      A deletion records the version it saw, so that a page written in meanwhile is marked "edited
+      since it was deleted"; it does not come back by itself. No emptying: the history keeps it all,
+      and the trash says that
 - [ ] A faked sync message can delay a sync, never stop it
 - [ ] Pictures only when something in the space names them, and a limit on how much a space takes
 - [ ] `web/kb.js` still repairs layouts by op: move it to the new rules, or retire it

@@ -72,7 +72,7 @@ Item {
         order.forEach(push)
     }
     function layout() {
-        backend.layout = order.map(function(n) {
+        backend.nodes = order.map(function(n) {
             return { t: "leaf", origin: oid("a" + n), obj: oid(n), atom: "a", parent_origin: "", parent_obj: "", depth: 1,
                      conflicted: false, num: 0, text: text(n), rev: revOf(oid(n)),
                      spans: [{ text: text(n), marks: [] }], embeds: embeds(n) }
@@ -112,7 +112,9 @@ Item {
         property var presence: []
         property var titleConflict: []
         property var recentSpaces: []
-        property var layout: []
+        readonly property var layout: ({ nodes: nodes, seq: seq })
+        property double seq: 0
+        property var nodes: []
         signal blockUpdated(var ev)
         signal focusBlock(var ev)
         signal focusTitle(var ev)
@@ -130,10 +132,10 @@ Item {
             })
         }
         function mark_block_range(a) { return rec("mark_block_range", a) }
-        function set_block_kind(a) { return rec("set_block_kind", a) }
+        function set_block_kind(a) { return rec("set_block_kind", a, function() { top.done(a) }) }
         function insert_block_after(a) { return rec("insert_block_after", a) }
-        function split_block(a) { return rec("split_block", a) }
-        function title_enter(a) { return rec("title_enter", a) }
+        function split_block(a) { return rec("split_block", a, function() { top.done(a) }) }
+        function open_block(a) { return rec("open_block", a) }
         function open_page(a) {
             return rec("open_page", a, function() { backend.currentPage = a.page; backend.pageTitle = a.page === "p2" ? "Specs" : "Home" })
         }
@@ -155,6 +157,8 @@ Item {
         return out
     }
     function leaf(n) { return Maps.m.leafRegistry[oid(n)] }
+    // Answered, and nothing came of it.
+    function done(a) { applied[a.object] = a.seq; backend.seq = a.seq }
     function editor(n) { return findBy(leaf(n), function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) }
 
     TestCase {
