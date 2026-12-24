@@ -1522,6 +1522,7 @@ Item {
         case "ref_remove": return who + " took " + t + " off " + from
         case "rename": return who + " renamed " + t
         case "delete": return who + " deleted " + t
+        case "put_back": return who + " put " + t + " back" + (e.to ? " on " + to : "")
         case "tidy": return who + " tidied up " + t
         }
         return who + " changed " + t
@@ -2919,7 +2920,7 @@ Item {
                     onClicked: {
                         var title = deleter.target.title
                         cv.gesture("canvas_delete", { node: deleter.target.obj }, function() {
-                            cv.notify(title + " is deleted. " + cv.undoKey + " brings it back.")
+                            cv.notify(title + " is in the trash. " + cv.undoKey + " brings it back.")
                         })
                         deleter.close()
                     }

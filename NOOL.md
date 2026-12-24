@@ -56,12 +56,11 @@ Released once this list is done (there is no 0.6.2 release).
       refused too. Random keys
       against a hub that refuses now and then check it
 - [ ] Two people splitting the same block at the same moment get its second half twice
-- [ ] A trash: the space's deleted pages, with who deleted each and when. They can be read there,
-      and written in once put back, which is where they were on their board (deleting keeps the
-      slot), or the top level if that is gone. An open page that is deleted stays open and says so.
-      A deletion records the version it saw, so that a page written in meanwhile is marked "edited
-      since it was deleted"; it does not come back by itself. No emptying: the history keeps it all,
-      and the trash says that
+- [x] A trash (⋯, trash): the space's deleted pages and boards, with who deleted each and when. They
+      can be read there, and written in once put back, which is where they were on their board, or
+      the top level if that is gone. An open page that is deleted stays open and says so. One written
+      in by someone who did not know yet is marked "edited since it was deleted"; it does not come
+      back by itself. It cannot be emptied: the history keeps it all
 - [ ] A faked sync message can delay a sync, never stop it
 - [ ] Pictures only when something in the space names them, and a limit on how much a space takes
 - [ ] `web/kb.js` still repairs layouts by op: move it to the new rules, or retire it

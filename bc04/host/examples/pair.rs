@@ -315,6 +315,43 @@ fn main() {
     assert!(!undo(2, false, true));
     println!("undo on the canvas: ok");
 
+    // 1 deletes the page 2 has open: it stays open there, says so, and is put back from there.
+    let trashed = |who: usize| {
+        let state = call(host(who), "get_view_state", &[]);
+        get(&state, "trashed").and_then(|t| get(t, "on")) == Some(&Value::Bool(true)) && get(&state, "current_page") == Some(&page)
+    };
+    let becomes = |on: bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while trashed(2) != on {
+            assert!(Instant::now() < deadline, "2's page is not {}", if on { "in the trash" } else { "back" });
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let trash = |who: usize| match get(&call(host(who), "trash", &[]), "pages") {
+        Some(Value::Array(pages)) => pages.iter().map(|p| (get(p, "obj").cloned().unwrap(), get(p, "edited") == Some(&Value::Bool(true)))).collect::<Vec<_>>(),
+        other => panic!("trash: {other:?}"),
+    };
+    call(host(1), "canvas_delete", &[("node", page.clone())]);
+    becomes(true);
+    assert!(!trashed(1));
+    assert_eq!(trash(1), [(page.clone(), false)]);
+    assert_eq!(trash(2), trash(1));
+    shows(2, &again);
+    call(host(2), "put_back", &[("page", page.clone())]);
+    becomes(false);
+    assert_eq!(trash(2), []);
+    // 1's own, undone by 1: back too.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !trash(1).is_empty() {
+        assert!(Instant::now() < deadline, "1 still has it in the trash");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    call(host(1), "canvas_delete", &[("node", page.clone())]);
+    becomes(true);
+    assert!(undo(1, false, true));
+    becomes(false);
+    println!("the trash: ok");
+
     for h in hosts {
         unsafe { drop(Box::from_raw(h as *mut Host)) };
     }

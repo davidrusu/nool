@@ -43,6 +43,12 @@ Item {
         property bool readOnly: false
         property int asking: 0
         property string shownVersion: ""
+        property var trashed: ({ on: false, author: "", at_ms: 0 })
+        property var deleted: []
+        function trash(a) { rec("trash", a); return { result: { pages: deleted } } }
+        function put_back(a) { return rec("put_back", a) }
+        function open_page(a) { return rec("open_page", a) }
+        signal canvasChanged(var ev)
         property var review: ({ draft: true, commits: 0 })
         property var changes: []
         property var list: ({ me: "aa".repeat(32), guarded: false, role: "", members: [] })
@@ -340,6 +346,54 @@ Item {
             backend.shownVersion = ""
             backend.review = { draft: true, commits: 0 }
             top.calls = []
+        }
+        // What was deleted is listed, read and put back; the open page, deleted by someone, stays and
+        // says so, and takes no edits.
+        function test_the_trash() {
+            reset([top.leaf("1", "alpha")])
+            var panel = findChild(view.item, "trashPanel")
+            var inside = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n }) }
+            backend.deleted = []
+            panel.ask()
+            tryCompare(panel, "opened", true)
+            compare(inside("trashNote").text, "Nothing here has been deleted.")
+            backend.deleted = [
+                { obj: "d1", title: "Notes", kind: "doc", author: "ann", at_ms: Date.now() - 300000, parent: "p1", edited: true, body: true },
+                { obj: "d2", title: "", kind: "board", author: "", at_ms: Date.now(), parent: "", edited: false, body: false }]
+            backend.canvasChanged({})
+            var list = inside("trashList")
+            tryCompare(list, "count", 2)
+            compare(panel.about(backend.deleted[0]), "ann, 5 min ago, from Home · edited since it was deleted")
+            compare(panel.about(backend.deleted[1]), "Someone, just now")
+            waitForRendering(view.item)
+            var row = function(i) { return list.itemAtIndex(i) }
+            var back = function(i) { return top.findBy(row(i), function(it) { return it.objectName === "putBack" }) }
+            top.calls = []
+            mouseClick(back(1))
+            tryVerify(function() { return top.calls.indexOf('put_back {"page":"d2"}') >= 0 && top.calls.indexOf("trash {}") >= 0 })
+            // A board without text is not there to be read; a page is.
+            mouseClick(row(1), 20, 24)
+            verify(panel.opened)
+            mouseClick(row(0), 20, 24)
+            tryCompare(panel, "visible", false)
+            tryVerify(function() { return top.calls.indexOf('open_page {"page":"d1"}') >= 0 })
+
+            backend.trashed = { on: true, author: "ann", at_ms: Date.now() - 300000 }
+            compare(named("trashedNote").text, "deleted by ann, 5 min ago")
+            verify(!named("standing").visible && !named("otherFace").visible)
+            top.calls = []
+            var ed = top.editorOf(Maps.m.leafRegistry[top.oid("1")])
+            ed.forceActiveFocus()
+            keyClick(Qt.Key_X); keyClick(Qt.Key_Return)
+            compare(top.calls.filter(function(c) { return /^(apply|split)/.test(c) }), [])
+            wait(60)
+            mouseClick(named("putBackHere"))
+            tryVerify(function() { return top.calls.indexOf('put_back {"page":"p1"}') >= 0 })
+            backend.trashed = { on: false, author: "", at_ms: 0 }
+            verify(named("standing").visible && !named("putBackHere").visible)
+            keyClick(Qt.Key_X)
+            tryVerify(function() { return done().some(function(c) { return c.indexOf("apply_block_edit") === 0 }) })
+            compare(ed.readOnly, false)
         }
         // A reader's keys, handle and gestures change nothing, on screen or in the hub.
         function test_a_reader_changes_nothing() {

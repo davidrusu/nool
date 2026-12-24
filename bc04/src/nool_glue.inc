@@ -20,6 +20,8 @@
     QVariant canvas_rename(QVariantMap args) override;
     QVariant canvas_tidy(QVariantMap args) override;
     QVariant canvas_delete(QVariantMap args) override;
+    QVariant trash(QVariantMap args) override;
+    QVariant put_back(QVariantMap args) override;
     QVariant board_log(QVariantMap args) override;
     QVariant people(QVariantMap args) override;
     QVariant connect_chain(QVariantMap args) override;

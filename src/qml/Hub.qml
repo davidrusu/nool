@@ -23,14 +23,14 @@ QtObject {
         view.reportError(method.replace(/_/g, " ") + " was refused: " + why)
     }
     // The methods that change the space.
-    readonly property var edits: /^(withdraw|commit|new|delete|rename|drop|canvas|title|apply|split|join_block|open_block|set_block|mark|unmark|upload|add|reply|resolve|insert|table|move|make|paste|undo)_?/
+    readonly property var edits: /^(withdraw|commit|new|delete|rename|drop|canvas|title|apply|split|join_block|open_block|set_block|mark|unmark|upload|add|reply|resolve|insert|table|move|make|paste|undo|put_back)_?/
     // Those that change the open document.
     readonly property var pageEdits: /^(rename_page|open_block|delete_block|apply_|split_|join_block|set_block|mark_block|unmark|upload|add_|insert|table|move_block|drop_block|drop_to|make|paste|undo)/
     function call(method, args, onOk, onErr) {
         if (!view.session.ready || !view.session.backend || typeof view.session.backend[method] !== "function")
             return
         // Refused here: the hub would only say so after the change had shown.
-        if ((view.readOnly && edits.test(method)) || (view.shownVersion !== "" && pageEdits.test(method))) {
+        if ((view.readOnly && edits.test(method)) || ((view.shownVersion !== "" || view.trashed.on) && pageEdits.test(method))) {
             view.sayReadOnly()
             if (onErr) onErr({ kind: "domain", code: "read-only", message: "", detail: "" })
             return
@@ -114,7 +114,7 @@ QtObject {
     function deletePage() {
         call("delete_page", {}, function() {
             view.deletedAt = view.editSeq
-            view.toast.show("page deleted — " + view.canvasView.undoKey + " brings it back", view.th.amber)
+            view.toast.show("the page is in the trash — " + view.canvasView.undoKey + " brings it back", view.th.amber)
         })
     }
     function renameNode(node, title) { call("canvas_rename", { node: node, title: title }) }

@@ -736,7 +736,50 @@ public:
             q.page = *node;
             sign(q);
             if (!ok_of(c->kb_delete_page(q), e)) return false;
-            rebuild_pages_locked(*c);  // closes the open page if it was this one
+            if (page_ == *node) close_page_locked();
+            rebuild_pages_locked(*c);
+            return true;
+        });
+    }
+
+    Result<ui::Trash_response> trash(Invocation&, const ui::Trash_request&) override {
+        return answer<ui::Trash_response>([&](Err& e, auto& out) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_trash_request q;
+            q.space = space_;
+            auto ok = ok_of(c->kb_trash(q), e);
+            if (!ok) return false;
+            out.pages.reserve(ok->pages.size());
+            for (const auto& p : ok->pages) {
+                ui::Deleted_page u;
+                u.obj = hex(p.obj);
+                u.title = p.title;
+                u.kind = p.kind == hw::Kb_deleted_page_Kind::Board ? ui::Deleted_page_Kind::Board : ui::Deleted_page_Kind::Doc;
+                u.author = clip(p.author, 64);
+                u.at_ms = p.at_ms;
+                u.parent = hex(p.parent);
+                u.edited = p.edited;
+                u.body = p.body;
+                out.pages.push_back(std::move(u));
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Put_back_response> put_back(Invocation&, const ui::Put_back_request& r) override {
+        return run<ui::Put_back_response>([&](Err& e) {
+            auto page = id_arg(r.page, e);
+            if (!page || !need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_put_back_request q;
+            q.space = space_;
+            q.page = *page;
+            sign(q);
+            if (!ok_of(c->kb_put_back(q), e)) return false;
+            rebuild_pages_locked(*c);
             return true;
         });
     }
@@ -1986,6 +2029,7 @@ private:
         follow_ = false;
         set(view_.review, patch_.review, ui::Review{});
         set(view_.shown_version, patch_.shown_version, std::string());
+        set(view_.trashed, patch_.trashed, ui::Trashed{});
         structure_.clear();
         content_.clear();
         set(view_.current_page, patch_.current_page, std::string());
@@ -2007,6 +2051,7 @@ private:
         page_ = page;
         set(view_.current_page, patch_.current_page, hex(page));
         follow_ = view_.read_only;
+        still_open_locked(c);
         read_review_locked(c);
         rebuild_blocks_locked(c);
         return true;
@@ -2122,7 +2167,6 @@ private:
         hub_pages_ = std::move(ok->pages);
         std::vector<ui::Page_row> rows;
         rows.reserve(hub_pages_.size());
-        bool open_alive = false;
         for (const auto& p : hub_pages_) {
             ui::Page_row row;
             row.obj = hex(p.obj);
@@ -2133,10 +2177,31 @@ private:
             row.orphan = p.orphan;
             row.conflicted = p.conflicted;
             rows.push_back(std::move(row));
-            open_alive = open_alive || (page_ && p.obj == *page_);
         }
         publish_rows_locked(std::move(rows));
-        if (page_ && !open_alive) close_page_locked();  // deleted, possibly by a peer
+        if (page_ && !still_open_locked(c)) close_page_locked();
+    }
+
+    // Whether the open page can stay open: one of the space's, or one in the trash, which it then says.
+    bool still_open_locked(HubClient& c) {
+        ui::Trashed trashed;
+        bool there = false;
+        for (const auto& p : hub_pages_) there = there || p.obj == *page_;
+        if (!there) {
+            hw::Kb_trash_request q;
+            q.space = space_;
+            Err e;
+            auto ok = ok_of(c.kb_trash(q), e);
+            if (!ok) return true;  // not known; the next look says
+            for (const auto& p : ok->pages) {
+                if (p.obj != *page_) continue;
+                there = trashed.on = true;
+                trashed.author = clip(p.author, 64);
+                trashed.at_ms = p.at_ms;
+            }
+        }
+        set(view_.trashed, patch_.trashed, trashed);
+        return there;
     }
 
     // The page list as lcn_ui_model deltas: in-place updates when only rows changed, a reset

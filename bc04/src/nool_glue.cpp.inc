@@ -21,6 +21,8 @@ QVariant NoolBackend::canvas_remove_ref(QVariantMap args) { return forward("canv
 QVariant NoolBackend::canvas_rename(QVariantMap args) { return forward("canvas_rename", args); }
 QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward("canvas_tidy", args); }
 QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward("canvas_delete", args); }
+QVariant NoolBackend::trash(QVariantMap args) { return forward("trash", args); }
+QVariant NoolBackend::put_back(QVariantMap args) { return forward("put_back", args); }
 QVariant NoolBackend::board_log(QVariantMap args) { return forward("board_log", args); }
 QVariant NoolBackend::people(QVariantMap args) { return forward("people", args); }
 QVariant NoolBackend::connect_chain(QVariantMap args) { return forward("connect_chain", args); }
@@ -92,6 +94,7 @@ void NoolBackend::setStateField(const QString& field, const QVariant& value)
     if (field == QLatin1String("asking")) { setAsking(value); return; }
     if (field == QLatin1String("review")) { setReview(value); return; }
     if (field == QLatin1String("shown_version")) { setShownVersion(value); return; }
+    if (field == QLatin1String("trashed")) { setTrashed(value); return; }
 }
 
 // A backend event (its qualified id) onto its signal; false for one the view does not take.

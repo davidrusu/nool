@@ -317,6 +317,13 @@ Rectangle {
                 }
                 Parts.NoolMenuItem {
                     view: topBar.view
+                    objectName: "trashItem"
+                    text: "trash"
+                    enabled: view.joinedSpace !== ""
+                    onTriggered: view.trashPanel.ask()
+                }
+                Parts.NoolMenuItem {
+                    view: topBar.view
                     objectName: "networkToggle"
                     text: view.session.backend && view.session.backend.offline ? "go online" : "go offline"
                     enabled: view.session.ready && (view.hubStatus === "online" || view.hubStatus === "offline")

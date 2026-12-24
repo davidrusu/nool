@@ -135,6 +135,10 @@ nool_view.review = {
   ? ready: nool_view.commit,
 }
 
+; Who deleted the open page, and when; `on` false while it is not deleted. A deleted page stays open,
+; to be read only.
+nool_view.trashed = { on: bool, author: tstr .size (0..64), at_ms: uint64 }
+
 ; -- view state --
 
 nool_view.get_view_state_request = {}
@@ -165,6 +169,7 @@ nool_view.get_view_state_response = {
   ; The version of the open document `layout` shows, which nobody can edit; "" is the draft. In a
   ; space one may only read, a document opens on its committed version.
   shown_version: nool_view.ref,
+  trashed: nool_view.trashed,
 }
 
 nool_view.view_state_changed_event = {
@@ -184,6 +189,7 @@ nool_view.view_state_changed_event = {
   ? asking: uint64,
   ? review: nool_view.review,
   ? shown_version: nool_view.ref,
+  ? trashed: nool_view.trashed,
 }
 
 ; -- the page list (sidebar) --
@@ -366,8 +372,27 @@ nool_view.canvas_tidy_response = {} / { failure: nool_view.failure }
 nool_view.canvas_delete_request = { node: nool_view.hex }
 nool_view.canvas_delete_response = {} / { failure: nool_view.failure }
 
+; A page or board in the trash (nool_module's kb_deleted_page): `parent` is the board it goes back
+; to, "" for the top level. One with a `body` can be opened, and read.
+nool_view.deleted_page = {
+  obj: nool_view.hex,
+  title: tstr,
+  kind: "board" / "doc",
+  author: tstr .size (0..64),
+  at_ms: uint64,
+  parent: nool_view.ref,
+  edited: bool,
+  body: bool,
+}
+
+nool_view.trash_request = {}
+nool_view.trash_response = { pages: [* nool_view.deleted_page] } / { failure: nool_view.failure }
+
+nool_view.put_back_request = { page: nool_view.hex }
+nool_view.put_back_response = {} / { failure: nool_view.failure }
+
 ; The space's board history, newest first: who changed the structure, what, and when.
-; `op` is create / move / reparent / ref_add / ref_remove / rename / delete.
+; `op` is create / move / reparent / ref_add / ref_remove / rename / delete / put_back.
 nool_view.board_log_entry = {
   author: tstr .size (0..64),
   at_ms: uint64,

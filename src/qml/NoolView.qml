@@ -42,6 +42,7 @@ Rectangle {
     readonly property alias peoplePanel: peoplePanel
     readonly property alias picked: picked
     readonly property alias reviewPanel: reviewPanel
+    readonly property alias trashPanel: trashPanel
     readonly property alias seeker: seeker
     readonly property alias slashMenu: slashMenu
     readonly property alias spaceDagView: spaceDagView
@@ -112,6 +113,7 @@ Rectangle {
         // Read later, never inside the event.
         function onCanvasChanged(ev) {
             if (root.canvasOpen) canvasView.requestRefresh()
+            if (trashPanel.opened) trashPanel.read()
             if (root.spaceDagOpen && !spaceDagRefresh.running) spaceDagRefresh.start()
         }
     }
@@ -556,9 +558,19 @@ Rectangle {
     // The version of the open document that is shown; "" is the draft, the one that is written in.
     readonly property string shownVersion: (d.ready && d.backend && d.backend.shownVersion) || ""
     readonly property var review: (d.ready && d.backend && d.backend.review) || ({ draft: true, commits: 0 })
-    readonly property bool pageReadOnly: readOnly || shownVersion !== ""
+    // The open page is in the trash: who put it there, and when.
+    readonly property var trashed: (d.ready && d.backend && d.backend.trashed) || ({ on: false, author: "", at_ms: 0 })
+    readonly property bool pageReadOnly: readOnly || shownVersion !== "" || trashed.on
     function sayReadOnly() {
-        toast.show(readOnly ? "you can read this space, not change it: ask on its people page" : "this is a committed version — go back to the draft to change it", th.amber)
+        toast.show(readOnly ? "you can read this space, not change it: ask on its people page"
+                 : trashed.on ? (trashed.author || "someone") + " deleted this page — put it back to change it"
+                 : "this is a committed version — go back to the draft to change it", th.amber)
+    }
+    function putBack(page, title, onOk, onErr) {
+        hub.call("put_back", { page: page }, function() {
+            toast.show("“" + (title || "untitled") + "” is back", th.accent)
+            if (onOk) onOk()
+        }, onErr)
     }
     // A blank page's first line: one of a few, stable per page.
     readonly property var blankLines: [
@@ -1495,13 +1507,21 @@ Rectangle {
         dagOpen = dag
         if (!dag) Qt.callLater(focusEditor)
     }
+    function readPage(obj) {
+        dagOpen = false
+        canvasOpen = false
+        if (obj !== currentPage) hub.openPage(obj)
+        Qt.callLater(focusEditor)
+    }
+    function titleOf(obj) {
+        for (var i = 0; i < pageProbe.count; i++)
+            if (pageProbe.itemAt(i).modelData.obj === obj) return pageProbe.itemAt(i).modelData.title || "untitled"
+        return ""
+    }
     // A board shows on the canvas; a document opens, or with `onCanvas` shows as its card.
     function showFound(row, onCanvas) {
         if (!isBoard(row) && !onCanvas) {
-            dagOpen = false
-            canvasOpen = false
-            if (row.obj !== currentPage) hub.openPage(row.obj)
-            Qt.callLater(focusEditor)
+            readPage(row.obj)
         } else if (canvasOpen) {
             spaceDagOpen = false
             canvasView.showDoc(row.obj)
@@ -1511,40 +1531,9 @@ Rectangle {
             canvasView.arrive(row.obj)
         }
     }
-    PeoplePanel {
-        id: peoplePanel
-        parent: root
-        x: Math.round((root.width - width) / 2)
-        y: Math.round(Math.max(12, Math.min(90, root.height * 0.1)))
-        width: Math.min(560, root.width - 32)
-        room: root.height - y - 24
-        height: Math.min(implicitHeight, room)
-        hub: hub
-        th: root.th
-        light: root.light
-        proseFont: root.proseFont
-        space: root.joinedSpace
-        tintFor: function(name) { return root.peerTint(name) }
-        onCopy: function(text) { root.putOnClipboard(text) }
-    }
-    ReviewPanel {
-        id: reviewPanel
-        parent: root
-        x: Math.round((root.width - width) / 2)
-        y: Math.round(Math.max(12, Math.min(90, root.height * 0.1)))
-        width: Math.min(620, root.width - 32)
-        room: root.height - y - 24
-        height: Math.min(implicitHeight, room)
-        hub: hub
-        th: root.th
-        light: root.light
-        proseFont: root.proseFont
-        review: root.review
-        canEdit: !root.readOnly
-        shown: root.shownVersion
-        page: root.currentPage
-        onDone: function(what) { toast.show(what, root.th.accent) }
-    }
+    PeoplePanel { id: peoplePanel; view: root }
+    ReviewPanel { id: reviewPanel; view: root }
+    TrashPanel { id: trashPanel; view: root }
     Finder { id: finder; view: root }
 
     // Backend events: each handler takes the event's payload map.
@@ -1821,7 +1810,7 @@ Rectangle {
                             id: escLabel
                             leftPadding: root.parentTrail.length > 0 ? 10 : 0
                             visible: root.joinedSpace !== ""
-                            text: "Esc back to the card"
+                            text: root.trashed.on ? "Esc to the boards" : "Esc back to the card"
                             color: escArea.containsMouse ? root.th.text : root.th.dim
                             font.family: root.proseFont
                             font.pixelSize: 12
@@ -1834,7 +1823,7 @@ Rectangle {
                             id: standing
                             objectName: "standing"
                             readonly property var last: root.review.committed || null
-                            visible: root.joinedSpace !== ""
+                            visible: root.joinedSpace !== "" && !root.trashed.on
                             leftPadding: 14
                             textFormat: Text.PlainText
                             text: root.shownVersion !== "" && last && last.version !== root.shownVersion ? "an earlier commit"
@@ -1852,7 +1841,7 @@ Rectangle {
                         // The other face of it: the draft, or for a reader the committed version.
                         Label {
                             objectName: "otherFace"
-                            visible: root.shownVersion !== "" ? root.review.draft || !root.readOnly || !standing.last || standing.last.version !== root.shownVersion
+                            visible: root.trashed.on ? false : root.shownVersion !== "" ? root.review.draft || !root.readOnly || !standing.last || standing.last.version !== root.shownVersion
                                                               : root.readOnly && standing.last !== null
                             leftPadding: 14
                             textFormat: Text.PlainText
@@ -1863,6 +1852,28 @@ Rectangle {
                             MouseArea { id: otherArea; anchors.fill: parent; hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: hub.showVersion(root.shownVersion === "" ? standing.last.version : "") }
+                        }
+                        Label {
+                            objectName: "trashedNote"
+                            visible: root.trashed.on
+                            leftPadding: 14
+                            textFormat: Text.PlainText
+                            text: "deleted by " + (root.trashed.author || "someone") + ", " + trashPanel.when(Number(root.trashed.at_ms))
+                            color: root.th.text
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                        }
+                        Label {
+                            objectName: "putBackHere"
+                            visible: root.trashed.on && !root.readOnly
+                            leftPadding: 14
+                            text: "put it back"
+                            color: backArea.containsMouse ? root.th.text : root.th.accent
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                            MouseArea { id: backArea; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.putBack(root.currentPage, d.backend.pageTitle, null, function(e) { root.reportError(root.errText(e)) }) }
                         }
                     }
 
@@ -2309,7 +2320,13 @@ Rectangle {
         objectName: "deleteConfirm"
         property string obj: ""
         property string title: ""
-        function ask(o, t) { obj = o; title = t; open() }
+        property bool board: false  // it has pages of its own
+        function ask(o, t) {
+            obj = o
+            title = t
+            board = root.findRows().some(function(r) { return r.obj === o && r.parents })
+            open()
+        }
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -2320,7 +2337,7 @@ Rectangle {
             spacing: 16
             Label {
                 textFormat: Text.PlainText
-                text: "delete “" + deleteConfirm.title + "”? its sub-pages go too."
+                text: "delete “" + deleteConfirm.title + "”? it goes to the trash." + (deleteConfirm.board ? " its sub-pages stay, at the top level." : "")
                 color: root.th.text
                 font.family: root.proseFont
                 font.pixelSize: 14

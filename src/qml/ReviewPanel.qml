@@ -3,19 +3,16 @@ import QtQuick.Controls.Basic
 
 // Where a document stands: what differs from its committed version, the steps that commit it, and
 // the commits before.
-Popup {
+Panel {
     id: rp
     objectName: "reviewPanel"
-    property var hub
-    property var th
-    property bool light: true
-    property string proseFont
-    property var review: ({ draft: true, commits: 0 })
-    property bool canEdit: true
-    property string shown: ""
-    property string page: ""
-    property real room: 600  // the tallest it may be
-    signal done(string what)
+    wide: 620
+    component Quiet: Panel.Quiet { panel: rp; wrapMode: Text.NoWrap }
+    component Act: Panel.Act { panel: rp }
+    readonly property var review: view.review
+    readonly property bool canEdit: !view.readOnly
+    readonly property string shown: view.shownVersion
+    readonly property string page: view.currentPage
 
     readonly property var ready: review && review.ready ? review.ready : null
     readonly property var committed: review && review.committed ? review.committed : null
@@ -27,18 +24,6 @@ Popup {
     // What is compared, as one string: a peer's commit changes it under an open panel.
     readonly property string subject: page + (committed ? committed.version : "") + (ready ? ready.version : "")
     onSubjectChanged: if (opened) read()
-
-    modal: true
-    focus: true
-    padding: 0
-    background: Rectangle {
-        color: rp.th.bg; radius: 12; border.color: rp.th.border
-        Rectangle { anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
-                    radius: 13; z: -1; color: "#000000"; opacity: rp.light ? 0.06 : 0.3 }
-    }
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, rp.light ? 0.08 : 0.35) }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 70 } }
 
     function ask() {
         note.text = ""
@@ -68,19 +53,11 @@ Popup {
     }
     function act(method, args, what) {
         if (note.text.trim() !== "" && method !== "withdraw_ready") args.note = note.text.trim()
-        hub.call(method, args, function() { rp.done(what); rp.close() },
-                 function(e) { rp.problem = e && (e.message || e.detail) || "that did not work" })
+        hub.call(method, args, function() { rp.view.toast.show(what, rp.th.accent); rp.close() },
+                 function(e) { rp.problem = rp.said(e) })
     }
     function commit() { act("commit_page", ready ? { version: ready.version } : {}, "committed") }
 
-    function when(ms) {
-        var s = Math.max(0, (Date.now() - ms) / 1000)
-        if (s < 60) return "just now"
-        if (s < 3600) return Math.floor(s / 60) + " min ago"
-        if (s < 86400) return Math.floor(s / 3600) + " h ago"
-        if (s < 7 * 86400) return Math.floor(s / 86400) + " d ago"
-        return Qt.formatDate(new Date(ms), "d MMM yyyy")
-    }
     function by(c) { return (c.author ? c.author + ", " : "") + when(c.at_ms) }
 
     function escaped(t) {
@@ -105,27 +82,6 @@ Popup {
         }
         return "<div style=\"white-space:pre-wrap\">" + out + "</div>"
     }
-    component Quiet: Text {
-        textFormat: Text.PlainText
-        color: rp.th.dim
-        font.family: rp.proseFont
-        font.pixelSize: 12
-    }
-    component Act: Rectangle {
-        id: a
-        property string text: ""
-        property bool strong: false
-        signal clicked()
-        width: label.implicitWidth + 24; height: 30; radius: 8
-        color: strong ? (area.containsMouse ? rp.th.text : rp.th.textMid) : area.containsMouse ? rp.th.hover : "transparent"
-        border.color: strong ? "transparent" : rp.th.border
-        Text { id: label; anchors.centerIn: parent; text: a.text; textFormat: Text.PlainText
-               color: a.strong ? rp.th.bg : rp.th.text
-               font.family: rp.proseFont; font.pixelSize: 13; font.weight: Font.Medium }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: a.clicked() }
-    }
-
     contentItem: Item {
         implicitHeight: body.implicitHeight + 40
         Column {
