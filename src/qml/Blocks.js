@@ -170,12 +170,18 @@ function copy(o, more) {
 }
 
 // The hub's nodes as plain arrays: its lists are wrappers that convert an element anew at each
-// look, so that nothing in them is the same twice.
-function plain(nodes) {
+// look, so that nothing in them is the same twice. With `was` and `now` ({ node, all } by origin:
+// those of the last time, and an empty object to fill for the next), a node that reads as it did
+// is the very object it was, so that nothing drawn from it has to look again.
+function plain(nodes, was, now) {
     var out = []
     for (var i = 0; nodes && i < nodes.length; i++) {
-        var n = nodes[i]
-        out.push(n.t === "cont" ? copy(n, { children: plain(n.children) }) : n)
+        var n = nodes[i], old = was && was[n.origin], all = now ? JSON.stringify(n) : ""
+        var kids = n.t === "cont" ? plain(n.children, was, now) : null
+        if (old && old.all === all) n = old.node
+        else if (kids) n = copy(n, { children: kids })
+        if (now) now[n.origin] = { node: n, all: all }
+        out.push(n)
     }
     return out
 }

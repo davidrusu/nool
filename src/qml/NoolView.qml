@@ -1165,6 +1165,8 @@ Rectangle {
         walk(layoutTree)
         return out
     }
+    // For every block to ask, without waking them all when the blocks change.
+    readonly property bool oneBlock: flatLeaves.length === 1
 
     // Keep the caret on screen as it moves. The editors sit deep inside the
     // page's ScrollView, so TextEdit's own follow-the-caret (direct Flickable
@@ -2082,7 +2084,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 sourceComponent: nodeData && nodeData.t === "cont" ? containerComp : leafSlotComp
                                 onLoaded: if (nodeData) item.node = nodeData
-                                onNodeDataChanged: if (item && nodeData) item.node = nodeData
+                                onNodeDataChanged: if (item && nodeData && item.node !== nodeData) item.node = nodeData
                             }
                         }
                     }
@@ -2200,7 +2202,7 @@ Rectangle {
                     Layout.alignment: Qt.AlignTop
                     sourceComponent: nodeData && nodeData.t === "cont" ? containerComp : leafSlotComp
                     onLoaded: if (nodeData) item.node = nodeData
-                    onNodeDataChanged: if (item && nodeData) item.node = nodeData
+                    onNodeDataChanged: if (item && nodeData && item.node !== nodeData) item.node = nodeData
                 }
             }
         }

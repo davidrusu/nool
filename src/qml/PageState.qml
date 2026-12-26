@@ -16,6 +16,8 @@ QtObject {
     // [{ seq, do, ... }] (Blocks.make), oldest first.
     property var pending: []
     property var nodes: []
+    // What the hub last said of each block, by origin (Blocks.plain).
+    property var said: ({})
 
     onHubChanged: settle()
     onHeldChanged: settle()
@@ -24,7 +26,9 @@ QtObject {
         if (held) return
         var seq = hub ? hub.seq || 0 : 0
         pending = pending.filter(function(op) { return op.seq > seq })
-        nodes = pending.reduce(function(nodes, op) { return Blocks.make(nodes, op) }, Blocks.plain(hub && hub.nodes))
+        var now = {}, theirs = Blocks.plain(hub && hub.nodes, said, now)
+        said = now
+        nodes = pending.reduce(function(nodes, op) { return Blocks.make(nodes, op) }, theirs)
     }
     function make(op) {
         pending = pending.concat([op])
