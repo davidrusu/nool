@@ -28,9 +28,8 @@ Item {
         view.justJoined = true
         view.hub.joinSpace(space, channel)
     }
-    // The rings swing into place and the full stop lands each time
-    // the landing appears.
-    onVisibleChanged: if (visible) landingIntro.restart()
+    // The logo pops out of its knot each time the landing appears.
+    onVisibleChanged: if (visible) landingWord.open()
 
     ColumnLayout {
         id: landing
@@ -38,22 +37,12 @@ Item {
         width: Math.min(360, parent.width - 48)
         spacing: 0
 
-        Parts.NoolWord {
+        NoolWord {
             view: landingPage.view
             id: landingWord
             objectName: "landingWord"
             Layout.alignment: Qt.AlignHCenter
-            rings: true
-            unit: 1.4
-            Component.onCompleted: landingIntro.restart()
-            SequentialAnimation {
-                id: landingIntro
-                ScriptAction { script: { landingWord.ringsItem.spin = -40; landingWord.dotItem.scale = 0 } }
-                NumberAnimation { target: landingWord.ringsItem; property: "spin"; to: 0
-                                  duration: 650; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
-                NumberAnimation { target: landingWord.dotItem; property: "scale"; to: 1
-                                  duration: 260; easing.type: Easing.OutBack; easing.overshoot: 3 }
-            }
+            Component.onCompleted: open()
         }
         Label {
             Layout.alignment: Qt.AlignHCenter
@@ -231,9 +220,9 @@ Item {
                     width: chipLabel.implicitWidth + 36
                     height: 26
                     radius: 13
-                    Rectangle { x: 12; width: 6; height: 6; radius: 3
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: view.peerTint(spaceChip.modelData) }
+                    Parts.Wave { view: landingPage.view; x: 7
+                                 anchors.verticalCenter: parent.verticalCenter
+                                 tint: landingPage.view.peerTint(spaceChip.modelData) }
                     color: chipArea.containsMouse ? view.th.accentSoft : view.th.card
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Label {
@@ -258,16 +247,16 @@ Item {
             }
         }
 
-        // Only while waking up: beads and a word, nothing once ready.
+        // Only while waking up: a waving thread and a word, nothing once ready.
         Row {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 28
             spacing: 8
             visible: !landingPage.ready
-            Beads {
+            Parts.Wave {
                 view: landingPage.view
-                id: wakeBeads
                 running: !landingPage.ready
+                loops: 10
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {

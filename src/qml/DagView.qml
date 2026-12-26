@@ -308,21 +308,9 @@ Item {
                 spacing: 12
                 visible: dagView.error === "" && !dagView.loading
                          && (!dagView.dag || dagView.dag.nodes.length === 0)
-                Canvas {
+                Parts.Squiggle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 56; height: 12
-                    property var theme: dagView.th
-                    onThemeChanged: requestPaint()
-                    onPaint: {
-                        var c = getContext("2d"); c.reset()
-                        if (!theme) return
-                        c.lineWidth = 1.5; c.lineCap = "round"; c.strokeStyle = theme.handle
-                        c.beginPath(); c.moveTo(2, 6)
-                        for (var x = 2; x <= 48; x++) c.lineTo(x, 6 + 3 * Math.sin((x - 2) / 44 * 3 * Math.PI))
-                        c.stroke()
-                        c.fillStyle = theme.accent2
-                        c.beginPath(); c.arc(51, 6, 2.5, 0, 2 * Math.PI); c.fill()
-                    }
+                    thread: dagView.th.handle
                 }
                 Label {
                     text: "no edits yet"

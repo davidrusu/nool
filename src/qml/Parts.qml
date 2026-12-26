@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
-import "Brand.js" as Brand
 
 // The small drawn things, each in the page's colours: `Parts.Moon { view: ... }`.
 // Those with a Repeater have files of their own: Qt 6.9 crashes on one in here.
@@ -114,160 +113,36 @@ QtObject {
         }
     }
 
-    // The Nool mark: two linked rings of thread, teal over coral, tilted 5°
-    // up and to the right. Paths come from the brand SVGs (Brand.js); at
-    // 24px and under the heavier small cut is drawn.
-    component NoolMark: Item {
-        id: mark
-        property var view
-        property real size: 16
-        property real spin: 0                  // extra turn, for the landing intro
-        property color ringA: view.th.accent
-        property color ringB: view.th.accent2
-        readonly property bool small: size <= 24
-        width: size; height: size
-        Item {
-            width: 16; height: 16
-            scale: mark.size / 16
-            transformOrigin: Item.TopLeft
-            Shape {
-                anchors.fill: parent
-                rotation: -5 + mark.spin
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    fillColor: mark.ringA; strokeColor: "transparent"
-                    fillRule: ShapePath.OddEvenFill
-                    PathSvg { path: mark.small ? Brand.ringASmall : Brand.ringA }
-                }
-                ShapePath {
-                    fillColor: mark.ringB; strokeColor: "transparent"
-                    fillRule: ShapePath.OddEvenFill
-                    PathSvg { path: mark.small ? Brand.ringBSmall : Brand.ringB }
-                }
-            }
-        }
-    }
-
-    // "nool" in the brand's monoline letters. Letter units: x-height 0..32,
-    // the l rises to -13, strokes are 6.4; `unit` is px per letter unit.
-    // rings: the oo is the mark itself (large sizes only; it squeezes small).
-    // The full stop is a dot in the sun colour; the header uses it as the
-    // status light.
-    component NoolWord: Item {
-        id: word
-        property var view
-        property real unit: 1
-        property bool rings: false
-        property bool dot: true
-        property real dotScale: 1
-        property color ink: view.th.text
-        property color dotColor: view.th.accent3
-        property alias dotItem: dotIt
-        property alias ringsItem: ringMark
-        readonly property real lx: rings ? 81.94 : 112.4      // the l's stem
-        readonly property real dotR: 4.5 * dotScale
-        width: (lx + (dot ? 8.2 + 2 * dotR : 3.2)) * unit
-        height: 45 * unit
-        Item {
-            y: 13 * word.unit
-            scale: word.unit
-            transformOrigin: Item.TopLeft
-            Shape {
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeColor: word.ink; strokeWidth: 6.4
-                    fillColor: "transparent"; capStyle: ShapePath.FlatCap
-                    PathSvg {
-                        path: "M3.2,32 V0 M3.2,12.5 A9.5,9.5 0 0 1 22.2,12.5 V32 M" + word.lx + ",32 V-13"
-                              + (word.rings ? "" : " M34.8,16 A13.1,13.1 0 1 0 61,16 A13.1,13.1 0 1 0 34.8,16"
-                                                 + " M73.6,16 A13.1,13.1 0 1 0 99.8,16 A13.1,13.1 0 1 0 73.6,16")
-                    }
-                }
-            }
-        }
-        // The rings sit at o height between n and l, kerned in close.
-        NoolMark {
-            view: word.view
-            id: ringMark
-            visible: word.rings
-            x: (28.4 - 1.322 * 3.5285) * word.unit
-            y: (13 - 0.3 - 3.396 * 3.5285) * word.unit
-            size: 16 * 3.5285 * word.unit
-        }
-        Shape {
-            id: dotIt
-            visible: word.dot
-            readonly property real r: word.dotR * word.unit
-            width: 2 * r; height: width
-            x: (word.lx + 8.2) * word.unit               // sits on the baseline
-            y: (13 + 32 - 2 * word.dotR) * word.unit
-            preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                fillColor: word.dotColor; strokeColor: "transparent"
-                PathAngleArc { centerX: dotIt.r; centerY: dotIt.r; radiusX: dotIt.r; radiusY: dotIt.r
-                               startAngle: 0; sweepAngle: 360 }
-            }
-        }
-    }
-
-    // Small sizes: the mark, then the word. The word's x-height is centred on
-    // the mark. `size` is the mark's height.
-    component NoolLockup: Item {
-        id: lockup
-        property var view
-        property real size: 20
-        property real dotScale: 1
-        property color dotColor: view.th.accent3
-        readonly property Item word: lockupWord
-        readonly property Item dot: lockupWord.dotItem
-        readonly property real unit: size * 0.62 / 45
-        width: lockupWord.x + lockupWord.width
-        height: size
-        NoolMark { view: lockup.view; size: lockup.size }
-        NoolWord {
-            view: lockup.view
-            id: lockupWord
-            unit: lockup.unit
-            dotScale: lockup.dotScale
-            dotColor: lockup.dotColor
-            x: lockup.size * 1.08
-            y: lockup.size / 2 - 29 * lockup.unit
-        }
-    }
-
-    // A wavy thread with a bead, for empty places.
+    // A wavy thread, for empty places.
     component Squiggle: Canvas {
         property var view
         property color thread: view.th.faint
-        property color bead: view.th.accent2
         width: 56; height: 12
         onThreadChanged: requestPaint()
-        onBeadChanged: requestPaint()
         onPaint: {
             var c = getContext("2d"); c.reset()
             c.lineWidth = 1.5; c.lineCap = "round"; c.strokeStyle = thread
             c.beginPath(); c.moveTo(2, 6)
-            for (var x = 2; x <= 48; x++) c.lineTo(x, 6 + 3 * Math.sin((x - 2) / 44 * 3 * Math.PI))
+            for (var x = 2; x <= 54; x++) c.lineTo(x, 6 + 3 * Math.sin((x - 2) / 52 * 4 * Math.PI))
             c.stroke()
-            c.fillStyle = bead
-            c.beginPath(); c.arc(51, 6, 3, 0, 2 * Math.PI); c.fill()
         }
     }
 
-    // A short line that waves while `running`, and lies flat and still when not.
+    // A short thread that waves while `running`, and lies flat and still when not.
     component Wave: Shape {
         id: wave
         property var view
         property bool running: false
         property color tint: view.th.accent3
         property real phase: 0
+        property int loops: Animation.Infinite
         property real amp: running ? 2.2 : 0
         Behavior on amp { NumberAnimation { duration: 400; easing.type: Easing.InOutQuad } }
         width: 14; height: 8
         preferredRendererType: Shape.CurveRenderer
         NumberAnimation on phase {
             running: wave.running && wave.visible
-            from: 0; to: 2 * Math.PI; duration: 1100; loops: Animation.Infinite
+            from: 0; to: 2 * Math.PI; duration: 1100; loops: wave.loops
         }
         ShapePath {
             strokeColor: wave.tint
@@ -316,7 +191,6 @@ QtObject {
         Component.onCompleted: wake()
         function wake() { tagAnim.restart() }
         Rectangle { width: 2; height: parent.height; radius: 1; color: pc.tint }
-        Rectangle { x: -2; y: -3; width: 6; height: 6; radius: 3; color: pc.tint }
         Rectangle {
             id: tag
             readonly property bool flip: pc.x + width > pc.ox + pc.editor.width

@@ -1754,7 +1754,7 @@ FocusScope {
                     Row {
                         anchors.centerIn: parent
                         spacing: 8
-                        Beads { view: leafRoot.view; running: true; anchors.verticalCenter: parent.verticalCenter }
+                        Parts.Wave { view: leafRoot.view; running: true; loops: 10; anchors.verticalCenter: parent.verticalCenter }
                         Label { text: "fetching…"; color: view.th.dim; font.pixelSize: 12
                                 font.family: view.proseFont; anchors.verticalCenter: parent.verticalCenter }
                     }

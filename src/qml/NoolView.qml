@@ -53,8 +53,8 @@ Rectangle {
 
     // ── theme ─────────────────────────────────────────────────────────────
     // Every color in the view routes through `th`, so the whole UI reskins
-    // on this one bool. Neutrals plus one accent; accent2..4 (sun, pink,
-    // mint) are for small dots and sparkles only. Values are plain strings:
+    // on this one bool. Neutrals plus one accent, a deep clay; accent2..4
+    // (clay, straw, pale clay) are for the logo, threads and sparkles only. Values are plain strings:
     // rich-text <font> tags and Canvas fill styles consume them as-is.
     property bool light: true
     readonly property var th: withOverrides(light ? themeLight : themeDark, light ? paletteLight : paletteDark)
@@ -281,33 +281,33 @@ Rectangle {
     }
     readonly property var themeLight: ({
         bg: "#fffefc", panel: "#fbf9f5", header: "#fffefc", card: "#f6f3ee", hover: "#efebe4", border: "#e8e3da",
-        sel: "#c9eee6", selDown: "#abe2d6", off: "#ece8e1",
+        sel: "#f8dccf", selDown: "#f0c3b0", off: "#ece8e1",
         text: "#1f1b17", textMid: "#3b3530", textSoft: "#544d46",
         dim: "#675f57", dimmer: "#786f66", faint: "#bbb3a8", handle: "#d8d1c7",
         green: "#17773e", greenBg: "#e0f5e5",
         red: "#c93333", redBg: "#fde7e5", redText: "#a02626",
         amber: "#8a5808", amberBg: "#fff1cf", amberText: "#764a05",
-        math: "#0b6a85", codeInk: "#b4441f", codeBlockInk: "#2a2521",
+        math: "#0b6a85", codeInk: "#2a2521", codeBlockInk: "#2a2521",
         kw: "#0a7265", str: "#b0432a", cmt: "#6b635b", num: "#855600",
-        accent: "#08776a", onAccent: "#ffffff", accentSoft: "#dcf4ee",
-        accent2: "#ff7a59", accent3: "#ffb03a", accent4: "#2fc7a5"
+        accent: "#a0422d", onAccent: "#ffffff", accentSoft: "#fbe9e3",
+        accent2: "#cb5c46", accent3: "#e3a233", accent4: "#eba585"
     })
     readonly property var themeDark: ({
         bg: "#191715", panel: "#1e1b19", header: "#191715", card: "#262320", hover: "#2f2b27", border: "#37322d",
-        sel: "#123f37", selDown: "#1c6a5b", off: "#2a2623",
+        sel: "#55301f", selDown: "#754430", off: "#2a2623",
         text: "#f2ede7", textMid: "#d8d1c8", textSoft: "#bdb5ab",
         dim: "#9e958b", dimmer: "#91887e", faint: "#514a43", handle: "#423c36",
         green: "#56d98a", greenBg: "#1a3324",
         red: "#ff7468", redBg: "#45201e", redText: "#ffd5d1",
         amber: "#f2bb4d", amberBg: "#3a2e12", amberText: "#f6dfa6",
-        math: "#6fcdea", codeInk: "#ff9b80", codeBlockInk: "#e4ddd4",
+        math: "#6fcdea", codeInk: "#e4ddd4", codeBlockInk: "#e4ddd4",
         kw: "#55d8bd", str: "#ff9b80", cmt: "#b0a69b", num: "#f2bb4d",
-        accent: "#4fd8bc", onAccent: "#191715", accentSoft: "#173a33",
-        accent2: "#ff8d6e", accent3: "#ffc257", accent4: "#7be8d0"
+        accent: "#ed8b75", onAccent: "#191715", accentSoft: "#3b241d",
+        accent2: "#ed8b75", accent3: "#f0b75a", accent4: "#f8cfc2"
     })
     // Peers get a stable tint from their name, so a friend is the same colour
     // on every screen.
-    // No orange, red, teal or purple: those mean the accent, a flag, or the brand.
+    // No orange, red, teal or purple: those mean the accent, a warning, or a flag.
     readonly property var peerTints: ["#3b82d6", "#5a9e3a", "#d9468f", "#66707f", "#2f63b0", "#7d8c2a", "#b3487f", "#4d6f8f"]
     function peerTint(name) {
         var h = 0
@@ -2237,7 +2237,7 @@ Rectangle {
         Row {
             id: toastRow
             anchors.centerIn: parent; spacing: 8
-            Rectangle { width: 8; height: 8; radius: 4; color: toast.tint
+            Rectangle { width: 12; height: 2; radius: 1; color: toast.tint
                         anchors.verticalCenter: parent.verticalCenter }
             Text { textFormat: Text.PlainText; text: toast.message; color: root.th.textMid; font.pixelSize: 12
                    font.family: root.proseFont }
@@ -2259,7 +2259,7 @@ Rectangle {
     property bool toldUnreachable: false
     onHubStatusChanged: {
         if (hubStatus === "online" && lastHubStatus === "offline" && joinedSpace !== "")
-            toast.show("back online — all caught up", th.accent4)
+            toast.show("back online — all caught up", th.accent2)
         if (hubStatus === "online") toldUnreachable = false
         lastHubStatus = hubStatus
     }

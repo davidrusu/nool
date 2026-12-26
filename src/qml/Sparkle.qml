@@ -1,6 +1,6 @@
 import QtQuick
 
-// A burst of dots flying out and fading (450ms).
+// A burst of short threads flying out and fading (450ms).
 Item {
     id: sp
     property var view
@@ -18,7 +18,8 @@ Item {
             required property int index
             readonly property real a: index / sp.count * 2 * Math.PI + 0.5
             readonly property real far: sp.reach * (index % 2 ? 1 : 0.7)
-            width: index % 2 ? 3 : 4; height: width; radius: width / 2
+            width: index % 2 ? 4 : 6; height: 1.6; radius: 0.8
+            rotation: a * 180 / Math.PI
             color: [view.th.accent, view.th.accent2, view.th.accent3, view.th.accent4][index % 4]
             x: Math.cos(a) * far * sp.t - width / 2
             y: Math.sin(a) * far * sp.t - height / 2

@@ -18,33 +18,16 @@ Rectangle {
         anchors.rightMargin: 10
         spacing: 8
 
-        // The logo's full stop is the status light: sun when online,
-        // grey when not, three soft blinks while connecting.
-        Parts.NoolLockup {
+        // The clay ring is grey until Nool is online: clay is the others.
+        NoolWord {
             view: topBar.view
             id: headerLogo
             visible: view.joinedSpace !== ""
-            size: 20
+            xHeight: 12
+            Layout.rightMargin: 4
             readonly property string st: view.hubStatus
-            dotScale: 1.5
-            dotColor: st === "online" ? view.th.accent3 : view.th.dimmer
-            Behavior on dotColor { ColorAnimation { duration: 240 } }
-            Item {
-                x: headerLogo.word.x + headerLogo.dot.x + headerLogo.dot.width / 2 - 4
-                y: headerLogo.word.y + headerLogo.dot.y + headerLogo.dot.height / 2 - 4
-                width: 8; height: 8
-                Parts.Ripple { view: topBar.view; id: dotPing; tint: view.th.accent3; from: 6; to: 22 }
-            }
-            onStChanged: {
-                if (st === "online") { blink.stop(); dot.opacity = 1; dotPing.ping() }
-                else if (st !== "offline") blink.restart()
-                else { blink.stop(); dot.opacity = 1 }
-            }
-            SequentialAnimation {
-                id: blink; loops: 3
-                NumberAnimation { target: headerLogo.dot; property: "opacity"; to: 0.3; duration: 500 }
-                NumberAnimation { target: headerLogo.dot; property: "opacity"; to: 1; duration: 500 }
-            }
+            clay: st === "online" ? view.th.accent2 : view.th.faint
+            Behavior on clay { ColorAnimation { duration: 240 } }
             HoverHandler { id: logoHover }
             ToolTip.visible: logoHover.hovered
             ToolTip.delay: 600
@@ -59,17 +42,9 @@ Rectangle {
             Layout.leftMargin: 4
             implicitWidth: spaceChipLabel.implicitWidth + 32
             implicitHeight: 24
-            // The space's dot; a waving line in its place while the space catches up.
-            Rectangle { x: 10; width: 6; height: 6; radius: 3
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: view.peerTint(view.joinedSpace)
-                        opacity: view.catchingUp ? 0 : 1
-                        Behavior on opacity { NumberAnimation { duration: 300 } } }
+            // The space's thread: it waves while the space catches up.
             Parts.Wave { view: topBar.view; x: 5; anchors.verticalCenter: parent.verticalCenter
-                   running: view.catchingUp
-                   opacity: view.catchingUp ? 1 : 0
-                   visible: opacity > 0
-                   Behavior on opacity { NumberAnimation { duration: 300 } } }
+                         tint: view.peerTint(view.joinedSpace); running: view.catchingUp }
             radius: 12
             color: spaceChipArea.containsMouse ? view.th.hover : view.th.card
             Behavior on color { ColorAnimation { duration: 120 } }
@@ -138,7 +113,7 @@ Rectangle {
         Row {
             visible: view.uploading
             spacing: 6
-            Beads { view: topBar.view; running: view.uploading; anchors.verticalCenter: parent.verticalCenter }
+            Parts.Wave { view: topBar.view; running: view.uploading; anchors.verticalCenter: parent.verticalCenter }
             Label { text: "uploading image…"; color: view.th.dim; font.pixelSize: 12
                     font.family: view.proseFont; anchors.verticalCenter: parent.verticalCenter }
         }

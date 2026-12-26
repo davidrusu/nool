@@ -53,7 +53,7 @@ Item {
 
     // ── look ──────────────────────────────────────────────────────────────
     // Boards are folders (a warm wash, a name tab, no outline); documents are paper cards
-    // (a hairline, almost no shadow). The chrome is grey text with no boxes. Terracotta is
+    // (a hairline, almost no shadow). The chrome is grey text with no boxes. Clay is
     // rare (the current step, a drag); teal means "this needs a person". All opaque.
     readonly property color bg: light ? "#ffffff" : "#141312"
     readonly property color fg: light ? "#17171a" : "#f0ede8"
@@ -73,7 +73,7 @@ Item {
     readonly property color hoverLine: light ? "#b9b2a8" : "#6a645d"
     readonly property color bar: light ? "#d9d3ca" : "#403a34"
     readonly property color barH: light ? "#8f887e" : "#857c72"
-    readonly property color accent: light ? "#c2491d" : "#ff9a6c"
+    readonly property color accent: light ? "#a0422d" : "#ed8b75"
     readonly property color accentInk: light ? "#ffffff" : "#141312"
     readonly property color flag: light ? "#0f8478" : "#3fc4b3"
     readonly property color flagInk: light ? "#ffffff" : "#141312"
@@ -2084,7 +2084,7 @@ Item {
                             }
                         }
                         // The edge, over the contents (the near view's fade must not hide it):
-                        // a hairline, darker on hover; terracotta in hand, teal when flagged.
+                        // a hairline, darker on hover; clay in hand, teal when flagged.
                         Rectangle {
                             anchors.fill: parent
                             radius: card.corner

@@ -437,6 +437,15 @@ Item {
         function v() { return view.item }
         function reset(layout) { backend.nodes = layout; wait(150); top.calls = [] }
 
+        // Leaving a space brings the start screen back, and its logo pops out of the knot once.
+        function test_the_logo_opens_on_the_start_screen() {
+            var word = named("landingWord")
+            verify(word); tryCompare(word, "opening", false)
+            backend.spaceId = ""
+            tryCompare(word, "opening", true); tryCompare(word, "opening", false)
+            backend.spaceId = "demo"; wait(50)
+        }
+
         function test_0_zoom_out_of_the_page_data() {
             return [{ tag: "ctrl", mod: Qt.ControlModifier }, { tag: "cmd", mod: Qt.MetaModifier }]
         }
