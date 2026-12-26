@@ -1393,9 +1393,10 @@ Rectangle {
     // Showing a formula restyles every block: the finished ones go in together.
     Timer { id: mathShow; interval: 150; onTriggered: root.mathCacheRev++ }
 
-    // Offscreen renderer: the plugin's host process has no QGuiApplication
-    // (no fonts for QPainter), but the QML scene does — a Canvas measures,
-    // draws, and exports each formula as a data URL, one at a time.
+    // The plugin's host process has no QGuiApplication (no fonts for QPainter), but the QML scene
+    // does: this canvas measures a formula, and a sheet made for it draws it, one at a time.
+    // A sheet is never used again at another size: a canvas that was just resized may still paint at
+    // its old size, and the formula comes out stretched or cut off.
     Canvas {
         id: mathCanvas
         x: -100000
@@ -1403,72 +1404,65 @@ Rectangle {
         height: 4
         renderStrategy: Canvas.Immediate
         renderTarget: Canvas.Image
-        property var job: null
-        property var jobLayout: null
+        property bool busy: false
         // Requests queued before the canvas could draw would wait for the
         // next request otherwise.
         onAvailableChanged: if (available) mathKickTimer.start()
         function kick() {
-            if (job || root.mathQueue.length === 0 || !available)
-                return
-            job = root.mathQueue.shift()
-            var ctx = getContext("2d")
-            if (!ctx) {
-                root.mathQueue.unshift(job)
-                job = null
-                return
-            }
+            var ctx = !busy && available && root.mathQueue.length > 0 ? getContext("2d") : null
+            if (!ctx) return
+            var job = root.mathQueue.shift(), size = job.display ? 40 : 30, layout
             try {
-                var size = job.display ? 20 : 15
-                jobLayout = MathJS.layout(ctx, job.tex, size * 2, job.display)
+                layout = MathJS.layout(ctx, job.tex, size, job.display)
                 // Wider than the page's column: set it smaller, so it fits.
                 var most = 1400
-                if (jobLayout.w > most)
-                    jobLayout = MathJS.layout(ctx, job.tex, size * 2 * Math.max(0.4, most / jobLayout.w), job.display)
+                if (layout.w > most)
+                    layout = MathJS.layout(ctx, job.tex, size * Math.max(0.4, most / layout.w), job.display)
             } catch (e) {
                 console.warn("mathrender: layout failed for", job.tex, ":", e)
                 Maps.m.mathPending[job.key] = undefined
-                job = null
-                jobLayout = null
                 mathKickTimer.start()
                 return
             }
-            width = jobLayout.w
-            height = jobLayout.h
-            requestPaint()
+            busy = true
+            mathSheet.createObject(root, { width: layout.w, height: layout.h, job: job, layout: layout })
         }
-        onPaint: {
-            if (!job || !jobLayout)
-                return
-            var ctx = getContext("2d")
-            ctx.save()
-            ctx.clearRect(0, 0, width, height)
-            ctx.fillStyle = job.ink
-            jobLayout.draw(ctx)
-            ctx.restore()
-        }
-        onPainted: {
-            if (!job)
-                return
-            var key = job.key
-            var w = Math.ceil(jobLayout.w / 2)
-            var h = Math.ceil(jobLayout.h / 2)
-            var asc = jobLayout.asc / 2
-            job = null
-            jobLayout = null
-            // Export on the next turn of the event loop: toDataURL() from
-            // inside the paint path corrupts the context heap
-            // (QQuickContext2D::flush double-free). The sandbox loads
-            // neither files nor data: URLs; SandboxImages serves the PNG.
-            Qt.callLater(function() {
-                var url = root.sandboxUrl(mathCanvas.toDataURL("image/png"))
-                Maps.m.mathPending[key] = undefined
-                if (url !== "") {
-                    Maps.m.mathCache[key] = { url: url, w: w, h: h, asc: asc }
-                    mathShow.start()
-                }
-                mathKickTimer.start()
-            })
+    }
+    Component {
+        id: mathSheet
+        Canvas {
+            id: sheet
+            property var job
+            property var layout
+            property bool drawn: false
+            x: -100000
+            renderStrategy: Canvas.Immediate
+            renderTarget: Canvas.Image
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.fillStyle = job.ink
+                layout.draw(ctx)
+            }
+            onPainted: {
+                if (drawn) return
+                drawn = true
+                // Export on the next turn of the event loop: toDataURL() from
+                // inside the paint path corrupts the context heap
+                // (QQuickContext2D::flush double-free). The sandbox loads
+                // neither files nor data: URLs; SandboxImages serves the PNG.
+                Qt.callLater(function() {
+                    var url = root.sandboxUrl(sheet.toDataURL("image/png"))
+                    Maps.m.mathPending[job.key] = undefined
+                    if (url !== "") {
+                        Maps.m.mathCache[job.key] = { url: url, w: Math.ceil(layout.w / 2), h: Math.ceil(layout.h / 2), asc: layout.asc / 2 }
+                        mathShow.start()
+                    }
+                    mathCanvas.busy = false
+                    mathKickTimer.start()
+                    sheet.destroy()
+                })
+            }
         }
     }
 

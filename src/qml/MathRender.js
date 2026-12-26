@@ -301,7 +301,8 @@ function setFont(ctx, size, italic) {
 
 function textBox(ctx, t, size, italic) {
     setFont(ctx, size, italic)
-    var w = ctx.measureText(t).width
+    // An italic f leans well past its own width, into what follows.
+    var w = ctx.measureText(t).width + (italic && t === "f" ? size * 0.12 : 0)
     return {
         w: w, asc: size * 0.78, desc: size * 0.24,
         draw: function(c, x, y) {
@@ -548,19 +549,19 @@ function layoutNode(ctx, n, size, display) {
 // Measure + draw entry point. Returns {w, h, asc} in canvas px for the
 // given base size; draw paints into a 2d context.
 //
-// TIGHT bounds, no margins: spacing and alignment belong to the QML side,
-// which places the image by its baseline (`asc` = distance from the top
-// edge to the baseline). A 1px guard absorbs antialiasing bleed.
+// Tight bounds: spacing and alignment belong to the QML side, which places the image by its
+// baseline (`asc` = distance from the top edge to the baseline). There is 1px above and below for
+// soft edges, and a little more at the ends, where a slanted letter leans out past its own width.
 function layout(ctx, tex, size, display) {
     var root = parse(tex)
     var box = layoutRow(ctx, root.kids, size, display)
-    var pad = 1
+    var pad = 1, end = Math.ceil(size * 0.12)
     return {
-        w: Math.ceil(box.w + pad * 2),
+        w: Math.ceil(box.w + end * 2),
         h: Math.ceil(box.asc + box.desc + pad * 2),
         asc: box.asc + pad,
         draw: function(c) {
-            box.draw(c, pad, pad + box.asc)
+            box.draw(c, end, pad + box.asc)
         }
     }
 }
