@@ -1095,11 +1095,11 @@
         "rapidsnark": "rapidsnark"
       },
       "locked": {
-        "lastModified": 1798109874,
-        "narHash": "sha256-DP8E7rFZRIfhDov5ze0IBo2+OtqE+gGgseU1XOjbu9Y=",
+        "lastModified": 1798291886,
+        "narHash": "sha256-U1lz6oMYUO8nScBaoqUNB0/EeajKNo+WsBI97c8Z7mk=",
         "owner": "davidrusu",
         "repo": "nool-module",
-        "rev": "f0cd05863745da3b9db046ac66e112995cc0adec",
+        "rev": "97ffd385d627551267264369cf604a36b94c6ee0",
         "type": "github"
       },
       "original": {
