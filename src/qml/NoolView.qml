@@ -502,7 +502,7 @@ Rectangle {
     }
     // The editor of `object` shows the text of this version: its edits from
     // here on count in it (hub.based).
-    function took(object, rev) { Maps.m.tookRev[object] = rev || 0 }
+    function took(object, rev) { Maps.m.tookRev[object] = rev || 0; Maps.m.tookAt[object] = Date.now() }
     function errText(e) {
         if (!e) return "unknown error"
         if (typeof e === "string") return e
@@ -1065,9 +1065,14 @@ Rectangle {
         else if (l0) {
             // A peer took the block the caret was in: on to the one now in its place.
             var was = leafIndex(l0.object), now = Blocks.leaves(layoutTree)
+            strayed = was > 0 ? { at: l0.object, above: flatLeaves[was - 1], text: l0.plainText(), caret: l0.caretPos(),
+                                  since: (Maps.m.tookAt[l0.object] || 0) - 1500, until: Date.now() + 1500 } : null
             pendingFocusRestore = now.length > 0 ? { obj: now[Math.max(0, Math.min(was, now.length - 1))].obj, caret: 1e9 } : null
         }
         placing.restart()
+        var fresh = {}, t = Date.now()
+        for (var o in byOrigin) fresh[o] = nodeByOrigin[o] && came[o] || t
+        came = fresh
         nodeByOrigin = byOrigin
         Qt.callLater(picked.relaid)
         layoutRev++
@@ -1095,7 +1100,75 @@ Rectangle {
                 root.keepScroll = true
                 root.focusBlockAt(f.obj, f.caret)
                 root.keepScroll = false
+                if (root.strayed && root.strayed.above) root.strayed.at = f.obj
             })
+        if (strayed) Qt.callLater(followText)
+    }
+    // A peer split the block the caret is in, before the caret, or joined it to the one above: the
+    // caret goes where its text went. What was typed before word of it came is where the text was
+    // (the hub puts it there), and goes along. The texts and the blocks come in any order, so this
+    // is asked on each until it is found, or it was only deleted. { at: the block with the caret,
+    // text: what it held, left: what stayed, caret, since: when it was last as the hub had it }, or
+    // with `above` for a block that went from the page.
+    property var strayed: null
+    property var came: ({})              // when each block came to the page, by origin
+    function textLeft(object, text, left, caret, since) {
+        strayed = { at: object, text: text, left: left, caret: caret, since: since - 1500, until: Date.now() + 1500 }
+        Qt.callLater(followText)
+    }
+    // The block `node` if a peer has put `text` at its end.
+    function gained(node, text, since) {
+        var g = node && text !== "" && Maps.m.grew[node.obj]
+        if (!g || !g.some(function(c) { return c.at > since && !c.was.endsWith(text) })) return null
+        var l = leafOf(node.obj)
+        return l && l.authText.endsWith(text) ? l : null
+    }
+    function followText() {
+        var s = strayed, on = caretBlock(), l
+        if (!s) return
+        if (Date.now() > s.until || !on || on.object !== s.at) { strayed = null; return }
+        if (s.above) {
+            l = gained(s.above, s.text, s.since)
+            if (l) land(l.object, l.authText.length - s.text.length + s.caret)
+            return
+        }
+        var i = leafIndex(s.at), at = on.caretPos(), now = on.plainText()
+        // Joined: this block is what has been typed since, and goes the same way.
+        var lead = s.text.length - s.left.length
+        l = s.text.endsWith(s.left) && s.caret >= lead ? gained(flatLeaves[i - 1], s.text.substring(0, lead), s.since) : null
+        if (l) {
+            var end = l.plainText().length
+            joinInto(s.at, l.object)
+            land(l.object, end + at)
+            return
+        }
+        // Split: the next block is new, with the text from `from` on.
+        var next = flatLeaves[i + 1]
+        l = next && came[next.origin] > s.since ? leafOf(next.obj) : null
+        var has = l ? l.authText : ""
+        if (has === "") return
+        for (var from = s.text.indexOf(has); from >= 0; from = s.text.indexOf(has, from + 1))
+            if (s.left.endsWith(s.text.substring(from + has.length))) break
+        var since = from >= 0 ? s.text.substring(from + has.length) : ""
+        // The peer wrote on in it.
+        if (from < 0 && s.text.startsWith(s.left) && has.startsWith(s.text.substring(s.left.length))) from = s.left.length
+        if (from < 0 || s.caret <= from) return
+        if (now.startsWith(s.left)) since += now.substring(s.left.length)
+        else if (!now.endsWith(since)) since = ""
+        var stay = now.length - since.length
+        if (since !== "" && at >= stay) {
+            hub.together(function() {
+                on.edit({ pos: stay, removed: since.length, inserted: "" })
+                l.edit({ pos: has.length, removed: 0, inserted: since })
+            })
+            land(l.object, has.length + at - stay)
+        } else land(l.object, s.caret - from)
+    }
+    function land(object, caret) {
+        strayed = null
+        keepScroll = true
+        focusBlockAt(object, caret)
+        keepScroll = false
     }
     function caretBlock() {
         for (var o in Maps.m.leafPool) {
@@ -1165,6 +1238,8 @@ Rectangle {
         walk(layoutTree)
         return out
     }
+    // For every block to ask, without waking them all when the blocks change.
+    readonly property bool oneBlock: flatLeaves.length === 1
 
     // Keep the caret on screen as it moves. The editors sit deep inside the
     // page's ScrollView, so TextEdit's own follow-the-caret (direct Flickable
@@ -1546,6 +1621,8 @@ Rectangle {
             // authorityRev so re-evaluating bindings see the new record.
             var rev = root.authorityRev + 1
             var shown = Maps.m.blockAuthority[ev.object]
+            var g = Maps.m.grew[ev.object], old = Maps.m.said[ev.object] || shown || root.flatLeaves[root.leafIndex(ev.object)]
+            if (old && (old.text || "") !== (ev.text || "")) Maps.m.grew[ev.object] = (g || []).slice(-40).concat([{ was: old.text || "", at: t0 }])
             var said = Maps.m.said[ev.object] = {
                 text: ev.text || "",
                 // Plain JS copies: the signal's lists arrive as sequence wrappers
@@ -1564,6 +1641,7 @@ Rectangle {
             var leaf = Maps.m.leafRegistry[ev.object]
             if (leaf && leaf.node && leaf.node.obj === ev.object)
                 leaf.auth = Maps.m.blockAuthority[ev.object]
+            if (root.strayed) Qt.callLater(root.followText)
             root.timing("update stall", Date.now() - t0, (ev.text || "").length + " chars")
         }
         function onFocusBlock(ev) {
@@ -2082,7 +2160,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 sourceComponent: nodeData && nodeData.t === "cont" ? containerComp : leafSlotComp
                                 onLoaded: if (nodeData) item.node = nodeData
-                                onNodeDataChanged: if (item && nodeData) item.node = nodeData
+                                onNodeDataChanged: if (item && nodeData && item.node !== nodeData) item.node = nodeData
                             }
                         }
                     }
@@ -2200,7 +2278,7 @@ Rectangle {
                     Layout.alignment: Qt.AlignTop
                     sourceComponent: nodeData && nodeData.t === "cont" ? containerComp : leafSlotComp
                     onLoaded: if (nodeData) item.node = nodeData
-                    onNodeDataChanged: if (item && nodeData) item.node = nodeData
+                    onNodeDataChanged: if (item && nodeData && item.node !== nodeData) item.node = nodeData
                 }
             }
         }

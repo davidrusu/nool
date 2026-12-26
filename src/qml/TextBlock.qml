@@ -761,7 +761,7 @@ FocusScope {
         var a = KbText.shift(ch, blockEditor.selectionStart)
         var b = KbText.shift(ch, blockEditor.selectionEnd)
         var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
-        var c = KbText.shift(ch, blockEditor.cursorPosition)
+        var was = blockEditor.cursorPosition, since = Maps.m.tookAt[object] || 0, c = KbText.shift(ch, was)
         mark = mark < 0 ? -1 : KbText.shift(ch, mark)
         view.picked.shift(object, ch)
         if (view.slashMenu.visible && view.slashMenu.target === leafRoot)
@@ -780,6 +780,8 @@ FocusScope {
         else
             blockEditor.cursorPosition = Math.max(0, Math.min(c, blockEditor.length))
         applyingRemote = false
+        if (blockEditor.activeFocus && a === b && t.length < old.length && view.undoing === 0 && !(auth && auth.forced))
+            view.textLeft(object, old, t, was, since)
     }
 
     // drop-edge indicator lines (driven by view.hoverDrop)
@@ -1018,7 +1020,7 @@ FocusScope {
                     // swaps (or reflows) on focus/blur. Only the
                     // display-equation face still replaces it.
                     opacity: eqFace.visible ? 0 : 1
-                    placeholderText: view.pageReadOnly ? "" : leafRoot.isEquation ? "an equation" : leafRoot.isCode ? "" : view.flatLeaves.length === 1 ? view.blankLine(view.currentPage)
+                    placeholderText: view.pageReadOnly ? "" : leafRoot.isEquation ? "an equation" : leafRoot.isCode ? "" : view.oneBlock ? view.blankLine(view.currentPage)
                                      : (activeFocus ? "type / for blocks" : "")
                     placeholderTextColor: view.th.dimmer
 
@@ -1543,77 +1545,80 @@ FocusScope {
                     }
                 }
 
-                // Floating selection toolbar: mark toggles + comment.
-                Rectangle {
-                    id: selBar
-                    visible: blockEditor.activeFocus
-                             && blockEditor.selectionStart !== blockEditor.selectionEnd
-                    readonly property var anchorRect:
-                        (blockEditor.selectionStart,
-                         blockEditor.positionToRectangle(
-                             blockEditor.selectionStart))
-                    x: Math.max(0, Math.min(anchorRect.x,
-                                            parent.width - implicitWidth))
-                    y: anchorRect.y - implicitHeight - 4
+                // Floating selection toolbar: mark toggles + comment. Made for the one
+                // block with a selection: in every block it was half of what a block costs.
+                Loader {
                     z: 10
-                    radius: 8
-                    implicitWidth: selRow.implicitWidth + 8
-                    implicitHeight: 34
-                    color: view.th.bg
-                    border.color: view.th.border
-                    Rectangle {
-                        anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
-                        radius: parent.radius + 1; z: -1
-                        color: "#000000"; opacity: view.light ? 0.06 : 0.3
-                    }
-                    Row {
-                        id: selRow
-                        anchors.centerIn: parent
-                        spacing: 2
-                        Repeater {
-                            model: [
-                                { t: "B",  kind: "bold" },
-                                { t: "I",  kind: "italic" },
-                                { t: "</>", kind: "code" },
-                                { t: "∑",  kind: "math" },
-                                { t: "", kind: "comment" },
-                            ]
-                            delegate: Rectangle {
-                                required property var modelData
-                                width: 28; height: 26; radius: 6
-                                color: selBtnArea.containsMouse ? view.th.hover
-                                                                : "transparent"
-                                Label {
-                                    textFormat: Text.PlainText
-                                    anchors.centerIn: parent
-                                    text: parent.modelData.t
-                                    color: view.th.textMid
-                                    font.family: parent.modelData.kind === "code" ? "Menlo" : view.proseFont
-                                    font.pixelSize: parent.modelData.kind === "code" ? 11 : 14
-                                    font.bold: parent.modelData.t === "B"
-                                    font.italic: parent.modelData.t === "I"
-                                    visible: parent.modelData.kind !== "comment"
-                                }
-                                Parts.Bubble {
-                                    view: leafRoot.view
-                                    anchors.centerIn: parent
-                                    visible: parent.modelData.kind === "comment"
-                                    tint: view.th.textMid
-                                }
-                                MouseArea {
-                                    id: selBtnArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: {
-                                        var k = parent.modelData.kind
-                                        if (k === "comment") {
-                                            if (view.session.ready) {
-                                                var cs = blockEditor.selectionStart, ce = blockEditor.selectionEnd
-                                                view.armCommentFocus()
-                                                view.hub.addComment(leafRoot.object, cs, ce)
+                    active: blockEditor.activeFocus
+                            && blockEditor.selectionStart !== blockEditor.selectionEnd
+                    sourceComponent: Rectangle {
+                        id: selBar
+                        readonly property var anchorRect:
+                            (blockEditor.selectionStart,
+                             blockEditor.positionToRectangle(
+                                 blockEditor.selectionStart))
+                        x: Math.max(0, Math.min(anchorRect.x,
+                                                blockEditor.width - implicitWidth))
+                        y: anchorRect.y - implicitHeight - 4
+                        radius: 8
+                        implicitWidth: selRow.implicitWidth + 8
+                        implicitHeight: 34
+                        color: view.th.bg
+                        border.color: view.th.border
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: -1; anchors.topMargin: 1
+                            radius: parent.radius + 1; z: -1
+                            color: "#000000"; opacity: view.light ? 0.06 : 0.3
+                        }
+                        Row {
+                            id: selRow
+                            anchors.centerIn: parent
+                            spacing: 2
+                            Repeater {
+                                model: [
+                                    { t: "B",  kind: "bold" },
+                                    { t: "I",  kind: "italic" },
+                                    { t: "</>", kind: "code" },
+                                    { t: "∑",  kind: "math" },
+                                    { t: "", kind: "comment" },
+                                ]
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    width: 28; height: 26; radius: 6
+                                    color: selBtnArea.containsMouse ? view.th.hover
+                                                                    : "transparent"
+                                    Label {
+                                        textFormat: Text.PlainText
+                                        anchors.centerIn: parent
+                                        text: parent.modelData.t
+                                        color: view.th.textMid
+                                        font.family: parent.modelData.kind === "code" ? "Menlo" : view.proseFont
+                                        font.pixelSize: parent.modelData.kind === "code" ? 11 : 14
+                                        font.bold: parent.modelData.t === "B"
+                                        font.italic: parent.modelData.t === "I"
+                                        visible: parent.modelData.kind !== "comment"
+                                    }
+                                    Parts.Bubble {
+                                        view: leafRoot.view
+                                        anchors.centerIn: parent
+                                        visible: parent.modelData.kind === "comment"
+                                        tint: view.th.textMid
+                                    }
+                                    MouseArea {
+                                        id: selBtnArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: {
+                                            var k = parent.modelData.kind
+                                            if (k === "comment") {
+                                                if (view.session.ready) {
+                                                    var cs = blockEditor.selectionStart, ce = blockEditor.selectionEnd
+                                                    view.armCommentFocus()
+                                                    view.hub.addComment(leafRoot.object, cs, ce)
+                                                }
+                                            } else {
+                                                leafRoot.toggleMark(k)
                                             }
-                                        } else {
-                                            leafRoot.toggleMark(k)
                                         }
                                     }
                                 }
@@ -1623,37 +1628,39 @@ FocusScope {
                 }
 
                 // Language selector chip on code panels.
-                Rectangle {
-                    visible: leafRoot.isCode
-                    opacity: leafHover.hovered || blockEditor.activeFocus || view.langMenu.visible ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                Loader {
+                    active: leafRoot.isCode
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.topMargin: 8
                     anchors.rightMargin: 10
-                    implicitHeight: 18
-                    implicitWidth: langLabel.implicitWidth + 12
-                    radius: 4
                     z: 5
-                    color: langChipArea.containsMouse ? view.th.hover
-                                                      : "transparent"
-                    border.color: langChipArea.containsMouse
-                                  ? view.th.border : "transparent"
-                    Label {
-                        textFormat: Text.PlainText
-                        id: langLabel
-                        anchors.centerIn: parent
-                        text: leafRoot.language !== "" ? leafRoot.language : "plain"
-                        color: view.th.dim
-                        font.family: "Menlo"
-                        font.pixelSize: 10
-                    }
-                    MouseArea {
-                        id: langChipArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: view.langMenu.openFor(leafRoot, parent)
+                    sourceComponent: Rectangle {
+                        opacity: leafHover.hovered || blockEditor.activeFocus || view.langMenu.visible ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: 120 } }
+                        implicitHeight: 18
+                        implicitWidth: langLabel.implicitWidth + 12
+                        radius: 4
+                        color: langChipArea.containsMouse ? view.th.hover
+                                                          : "transparent"
+                        border.color: langChipArea.containsMouse
+                                      ? view.th.border : "transparent"
+                        Label {
+                            textFormat: Text.PlainText
+                            id: langLabel
+                            anchors.centerIn: parent
+                            text: leafRoot.language !== "" ? leafRoot.language : "plain"
+                            color: view.th.dim
+                            font.family: "Menlo"
+                            font.pixelSize: 10
+                        }
+                        MouseArea {
+                            id: langChipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: view.langMenu.openFor(leafRoot, parent)
+                        }
                     }
                 }
             }

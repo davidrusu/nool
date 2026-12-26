@@ -226,7 +226,7 @@ Item {
         setCam(resolve(restView), restView)
         updateChrome()
     }
-    onZoomChanged: Qt.callLater(moved)
+    onZoomChanged: { Qt.callLater(moved); setLines() }
     onTxChanged: Qt.callLater(moved)
     onTyChanged: Qt.callLater(moved)
     function moved() { look(); updateChrome() }
@@ -263,29 +263,23 @@ Item {
         everLoaded = true
         if (loadAgain) { loadAgain = false; refreshTimer.restart() }
     }
-    // The bridge's maps and lists as plain JS, converted once.
+    // The bridge's maps and lists as plain JS, converted once. A node that reads as it did is the
+    // object it was, and a canvas with nothing new in it the model itself: a peer's typing has the
+    // canvas read again several times a second, and only their card should cost anything.
+    property var said: ({})   // { node, all } by id: what the last read said
     function plainCanvas(c) {
-        var nodes = []
-        var src = c.nodes || []
+        var nodes = [], now = {}, src = c.nodes || [], root = c.root || ""
+        var same = !!model && model.root === root && model.nodes.length === src.length
         for (var i = 0; i < src.length; i++) {
-            var n = src[i], o = {}
-            for (var k in n) o[k] = n[k]
-            o.refs = plainList(n.refs)
-            o.outline = plainList(n.outline)
-            nodes.push(o)
+            var id = src[i].obj, all = JSON.stringify(src[i]), old = said[id], n
+            if (old && old.all === all) n = old.node
+            else { n = JSON.parse(all); n.refs = n.refs || []; n.outline = n.outline || [] }
+            now[id] = { node: n, all: all }
+            nodes.push(n)
+            same = same && model.nodes[i] === n
         }
-        return { root: c.root || "", nodes: nodes }
-    }
-    function plainList(xs) {
-        var out = []
-        if (!xs) return out
-        for (var i = 0; i < xs.length; i++) {
-            var x = xs[i], o = {}
-            for (var k in x) o[k] = x[k]
-            if (x.children) o.children = plainList(x.children)
-            out.push(o)
-        }
-        return out
+        said = now
+        return same ? model : { root: root, nodes: nodes }
     }
     function fallbackModel() {
         if (live) return
@@ -306,7 +300,7 @@ Item {
     function setModel(m) {
         if (dragKey !== "") { pendingModel = m; return }
         // Read again and nothing changed, as on the way back from a page: laid out already.
-        if (m && model && rootId !== "" && JSON.stringify(m) === JSON.stringify(model)) { afterBuild(); return }
+        if (m && model && rootId !== "" && (m === model || (!live && JSON.stringify(m) === JSON.stringify(model)))) { afterBuild(); return }
         model = m
         rebuild()
     }
@@ -421,29 +415,41 @@ Item {
         // so it ends; every peer computes it from the same synced state, so everyone sees the
         // same layout and nothing is written back. A board that grows pushes its neighbours.
         function unoverlap(ks) {
+            for (var k = 0; k < ks.length; k++) ks[k].nth = k
             var order = ks.slice().sort(function(a, b) {
                 if (a.placed !== b.placed) return a.placed ? -1 : 1
-                if (!a.placed) return ks.indexOf(a) - ks.indexOf(b)
+                if (!a.placed) return a.nth - b.nth
                 if (a.y !== b.y) return a.y - b.y
                 if (a.x !== b.x) return a.x - b.x
                 return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
             })
-            var done = [], m = gap / 2
+            // Those settled, by the squares they reach into (with their margin), so that each is
+            // held against what is near it and not against the whole board. The one it steps
+            // past is still the first settled of all that it overlaps.
+            var m = gap / 2, square = 640, squares = {}
+            function each(x0, y0, x1, y1, f) {
+                x0 = Math.floor(x0 / square); x1 = Math.floor(x1 / square)
+                y0 = Math.floor(y0 / square); y1 = Math.floor(y1 / square)
+                for (var x = x0; x <= x1; x++) for (var y = y0; y <= y1; y++) f(x + " " + y)
+            }
             for (var i = 0; i < order.length; i++) {
                 var c = order[i]
                 for (var guard = 0; guard < 4 * order.length + 4; guard++) {
-                    var hit = null
-                    for (var j = 0; j < done.length; j++) {
-                        var o = done[j]
-                        if (c.x < o.x + o.w + m && o.x < c.x + c.w + m &&
-                            c.y < o.y + o.h + m && o.y < c.y + c.h + m) { hit = o; break }
-                    }
-                    if (!hit) break
-                    var dx = hit.x + hit.w + m - c.x, dy = hit.y + hit.h + m - c.y
+                    var first = i
+                    each(c.x, c.y, c.x + c.w, c.y + c.h, function(at) {
+                        var there = squares[at] || []
+                        for (var j = 0; j < there.length && there[j] < first; j++) {
+                            var o = order[there[j]]
+                            if (c.x < o.x + o.w + m && o.x < c.x + c.w + m &&
+                                c.y < o.y + o.h + m && o.y < c.y + c.h + m) first = there[j]
+                        }
+                    })
+                    if (first === i) break
+                    var hit = order[first], dx = hit.x + hit.w + m - c.x, dy = hit.y + hit.h + m - c.y
                     if (dx < dy) c.x += dx
                     else c.y += dy
                 }
-                done.push(c)
+                each(c.x - m, c.y - m, c.x + c.w + m, c.y + c.h + m, function(at) { (squares[at] = squares[at] || []).push(i) })
             }
         }
 
@@ -573,16 +579,19 @@ Item {
                           lx: c.x, ly: c.y, wx: ox + c.x * ws, wy: oy + c.y * ws, ws: ws, depth: depth + 1,
                           anc: inner,
                           title: c.notes ? (cn.title || "Untitled") + " notes" : (cn.title || "Untitled"),
-                          outline: cn.outline || [], blocks: cn.blocks || 0, comments: cn.comments || 0,
+                          blocks: cn.blocks || 0, comments: cn.comments || 0,
                           also: (cn.refs || []).length, posConflict: !!cn.pos_conflict,
                           conflicted: !c.ref && !c.notes && !!cn.conflicted,
                           orphan: !c.ref && !c.notes && !!(cn.orphan || cn.looped) }
                 // Unchanged since the last read: the same object, so nothing drawn from it stirs.
-                var old = cardOf[p.key], text = JSON.stringify(p.outline), all = JSON.stringify(p)
-                if (old && old.all === all) {
+                var old = cardOf[p.key], all = JSON.stringify(p), lines = cn.outline || []
+                var text = old && old.outline === lines ? old.text : JSON.stringify(lines)
+                var kept = old && old.text === text
+                p.outline = lines
+                if (kept && old.all === all) {
                     p = old
+                    p.outline = lines
                 } else {
-                    var kept = old && old.text === text
                     p.bars = kept ? old.bars : barsOf(p.outline)
                     p.heads = kept ? old.heads : headsOf(p.outline)
                     p.lines = kept ? old.lines : linesOf(p.outline)
@@ -1180,6 +1189,40 @@ Item {
     function lodAt(px) {
         return px >= 0.86 * closeK ? "near" : px >= 0.36 * closeK ? "mid" : px >= 0.2 * closeK ? "far" : "dot"
     }
+    // Where the zoom steps from one face to the next, all the cards in view change theirs at once,
+    // hundreds on a big canvas, and it stuttered there. So only what fits a frame changes in one
+    // go; the others keep the face they had for a frame or a few more.
+    property bool facing: false
+    property double faceBy: 0
+    property bool facesLeft: false
+    function reface(card) {
+        if (!facing) { facing = true; faceBy = Date.now() + 8; Qt.callLater(faced) }
+        if (Date.now() < faceBy) card.lod = card.wantLod
+        else facesLeft = true
+    }
+    function faced() { facing = false }
+    FrameAnimation {
+        running: cv.facesLeft
+        onTriggered: {
+            var by = Date.now() + 6
+            for (var i = 0; i < cards.count; i++) {
+                var c = cards.itemAt(i)
+                if (!c || c.wantLod === "" || c.lod === c.wantLod) continue
+                if (Date.now() >= by) return
+                c.lod = c.wantLod
+            }
+            cv.facesLeft = false
+        }
+    }
+    // The zoom that small cards have their hairlines, shadows and corners for. While the zoom
+    // moves they keep them, up to a quarter too thick or thin: drawn anew at each step, on
+    // hundreds of cards, they were most of what a zoom cost. At rest they are exact.
+    property real lineZoom: 1
+    Timer { id: atRest; interval: 80; onTriggered: cv.lineZoom = cv.zoom }
+    function setLines() {
+        if (zoom > 1.25 * lineZoom || zoom < 0.8 * lineZoom) lineZoom = zoom
+        else atRest.restart()
+    }
     // The part of the world on screen and up to a quarter of a screen around it. What is
     // further out is not drawn, and does no work as the camera moves. Set once a step, not
     // for each of the camera's three numbers.
@@ -1429,8 +1472,8 @@ Item {
     function placeLocally(obj, board, at, ref, off) {
         var nodes = model ? model.nodes : []
         for (var i = 0; i < nodes.length; i++) {
-            var n = nodes[i]
-            if (n.obj !== obj) continue
+            if (nodes[i].obj !== obj) continue
+            var n = nodes[i] = Object.assign({}, nodes[i])   // not what the hub said (plainCanvas)
             if (ref) {
                 n.refs = (n.refs || []).filter(function(r) { return r.board !== board && r.board !== off })
                 n.refs.push({ board: board, x: at.x, y: at.y, pos_conflict: false })
@@ -1970,6 +2013,7 @@ Item {
             }
 
             Repeater {
+                id: cards
                 model: cardSlots
                 delegate: Item {
                     id: card
@@ -1981,13 +2025,13 @@ Item {
                     // The card in hand (not one riding along on a dragged board).
                     readonly property bool held: cv.dragKey === p.key
                     readonly property bool seen: moving || cv.settling || cv.near(p.wx, p.wy, cv.cardW * p.ws, cv.cardH * p.ws)
-                    readonly property real px: seen ? cv.zoom * p.ws : 1
+                    readonly property real px: !seen ? 1 : (lod === "dot" || lod === "far" ? cv.lineZoom : cv.zoom) * p.ws
                     readonly property int rel: p.depth - 1 - cv.curDepth
                     // A card out of view keeps the face it had: at each step in, all the cards
                     // of a depth would change theirs at once.
                     property string lod: "dot"
                     readonly property string wantLod: seen ? cv.lodAt(cv.zoom * p.ws) : ""
-                    onWantLodChanged: if (wantLod !== "") lod = wantLod
+                    onWantLodChanged: if (wantLod !== "" && wantLod !== lod) cv.reface(card)
                     readonly property var peers: cv.peersOn(p.obj)
                     readonly property bool hot: cardHover.hovered
                     readonly property bool close: cv.level === 2 && cv.closeKey === p.key

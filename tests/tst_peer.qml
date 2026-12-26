@@ -135,6 +135,13 @@ Item {
         function set_block_kind(a) { return rec("set_block_kind", a, function() { top.done(a) }) }
         function insert_block_after(a) { return rec("insert_block_after", a) }
         function split_block(a) { return rec("split_block", a, function() { top.done(a) }) }
+        function join_block(a) {
+            return rec("join_block", a, function() {
+                top.docs[a.into] = top.docs[a.into].concat(top.docs[a.object])
+                top.order = top.order.filter(function(n) { return top.oid(n) !== a.object })
+                top.applied[a.into] = a.seq; top.done(a); top.layout(); top.order.forEach(top.push)
+            })
+        }
         function open_block(a) { return rec("open_block", a) }
         function open_page(a) {
             return rec("open_page", a, function() { backend.currentPage = a.page; backend.pageTitle = a.page === "p2" ? "Specs" : "Home" })
@@ -230,6 +237,88 @@ Item {
             verify(m.visible)
             keyClick(Qt.Key_Return); settle()
             compare(top.text(1), "PEER hello ")
+        }
+        // What a peer splits off or joins comes as a push for each text and one for the blocks.
+        function split(n, at, into, textFirst) {
+            var tail = top.docs[top.oid(n)].slice(at)
+            top.docs[top.oid(n)] = top.docs[top.oid(n)].slice(0, at); top.docs[top.oid(into)] = tail
+            top.order.splice(top.order.indexOf(n) + 1, 0, into)
+            if (textFirst) { top.push(n); wait(30); top.layout(); top.push(into) }
+            else { top.layout(); wait(30); top.push(n); top.push(into) }
+            wait(50)
+        }
+        function join(n, into, textFirst) {
+            top.docs[top.oid(into)] = top.docs[top.oid(into)].concat(top.docs[top.oid(n)])
+            top.order.splice(top.order.indexOf(n), 1)
+            if (textFirst) { top.push(into); wait(30); top.layout() } else { top.layout(); wait(30); top.push(into) }
+            wait(50)
+        }
+        function test_the_caret_goes_with_text_a_peer_splits_off_data() { return [{ tag: "text first", first: true }, { tag: "blocks first", first: false }] }
+        function test_the_caret_goes_with_text_a_peer_splits_off(d) {
+            start({ 1: "one two", 2: "two more" }, 1, 7)
+            typeStr("X"); settle()
+            split(1, 4, 3, d.first)
+            typeStr("YZ"); settle()
+            compare([top.text(1), top.text(3), top.text(2)], ["one ", "twoXYZ", "two more"])
+            compare(top.editor(3).cursorPosition, 6)
+        }
+        // While one types on, what a peer does is only seen at the next rest. The hub has put what
+        // was typed since where the text was; it goes along.
+        function test_typing_goes_with_text_a_peer_splits_off_data() { return [{ tag: "text first", first: true }, { tag: "blocks first", first: false }] }
+        function test_typing_goes_with_text_a_peer_splits_off(d) {
+            var e = start({ 1: "one two", 2: "two more" }, 1, 7)
+            top.hold = true
+            typeStr("XYZ"); settle()
+            top.docs[top.oid(1)] = top.els("one XYZ"); top.docs[top.oid(3)] = top.els("two"); top.order = [1, 3, 2]
+            top.hold = false
+            if (d.first) { top.push(1); wait(30); top.layout(); top.push(3) } else { top.layout(); wait(30); top.push(3); top.push(1) }
+            wait(50); typeStr("W"); settle()
+            compare([top.leaf(1).plainText(), top.leaf(3).plainText(), top.leaf(2).plainText()], ["one ", "twoXYZW", "two more"])
+            compare([top.text(1), top.text(3), top.text(2)], ["one ", "twoXYZW", "two more"])
+        }
+        function test_typing_goes_with_text_a_peer_joins_data() { return [{ tag: "text first", first: true }, { tag: "above first", first: false }] }
+        function test_typing_goes_with_text_a_peer_joins(d) {
+            start({ 1: "one ", 2: "two", 3: "three" }, 2, 3)
+            top.hold = true
+            typeStr("XYZ"); settle()
+            top.docs[top.oid(1)] = top.els("one two"); top.docs[top.oid(2)] = top.els("XYZ")
+            top.hold = false
+            if (d.first) { top.push(2); wait(30); top.push(1) } else { top.push(1); wait(30); top.push(2) }
+            settle()
+            var m = called("join_block")
+            compare(m.length, 1); compare([m[0].object, m[0].into], [top.oid(2), top.oid(1)])
+            compare([top.leaf(1).plainText(), top.leaf(3).plainText()], ["one twoXYZ", "three"])
+            typeStr("W"); settle()
+            compare([top.text(1), top.text(3)], ["one twoXYZW", "three"])
+        }
+        // Not taken for a join, though the block above ends with the very text.
+        function test_the_caret_stays_when_a_peer_deletes_the_start() {
+            start({ 1: "one two", 2: "two more" }, 2, 8)
+            wait(1600); top.push(2); wait(50)  // the page has been there a while
+            top.peer(2, 0, 3, ""); wait(50)
+            typeStr("X"); settle()
+            compare([top.text(1), top.text(2)], ["one two", " moreX"])
+        }
+        function test_the_caret_stays_with_the_half_it_is_in() {
+            start({ 1: "one two" }, 1, 2)
+            split(1, 4, 3, true)
+            typeStr("X"); settle()
+            compare([top.text(1), top.text(3)], ["onXe ", "two"])
+        }
+        // Not taken for a split, though the next block begins with the very text.
+        function test_the_caret_stays_when_a_peer_deletes_the_end() {
+            start({ 1: "one two", 2: "two more" }, 1, 7)
+            wait(1600)
+            top.peer(1, 4, 3, ""); wait(50)
+            typeStr("X"); settle()
+            compare([top.text(1), top.text(2)], ["one X", "two more"])
+        }
+        function test_the_caret_goes_with_text_a_peer_joins_data() { return [{ tag: "text first", first: true }, { tag: "blocks first", first: false }] }
+        function test_the_caret_goes_with_text_a_peer_joins(d) {
+            start({ 1: "one ", 2: "two", 3: "three" }, 2, 2)
+            join(2, 1, d.first)
+            typeStr("X"); settle()
+            compare([top.text(1), top.text(3)], ["one twXo", "three"])
         }
         // Walking up into a block left a caret "still to come": the next peer
         // edit threw the caret to the end.
