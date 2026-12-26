@@ -163,7 +163,7 @@ Item {
     function markdown() {
         return Blocks.markdown(parts().map(function(p) {
             var n = page.flatLeaves[page.leafIndex(p.obj)], all = p.leaf.content()
-            return { kind: n.kind || "", num: n.num || 0, code: p.leaf.isCode, eq: p.leaf.isCodePanel && !p.leaf.isCode,
+            return { kind: n.kind || "", num: n.num || 0, code: p.leaf.isCode, eq: p.leaf.isEquation,
                      lang: p.leaf.language, c: Blocks.slice(all, p.from, p.to) }
         }))
     }

@@ -191,8 +191,6 @@ function css(st, ink) {
         return "color:rgba(0,0,0,0);letter-spacing:" + st.conceal.toFixed(2) + "px"
     var out = []
     var m = st.marks
-    // The code panel's base ink first: token colours below override it.
-    if (m.codeblock) out.push("color:" + ink.codeBlockInk)
     if (st.tok === "kw") out.push("color:" + ink.kw)
     else if (st.tok === "str") out.push("color:" + ink.str)
     else if (st.tok === "cmt") out.push("color:" + ink.cmt, "font-style:italic")
@@ -203,7 +201,7 @@ function css(st, ink) {
     if (m.italic) out.push("font-style:italic")
     if (m.strike) out.push("text-decoration:line-through")
     if (m.code) out.push("color:" + ink.codeInk, "font-family:Menlo", "background-color:" + ink.card)
-    if (m.math || m.eqblock) out.push("color:" + ink.math, "font-style:italic", "font-family:Menlo")
+    if (m.math) out.push("color:" + ink.math, "font-style:italic", "font-family:Menlo")
     if (m.comment) out.push("background-color:" + ink.amberBg)
     return out.join(";")
 }

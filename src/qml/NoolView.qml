@@ -822,12 +822,12 @@ Rectangle {
         focusBlockAt(op.node.obj, 0)
         return op.node.obj
     }
-    // Backspace at a block's start: a list item turns plain, a picture goes, text goes to the
+    // Backspace at a block's start: a list item turns plain, as do empty code and equations, a picture goes, text goes to the
     // end of the block above.
     function joinBlock(object) {
         var i = leafIndex(object), l = leafOf(object)
         if (!l || !mayEdit()) return
-        if (l.listItem) { setKind(object, ""); return }
+        if (l.listItem || l.isCodePanel && l.plainText() === "") { setKind(object, ""); return }
         var above = i > 0 ? leafOf(flatLeaves[i - 1].obj) : null, all = l.content()
         var bare = all.text.split(Blocks.OBJ).join("") === ""
         if (bare && all.embeds.length > 0 || above && above.isFigure && bare) {

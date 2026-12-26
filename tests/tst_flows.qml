@@ -70,7 +70,6 @@ Item {
     // b.em = [from, to): an italic range that, like the hub's, does not grow
     // when text is typed at its edges.
     function spansOf(b) {
-        if (b.kind.indexOf("lang:") === 0) return [{ text: b.text, marks: [{ kind: "codeblock" }] }]
         if (!b.em) return [{ text: b.text, marks: [] }]
         var out = [], cut = [0, b.em[0], b.em[1], b.text.length]
         for (var i = 0; i < 3; i++)
@@ -214,6 +213,15 @@ Item {
             return rec("set_block_kinds", a, function() {
                 a.kinds.forEach(function(k) { top.blocks[top.find(k.object)].kind = k.kind })
                 top.done(a.seq, [])
+                top.publish()
+                return {}
+            })
+        }
+        function make_block_region(a) {
+            return rec("make_block_region", a, function() {
+                var b = top.blocks[top.find(a.object)]
+                b.kind = a.kind === "eqblock" ? "equation" : "lang:"
+                if (a.kind === "eqblock" && b.text === "") b.text = "a^2 + b^2 = c^2"
                 top.publish()
                 return {}
             })
@@ -1127,6 +1135,41 @@ Item {
             compare(top.texts(), ["say oilX now"])
             verify(e.getFormattedText(4, 7).indexOf("italic") !== -1, "oil stays italic")
             verify(e.getFormattedText(7, 8).indexOf("italic") === -1, e.getFormattedText(7, 8))
+        }
+        // An equation is all of its block: what is typed after the one it starts with, and
+        // what is written in its place.
+        function test_an_equation_is_all_that_is_typed() {
+            startAt([""], "1", 0)
+            typeStr("/equation"); keyClick(Qt.Key_Return); settle()
+            compare(top.texts(), ["a^2 + b^2 = c^2"])
+            var l = Maps.m.leafRegistry[top.oid("1")], e = top.editor("1")
+            compare(e.length, 15, "shown")
+            var want = "a^2 + b^2 = c^2"
+            ;[0, 7, 1e6].forEach(function(at) {
+                at = Math.min(at, want.length)
+                e.forceActiveFocus(); e.cursorPosition = at
+                typeStr("hello"); settle()
+                want = want.substring(0, at) + "hello" + want.substring(at)
+                compare(top.texts(), [want]); compare(l.eqTex, want)
+                compare(e.cursorPosition, at + 5)
+            })
+            verify(Qt.colorEqual(e.color, view.item.th.math), "in one ink")
+            verify(e.getFormattedText(0, e.length).indexOf("color:") < 0, e.getFormattedText(0, e.length))
+            e.selectAll(); typeStr("x"); settle()
+            compare(l.eqTex, "x")
+            keyClick(Qt.Key_Backspace); settle()
+            verify(l.isEquation, "an empty one is one still")
+            keyClick(Qt.Key_Backspace); settle()
+            verify(!l.isEquation); compare(top.blocks[0].kind, ""); compare(top.texts(), [""])
+        }
+        function test_dollars_make_an_equation_of_a_line_or_math_in_it() {
+            startAt(["", "so "], "1", 0)
+            typeStr("$$x^2$$"); settle()
+            compare(top.blocks[0].kind, "equation"); compare(top.texts()[0], "x^2")
+            var e = top.editor("2"); e.forceActiveFocus(); e.cursorPosition = 3
+            typeStr("$$y$$"); settle()
+            compare(top.blocks[1].kind, ""); compare(top.texts()[1], "so y")
+            compare(JSON.parse(called("mark_block_range")[0].substring(17)).kind, "math")
         }
         // "/page link": the space is part of the command.
         function test_slash_query_with_a_space() {

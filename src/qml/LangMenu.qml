@@ -44,8 +44,7 @@ Popup {
                         if (view.session.ready && langMenu.target)
                             view.setKind(
                                 langMenu.target.object,
-                                parent.modelData === "plain"
-                                    ? "" : "lang:" + parent.modelData)
+                                "lang:" + (parent.modelData === "plain" ? "" : parent.modelData))
                         langMenu.close()
                     }
                 }

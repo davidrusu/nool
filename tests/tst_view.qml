@@ -712,12 +712,12 @@ Item {
                 lines.push(i % 7 === 3 ? "" : "    let v" + i + " = \"s\" + " + i + "; // n" + i)
             function code(s, text) {
                 var l = top.leaf(s, text); l.kind = "lang:rust"
-                l.spans = [{ text: text, marks: [{ kind: "codeblock" }], start: 0, end: text.length }]
+                l.spans = [{ text: text, marks: [], start: 0, end: text.length }]
                 return l
             }
             function push(text, seq) {
                 var t0 = Date.now()
-                backend.blockUpdated({ object: top.oid("c"), text: text, spans: [{ text: text, marks: [{ kind: "codeblock" }] }],
+                backend.blockUpdated({ object: top.oid("c"), text: text, spans: [{ text: text, marks: [] }],
                                        embeds: [], forced: false, seq: seq })
                 wait(20)  // the restyle is deferred (callLater)
                 return Date.now() - t0 - 20
@@ -752,7 +752,7 @@ Item {
         function test_5_code_follows_the_theme() {
             function code(s, lang, text) {
                 var l = top.leaf(s, text); l.kind = "lang:" + lang
-                l.spans = [{ text: text, marks: [{ kind: "codeblock" }], start: 0, end: text.length }]
+                l.spans = [{ text: text, marks: [], start: 0, end: text.length }]
                 return l
             }
             var was = v().light
@@ -765,11 +765,15 @@ Item {
                 return ed.getFormattedText(0, ed.length)
             }
             function check(on, off) {
-                var want = { r: ["kw", "cmt", "codeBlockInk"], p: ["kw", "codeBlockInk"], d: ["red", "green"], n: ["codeBlockInk"] }
-                for (var s in want)
+                var want = { r: ["kw", "cmt"], p: ["kw"], d: ["red", "green"], n: [] }
+                for (var s in want) {
                     want[s].forEach(function(k) {
                         tryVerify(function() { return inks(s).indexOf(on[k]) !== -1 && inks(s).indexOf(off[k]) === -1 }, 1000, s + " " + k)
                     })
+                    // The rest is in the block's own ink.
+                    verify(Qt.colorEqual(top.editorOf(Maps.m.leafRegistry[top.oid(s)]).color, on.codeBlockInk), s)
+                    ;[on, off].forEach(function(th) { compare(inks(s).indexOf(th.codeBlockInk), -1, s) })
+                }
                 compare(inks("r").indexOf(on.str), -1, "a lifetime is not a string")
             }
             check(v().themeLight, v().themeDark)

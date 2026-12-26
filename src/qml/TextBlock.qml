@@ -83,7 +83,6 @@ FocusScope {
             return false
         return authText.replace(/\uFFFC/g, "").trim() === ""
     }
-    readonly property bool hasEqblock: eqTex !== ""
     // A block that is only a table: the table is its face.
     readonly property bool isTableBlock: embedsParsed.length === 1
                                          && embedsParsed[0].kind === "table"
@@ -169,28 +168,15 @@ FocusScope {
         }
         return out
     }
-    readonly property string eqTex: {
-        for (var i = 0; i < spansParsed.length; i++)
-            for (var m = 0; m < spansParsed[i].marks.length; m++)
-                if (spansParsed[i].marks[m].kind === "eqblock")
-                    return spansParsed[i].text.trim()
-        return ""
-    }
-    // A code / equation region anywhere in the block: render the
-    // whole block on a panel, monospace-faithful.
-    readonly property bool isCodePanel: {
-        for (var i = 0; i < spansParsed.length; i++)
-            for (var m = 0; m < spansParsed[i].marks.length; m++) {
-                var k = spansParsed[i].marks[m].kind
-                if (k === "codeblock" || k === "eqblock") return true
-            }
-        return false
-    }
+    // One equation, drawn in full while it is not being written; or code, on a panel.
+    readonly property bool isEquation: blockKind === "equation"
+    readonly property bool isCode: blockKind.indexOf("lang:") === 0
+    readonly property bool isCodePanel: isCode || isEquation
+    readonly property string eqTex: isEquation ? authText.trim() : ""
     // The editor's face is rich text built from the spans (KbText.js);
     // its plain text is the block text exactly, so positions are
     // document positions.
-    readonly property string language: blockKind.indexOf("lang:") === 0
-                                       ? blockKind.substring(5) : ""
+    readonly property string language: isCode ? blockKind.substring(5) : ""
     function plainText() {
         return KbText.plain(blockEditor.getText(0, blockEditor.length))
     }
@@ -244,7 +230,6 @@ FocusScope {
     property int mark: -1            // -1 none
     property bool marking: false     // moves select from the mark
     property bool stepping: false    // the caret is being moved by a command
-    readonly property bool isCode: isCodePanel && !hasEqblock
     // One edit of our own, straight to the view.hub.
     function edit(e) {
         if (!e || !view.session.ready) return false
@@ -496,25 +481,20 @@ FocusScope {
     // side effect (deferred), re-binding through mathCacheRev.
     readonly property var concealMap: {
         var rev = view.mathCacheRev
+        if (isEquation) { view.requestMath(authText, true); return ({}) }
         var caret = blockEditor.activeFocus ? blockEditor.cursorPosition : -1
         var out = {}
         var off = 0
         for (var i = 0; i < spansParsed.length; i++) {
             var sp = spansParsed[i]
             var len = sp.text.length
-            var isMath = false, isEq = false
-            for (var m = 0; m < sp.marks.length; m++) {
+            var isMath = false
+            for (var m = 0; m < sp.marks.length; m++)
                 if (sp.marks[m].kind === "math") isMath = true
-                if (sp.marks[m].kind === "eqblock") isEq = true
-            }
-            if (sp.text.trim() !== "") {
-                if (isEq) {
-                    view.requestMath(sp.text, true)
-                } else if (isMath) {
-                    var hit = Maps.m.mathCache[view.mathKey(sp.text, false)]
-                    if (!hit) view.requestMath(sp.text, false)
-                    else if (!(caret >= off && caret <= off + len)) out[i] = hit.w
-                }
+            if (isMath && sp.text.trim() !== "") {
+                var hit = Maps.m.mathCache[view.mathKey(sp.text, false)]
+                if (!hit) view.requestMath(sp.text, false)
+                else if (!(caret >= off && caret <= off + len)) out[i] = hit.w
             }
             off += len
         }
@@ -974,7 +954,7 @@ FocusScope {
                 implicitHeight: leafRoot.isImageBlock || leafRoot.isTableBlock ? 0
                                 : Math.max(blockEditor.implicitHeight,
                                            eqFace.visible ? eqFace.height + 6 : 0)
-                                  + (leafRoot.isCodePanel ? (leafRoot.hasEqblock ? 8 : 20) : 0)
+                                  + (leafRoot.isCodePanel ? (leafRoot.isEquation ? 8 : 20) : 0)
 
                 // Code sits on a soft card; an equation is bare until
                 // you reach for it.
@@ -983,7 +963,7 @@ FocusScope {
                     visible: leafRoot.isCodePanel
                     color: view.th.card
                     radius: 8
-                    opacity: !leafRoot.hasEqblock || leafHover.hovered || blockEditor.activeFocus ? 1 : 0
+                    opacity: !leafRoot.isEquation || leafHover.hovered || blockEditor.activeFocus ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 120 } }
                 }
 
@@ -1008,7 +988,7 @@ FocusScope {
                     width: parent.width
                     // Centred on its panel: the panel adds the same
                     // inset above as below.
-                    y: leafRoot.isCodePanel ? (leafRoot.hasEqblock ? 4 : 10) : 0
+                    y: leafRoot.isCodePanel ? (leafRoot.isEquation ? 4 : 10) : 0
                     textFormat: TextEdit.RichText
                     Component.onCompleted: {
                         leafRoot.editorReady = true
@@ -1016,17 +996,13 @@ FocusScope {
                             leafRoot.renderAuth(true)
                     }
                     wrapMode: TextArea.Wrap
-                    font.family: leafRoot.isCodePanel && !leafRoot.hasEqblock
-                                 ? "Menlo" : view.proseFont
+                    font.family: leafRoot.isCodePanel ? "Menlo" : view.proseFont
+                    font.italic: leafRoot.isEquation
                     font.pixelSize: leafRoot.isHeading ? [22, 18, 16][leafRoot.headingLevel - 1]
                                     : leafRoot.isCodePanel ? 13 : 15
                     font.weight: leafRoot.isHeading ? Font.DemiBold : Font.Normal
-                    // The codeblock region mark anchors on ONE seed
-                    // character (typed text lands outside the closed
-                    // mark), so code styling is block-level, like the
-                    // panel itself — not a per-span format.
-                    color: leafRoot.isCodePanel && !leafRoot.hasEqblock
-                           ? view.th.codeBlockInk : view.th.text
+                    color: leafRoot.isCode ? view.th.codeBlockInk
+                         : leafRoot.isEquation ? view.th.math : view.th.text
                     selectionColor: view.th.sel
                     selectedTextColor: view.th.text
                     selectByMouse: true
@@ -1034,7 +1010,7 @@ FocusScope {
                     background: null
                     leftPadding: leafRoot.isCodePanel ? 14 : 0
                     // Code keeps clear of the language chip in the corner.
-                    rightPadding: leafRoot.isCodePanel && !leafRoot.hasEqblock ? 64
+                    rightPadding: leafRoot.isCode ? 64
                                 : leafRoot.isCodePanel ? 14 : 0
                     topPadding: 3; bottomPadding: 3
                     // The editor is the block's ONE face: marks are
@@ -1042,7 +1018,7 @@ FocusScope {
                     // swaps (or reflows) on focus/blur. Only the
                     // display-equation face still replaces it.
                     opacity: eqFace.visible ? 0 : 1
-                    placeholderText: view.pageReadOnly ? "" : view.flatLeaves.length === 1 ? view.blankLine(view.currentPage)
+                    placeholderText: view.pageReadOnly ? "" : leafRoot.isEquation ? "an equation" : leafRoot.isCode ? "" : view.flatLeaves.length === 1 ? view.blankLine(view.currentPage)
                                      : (activeFocus ? "type / for blocks" : "")
                     placeholderTextColor: view.th.dimmer
 
@@ -1224,8 +1200,11 @@ FocusScope {
                             content = text.substring(k + 2, p - 1)
                             if (bad(content) || content.indexOf("$") !== -1)
                                 return
+                            // Beside other text it is part of the line.
+                            var whole = (text.substring(0, k) + text.substring(p + 1)).trim() === ""
                             view.hub.together(function() {
-                                view.hub.markBlockRange(leafRoot.object, k + 2, p - 1, "eqblock", "on")
+                                if (whole) view.setKind(leafRoot.object, "equation")
+                                else view.hub.markBlockRange(leafRoot.object, k + 2, p - 1, "math", "on")
                                 view.hub.applyBlockEdit(leafRoot.object, p - 1, 2, "")
                                 view.hub.applyBlockEdit(leafRoot.object, k, 2, "")
                             })
@@ -1427,7 +1406,7 @@ FocusScope {
                         (view.mathCacheRev,
                          Maps.m.mathCache[view.mathKey(leafRoot.eqTex, true)])
                     visible: !blockEditor.activeFocus
-                             && leafRoot.hasEqblock && !!hit
+                             && leafRoot.eqTex !== "" && !!hit
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 7
                     source: hit ? hit.url : ""
@@ -1645,7 +1624,7 @@ FocusScope {
 
                 // Language selector chip on code panels.
                 Rectangle {
-                    visible: leafRoot.isCodePanel && !leafRoot.hasEqblock
+                    visible: leafRoot.isCode
                     opacity: leafHover.hovered || blockEditor.activeFocus || view.langMenu.visible ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: 120 } }
                     anchors.top: parent.top
