@@ -10,8 +10,6 @@
 var m = {
     lastEditSeq: {},
     tookRev: {},
-    tookAt: {},
-    grew: {},           // what the last changes from the hub found in each block: [{ was, at }]
     imagePending: {},
     imageCache: {},
     originals: {},

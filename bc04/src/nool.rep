@@ -80,6 +80,7 @@ class Nool
     SLOT(QVariant open_block(QVariantMap args))
     SLOT(QVariant split_block(QVariantMap args))
     SLOT(QVariant join_block(QVariantMap args))
+    SLOT(QVariant follow_caret(QVariantMap args))
     SLOT(QVariant delete_block(QVariantMap args))
     SLOT(QVariant delete_blocks(QVariantMap args))
     SLOT(QVariant set_block_kinds(QVariantMap args))

@@ -108,6 +108,7 @@ Item {
         property string pageTitle: "Home"
         property string statusMessage: "Online"
         property bool offline: false
+        property bool readOnly: false
         property var comments: []
         property var presence: []
         property var titleConflict: []
@@ -140,6 +141,19 @@ Item {
                 top.docs[a.into] = top.docs[a.into].concat(top.docs[a.object])
                 top.order = top.order.filter(function(n) { return top.oid(n) !== a.object })
                 top.applied[a.into] = a.seq; top.done(a); top.layout(); top.order.forEach(top.push)
+            })
+        }
+        // Which element is which is all the hub goes by, here as there.
+        function follow_caret(a) {
+            return rec("follow_caret", a, function() {
+                var seen = (top.versions[top.base(a)] || { els: [] }).els, on = function(e) {
+                    for (var o in top.docs) if (top.docs[o].indexOf(e) >= 0) return { object: o, caret: top.docs[o].indexOf(e) }
+                }
+                for (var i = a.caret - 1; i >= 0; i--) {
+                    var to = on(seen[i])
+                    if (to) return to.object === a.object ? {} : { object: to.object, caret: to.caret + 1 }
+                }
+                return top.order.some(function(n) { return top.oid(n) === a.object }) || !seen[a.caret] ? {} : on(seen[a.caret]) || {}
             })
         }
         function open_block(a) { return rec("open_block", a) }
@@ -253,72 +267,108 @@ Item {
             if (textFirst) { top.push(into); wait(30); top.layout() } else { top.layout(); wait(30); top.push(into) }
             wait(50)
         }
-        function test_the_caret_goes_with_text_a_peer_splits_off_data() { return [{ tag: "text first", first: true }, { tag: "blocks first", first: false }] }
+        function test_the_caret_goes_with_text_a_peer_splits_off_data() {
+            return [{ tag: "text first", first: true, lat: 40 }, { tag: "blocks first", first: false, lat: 40 },
+                    { tag: "the answer before the block", first: true, lat: 5 }]
+        }
         function test_the_caret_goes_with_text_a_peer_splits_off(d) {
             start({ 1: "one two", 2: "two more" }, 1, 7)
             typeStr("X"); settle()
-            split(1, 4, 3, d.first)
+            top.lat = d.lat
+            split(1, 4, 3, d.first); settle()
             typeStr("YZ"); settle()
             compare([top.text(1), top.text(3), top.text(2)], ["one ", "twoXYZ", "two more"])
             compare(top.editor(3).cursorPosition, 6)
         }
-        // While one types on, what a peer does is only seen at the next rest. The hub has put what
-        // was typed since where the text was; it goes along.
-        function test_typing_goes_with_text_a_peer_splits_off_data() { return [{ tag: "text first", first: true }, { tag: "blocks first", first: false }] }
-        function test_typing_goes_with_text_a_peer_splits_off(d) {
-            var e = start({ 1: "one two", 2: "two more" }, 1, 7)
+        // While one types on, what a peer does is only seen at the next rest. What was typed since
+        // is where the text was, and the caret stays with it: nobody's letters are moved.
+        function test_the_caret_stays_with_what_was_typed_since_a_split() {
+            start({ 1: "one two", 2: "two more" }, 1, 7)
             top.hold = true
+            var two = top.docs[top.oid(1)].slice(4)
             typeStr("XYZ"); settle()
-            top.docs[top.oid(1)] = top.els("one XYZ"); top.docs[top.oid(3)] = top.els("two"); top.order = [1, 3, 2]
-            top.hold = false
-            if (d.first) { top.push(1); wait(30); top.layout(); top.push(3) } else { top.layout(); wait(30); top.push(3); top.push(1) }
-            wait(50); typeStr("W"); settle()
-            compare([top.leaf(1).plainText(), top.leaf(3).plainText(), top.leaf(2).plainText()], ["one ", "twoXYZW", "two more"])
-            compare([top.text(1), top.text(3), top.text(2)], ["one ", "twoXYZW", "two more"])
+            top.docs[top.oid(1)] = top.docs[top.oid(1)].filter(function(e) { return two.indexOf(e) < 0 }); top.docs[top.oid(3)] = two
+            top.order = [1, 3, 2]; top.hold = false; top.layout(); top.push(3); top.push(1); settle()
+            typeStr("W"); settle()
+            compare([top.text(1), top.text(3), top.text(2)], ["one XYZW", "two", "two more"])
+            compare([1, 3, 2].map(function(n) { return top.leaf(n).plainText() }), ["one XYZW", "two", "two more"])
         }
-        function test_typing_goes_with_text_a_peer_joins_data() { return [{ tag: "text first", first: true }, { tag: "above first", first: false }] }
-        function test_typing_goes_with_text_a_peer_joins(d) {
+        function test_the_caret_stays_with_what_was_typed_since_a_join() {
             start({ 1: "one ", 2: "two", 3: "three" }, 2, 3)
             top.hold = true
+            var two = top.docs[top.oid(2)].slice()
             typeStr("XYZ"); settle()
-            top.docs[top.oid(1)] = top.els("one two"); top.docs[top.oid(2)] = top.els("XYZ")
-            top.hold = false
-            if (d.first) { top.push(2); wait(30); top.push(1) } else { top.push(1); wait(30); top.push(2) }
-            settle()
-            var m = called("join_block")
-            compare(m.length, 1); compare([m[0].object, m[0].into], [top.oid(2), top.oid(1)])
-            compare([top.leaf(1).plainText(), top.leaf(3).plainText()], ["one twoXYZ", "three"])
+            top.docs[top.oid(1)] = top.docs[top.oid(1)].concat(two)
+            top.docs[top.oid(2)] = top.docs[top.oid(2)].filter(function(e) { return two.indexOf(e) < 0 })
+            top.hold = false; top.push(1); top.push(2); settle()
             typeStr("W"); settle()
-            compare([top.text(1), top.text(3)], ["one twoXYZW", "three"])
+            compare([top.text(1), top.text(2), top.text(3)], ["one two", "XYZW", "three"])
+            compare(called("join_block").length, 0)
         }
-        // Not taken for a join, though the block above ends with the very text.
+        // Not taken for a join, though a peer has just written the very text at the end of the
+        // block above.
         function test_the_caret_stays_when_a_peer_deletes_the_start() {
-            start({ 1: "one two", 2: "two more" }, 2, 8)
-            wait(1600); top.push(2); wait(50)  // the page has been there a while
-            top.peer(2, 0, 3, ""); wait(50)
+            start({ 1: "one ", 2: "two more" }, 2, 8)
+            top.peer(1, 4, 0, "two"); top.peer(2, 0, 3, ""); settle()
+            compare(top.calls.filter(function(c) { return c[0] !== "follow_caret" }).length, 0)
             typeStr("X"); settle()
             compare([top.text(1), top.text(2)], ["one two", " moreX"])
         }
         function test_the_caret_stays_with_the_half_it_is_in() {
             start({ 1: "one two" }, 1, 2)
-            split(1, 4, 3, true)
+            split(1, 4, 3, true); settle()
             typeStr("X"); settle()
             compare([top.text(1), top.text(3)], ["onXe ", "two"])
         }
-        // Not taken for a split, though the next block begins with the very text.
+        // Not taken for a split, though a new block below begins with the very text.
         function test_the_caret_stays_when_a_peer_deletes_the_end() {
-            start({ 1: "one two", 2: "two more" }, 1, 7)
-            wait(1600)
-            top.peer(1, 4, 3, ""); wait(50)
+            start({ 1: "one two" }, 1, 7)
+            top.docs[top.oid(3)] = top.els("two"); top.order = [1, 3]; top.layout(); top.push(3)
+            top.peer(1, 4, 3, ""); settle()
             typeStr("X"); settle()
-            compare([top.text(1), top.text(2)], ["one X", "two more"])
+            compare([top.text(1), top.text(3)], ["one X", "two"])
         }
-        function test_the_caret_goes_with_text_a_peer_joins_data() { return [{ tag: "text first", first: true }, { tag: "blocks first", first: false }] }
+        function test_the_caret_goes_with_text_a_peer_joins_data() {
+            return [{ tag: "text first", first: true, caret: 2 }, { tag: "blocks first", first: false, caret: 2 },
+                    { tag: "at its start", first: true, caret: 0 }]
+        }
         function test_the_caret_goes_with_text_a_peer_joins(d) {
+            start({ 1: "one ", 2: "two", 3: "three" }, 2, d.caret)
+            join(2, 1, d.first); settle()
+            compare(top.calls.filter(function(c) { return c[0] !== "follow_caret" }).length, 0)
+            typeStr("X"); settle()
+            compare([top.text(1), top.text(3)], [d.caret ? "one twXo" : "one Xtwo", "three"])
+        }
+        // Emptied and gone in two steps, as a peer's join is.
+        function test_a_caret_in_an_emptied_block_goes_when_the_block_does() {
             start({ 1: "one ", 2: "two", 3: "three" }, 2, 2)
-            join(2, 1, d.first)
+            top.docs[top.oid(1)] = top.docs[top.oid(1)].concat(top.docs[top.oid(2)]); top.docs[top.oid(2)] = []
+            top.hold = true; top.layout(); top.hold = false
+            top.push(2); wait(5); top.order = [1, 3]; top.layout(); wait(5); top.push(1); settle()
             typeStr("X"); settle()
             compare([top.text(1), top.text(3)], ["one twXo", "three"])
+        }
+        // Whoever goes elsewhere, or types on, before the answer comes stays where they are.
+        function test_the_caret_is_left_alone_once_it_is_moved_data() { return [{ tag: "moved", key: Qt.Key_Left }, { tag: "typed", key: Qt.Key_X }] }
+        function test_the_caret_is_left_alone_once_it_is_moved(d) {
+            var e = start({ 1: "one two" }, 1, 7)
+            top.lat = 150
+            split(1, 4, 3, true)
+            compare(called("follow_caret").length, 1)
+            keyClick(d.key); settle(); settle()
+            verify(e.activeFocus)
+            compare([top.text(1), top.text(3)], [d.key === Qt.Key_X ? "one x" : "one ", "two"])
+        }
+        // One who may only read has a caret too, and changes nothing.
+        function test_a_readers_caret_goes_along() {
+            backend.readOnly = true
+            start({ 1: "one ", 2: "two" }, 2, 2)
+            join(2, 1, true); settle()
+            var e = top.editor(1), at = [e.activeFocus, e.cursorPosition]
+            backend.readOnly = false
+            compare(top.calls.filter(function(c) { return c[0] !== "follow_caret" }).length, 0)
+            compare(top.text(1), "one two")
+            compare(at, [true, 6])
         }
         // Walking up into a block left a caret "still to come": the next peer
         // edit threw the caret to the end.

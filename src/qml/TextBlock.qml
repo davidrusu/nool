@@ -761,7 +761,7 @@ FocusScope {
         var a = KbText.shift(ch, blockEditor.selectionStart)
         var b = KbText.shift(ch, blockEditor.selectionEnd)
         var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
-        var was = blockEditor.cursorPosition, since = Maps.m.tookAt[object] || 0, c = KbText.shift(ch, was)
+        var was = blockEditor.cursorPosition, base = Maps.m.tookRev[object] || 0, c = KbText.shift(ch, was)
         mark = mark < 0 ? -1 : KbText.shift(ch, mark)
         view.picked.shift(object, ch)
         if (view.slashMenu.visible && view.slashMenu.target === leafRoot)
@@ -780,8 +780,11 @@ FocusScope {
         else
             blockEditor.cursorPosition = Math.max(0, Math.min(c, blockEditor.length))
         applyingRemote = false
-        if (blockEditor.activeFocus && a === b && t.length < old.length && view.undoing === 0 && !(auth && auth.forced))
-            view.textLeft(object, old, t, was, since)
+        // The text before the caret went: a peer deleted it, or took it to another block.
+        if (blockEditor.activeFocus && a === b && ch.removed > 0 && ch.pos <= was && view.undoing === 0 && !(auth && auth.forced)) {
+            view.stray(object, base, was)
+            view.strayedTo()
+        }
     }
 
     // drop-edge indicator lines (driven by view.hoverDrop)

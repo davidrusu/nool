@@ -157,6 +157,7 @@ fn main() {
     let (_, base2) = until(2, &object, |t| t == want);
     edit(2, Some(base2), 24, 0, "ish");
     until(1, &object, |t| t == "Look: the quick dk brownish fox.");
+    let (_, shown) = until(2, &object, |t| t == "Look: the quick dk brownish fox.");
     let made = "1c7ad3c30818e73da36ab0e125fbb26225b98918ca6a7cc8651077ec17fe9ec0";
     let gesture = |method: &str, seq: u64, more: &[(&str, Value)]| {
         let mut f = vec![("seq", Value::Uint(seq))];
@@ -183,6 +184,13 @@ fn main() {
         assert!(Instant::now() < deadline, "{read:?}");
         std::thread::sleep(Duration::from_millis(100));
     }
+    // The caret of 2, whose view still showed the one block, was after "brown".
+    let follow = |base: u64, block: &str, caret: u64| {
+        let to = call(host(2), "follow_caret", &[("object", Value::text(block)), ("base", Value::Uint(base)), ("caret", Value::Uint(caret))]);
+        (get(&to, "object").and_then(text), get(&to, "caret").cloned())
+    };
+    assert_eq!(follow(shown, &object, 24), (Some(made.to_string()), Some(Value::Uint(7))));
+    assert_eq!(follow(shown, &object, 10), (None, None));
     let (_, base) = until(1, &object, |_| true);
     let (_, base2) = until(1, made, |_| true);
     let state = call(host(1), "get_view_state", &[]);
@@ -192,8 +200,9 @@ fn main() {
     for who in 1..=2 {
         until(who, &object, |t| t == "Look: the quick dkA brownish fox.");
     }
+    assert_eq!(follow(shown, &object, 24), (Some(object.clone()), Some(Value::Uint(25))));
     let want = "Look: the quick dkA brownish fox.";
-    println!("a split, typing in the new block, and a join: ok");
+    println!("a split, typing in the new block, and a join, with the other's caret: ok");
 
     // A long text goes in and out in one edit each, and the peer keeps what it wrote meanwhile.
     let long = "All work and no play makes a dull test. ".repeat(1500);

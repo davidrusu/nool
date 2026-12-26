@@ -1115,6 +1115,28 @@ public:
         });
     }
 
+    Result<ui::Follow_caret_response> follow_caret(Invocation&, const ui::Follow_caret_request& r) override {
+        return answer<ui::Follow_caret_response>([&](Err& e, auto& out) {
+            if (!need_page(e)) return false;
+            auto block = id_arg(r.object, e);
+            auto c = hub_locked(e);
+            if (!block || !c) return false;
+            hw::Kb_follow_request q;
+            q.space = space_;
+            q.page = *page_;
+            q.block = *block;
+            q.base = *base_of(r.object, r.base);
+            q.caret = r.caret;
+            auto ok = ok_of(c->kb_follow(q), e);
+            if (!ok) return false;
+            if (ok->focus) {
+                out.object = hex(ok->focus->block);
+                out.caret = ok->focus->caret;
+            }
+            return true;
+        });
+    }
+
     Result<ui::Delete_block_response> delete_block(Invocation&, const ui::Delete_block_request& r) override {
         return shown_gesture<ui::Delete_block_response>(r.seq, {r.object}, [&](HubClient& c, Err& e) {
             auto block = id_arg(r.object, e);

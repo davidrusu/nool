@@ -40,6 +40,7 @@
     QVariant open_block(QVariantMap args) override;
     QVariant split_block(QVariantMap args) override;
     QVariant join_block(QVariantMap args) override;
+    QVariant follow_caret(QVariantMap args) override;
     QVariant delete_block(QVariantMap args) override;
     QVariant delete_blocks(QVariantMap args) override;
     QVariant set_block_kinds(QVariantMap args) override;
