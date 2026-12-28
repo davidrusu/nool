@@ -23,6 +23,8 @@ QtObject {
         var page = heading || view.currentPage
         return page === "" ? null : { page: page, down: down >= 0 ? down : view.docScroll.contentItem.contentY }
     }
+    // For another side to begin there.
+    function whereabouts() { return Object.assign({ page: view.currentPage }, here()) }
     function same(a, b) {
         if (!a || !b || !a.page !== !b.page) return false
         if (a.page) return a.page === b.page && Math.abs(a.down - b.down) < 40
@@ -52,11 +54,13 @@ QtObject {
     }
     function show(to) {
         if (to.look) { view.lookAgain(to.look); return }
+        if (to.found) { view.showFound(to.found, to.onCanvas); return }
         view.readPage(to.page)
         heading = to.page === view.currentPage ? "" : to.page
         giveUp.restart()
-        down = to.down
+        down = to.down === undefined ? -1 : to.down
         reach()
+        if (to.block) seek(to.block)
     }
     function seek(obj) {
         block = obj

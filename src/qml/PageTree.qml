@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "Maps.js" as Maps
 
 // The pages of the space as a tree.
 Rectangle {
@@ -166,16 +165,16 @@ Rectangle {
                 // QV4::Object::insertMember) when many pages changed at once.
                 function register() {
                     if (!view || !pageObj) return // gone again before its turn came
-                    Maps.m.pageRowRegistry.set(pageObj, pageRow)
-                    if (!Maps.m.knownPages[pageObj]) {
-                        Maps.m.knownPages[pageObj] = true
+                    view.maps.pageRowRegistry.set(pageObj, pageRow)
+                    if (!view.maps.knownPages[pageObj]) {
+                        view.maps.knownPages[pageObj] = true
                         if (Date.now() - view.joinedAt > 3000) knot.ping()
                     }
                 }
                 Component.onCompleted: Qt.callLater(register)
                 Component.onDestruction: {
-                    if (Maps.m.pageRowRegistry.get(pageObj) === pageRow)
-                        Maps.m.pageRowRegistry.delete(pageObj)
+                    if (view.maps.pageRowRegistry.get(pageObj) === pageRow)
+                        view.maps.pageRowRegistry.delete(pageObj)
                 }
 
                 MouseArea {
@@ -221,9 +220,10 @@ Rectangle {
                         view.pageDragObj = ""
                         view.hoverDrop = null
                     }
-                    onClicked: {
-                        if (!wasDrag && view.session.ready)
-                            view.hub.openPage(pageRow.pageObj)
+                    onClicked: function(mouse) {
+                        if (wasDrag || !view.session.ready) return
+                        if (mouse.modifiers & Qt.ShiftModifier) view.whole.onOther({ page: pageRow.pageObj })
+                        else view.hub.openPage(pageRow.pageObj)
                     }
                 }
 

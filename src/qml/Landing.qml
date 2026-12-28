@@ -8,7 +8,6 @@ Item {
     property var view
     Layout.fillWidth: true
     Layout.fillHeight: true
-    visible: view.joinedSpace === ""
 
     readonly property var recentSpaces:
         (view.session.backend && view.session.backend.recentSpaces) || []
@@ -29,7 +28,7 @@ Item {
     readonly property bool spaceValid: /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,46}$/.test(spaceText)
     function join(space, by) {
         if (!view.session.ready) return
-        view.justJoined = true
+        view.whole.justJoined = true
         view.hub.joinSpace(space, by || {})
     }
     function go() {
@@ -112,12 +111,12 @@ Item {
                 view: landingPage.view
                 id: handleField
                 width: parent.width
-                text: view.handle
+                text: view.whole.handle
                 leftPadding: 38
                 rightPadding: 40
-                Parts.PeerDot { view: landingPage.view; name: view.handle || "?"; size: 20; border.width: 0
+                Parts.PeerDot { view: landingPage.view; name: view.whole.handle || "?"; size: 20; border.width: 0
                           x: 10; anchors.verticalCenter: parent.verticalCenter }
-                onTextEdited: view.handle = text.trim()
+                onTextEdited: view.whole.handle = text.trim()
                 onAccepted: if (joinButton.enabled) joinButton.clicked()
                 transform: Translate { id: handleShift }
                 // Roll a new name: the die spins, the old name slips up
@@ -144,7 +143,7 @@ Item {
                         NumberAnimation { target: handleField; property: "opacity"; to: 0.2; duration: 90 }
                         NumberAnimation { target: handleShift; property: "y"; to: -6; duration: 90 }
                     }
-                    ScriptAction { script: view.handle = view.rollHandle() }
+                    ScriptAction { script: view.whole.handle = view.whole.rollHandle() }
                     PropertyAction { target: handleShift; property: "y"; value: 6 }
                     ParallelAnimation {
                         NumberAnimation { target: handleField; property: "opacity"; to: 1; duration: 140 }

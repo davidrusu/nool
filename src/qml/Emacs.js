@@ -27,17 +27,21 @@ META[Qt.Key_BraceLeft] = "blockUp"; META[Qt.Key_BraceRight] = "blockDown"
 META[Qt.Key_M] = "indentStart"; META[Qt.Key_D] = "killWord"; META[Qt.Key_Backspace] = "killWordBack"
 META[Qt.Key_W] = "copyRegion"; META[Qt.Key_Y] = "yankPop"; META[Qt.Key_Semicolon] = "comment"
 META[Qt.Key_U] = "upper"; META[Qt.Key_L] = "lower"; META[Qt.Key_C] = "capital"
-META[Qt.Key_Underscore] = "redo"
+META[Qt.Key_Underscore] = "redo"; META[Qt.Key_Dollar] = "spell"
 // Some layouts report the unshifted key with Shift held.
 var SHIFTED = {}
 SHIFTED[Qt.Key_Comma] = Qt.Key_Less; SHIFTED[Qt.Key_Period] = Qt.Key_Greater
 SHIFTED[Qt.Key_BracketLeft] = Qt.Key_BraceLeft; SHIFTED[Qt.Key_BracketRight] = Qt.Key_BraceRight
-SHIFTED[Qt.Key_Minus] = Qt.Key_Underscore; SHIFTED[Qt.Key_Slash] = Qt.Key_Question
+SHIFTED[Qt.Key_4] = Qt.Key_Dollar; SHIFTED[Qt.Key_Minus] = Qt.Key_Underscore; SHIFTED[Qt.Key_Slash] = Qt.Key_Question
 
 // Option with a letter, should it come as the sign it types on a US layout.
 var SIGNS = { 0x192: Qt.Key_F, 0x222B: Qt.Key_B, 0x2202: Qt.Key_D, 0x2211: Qt.Key_W, 0xA5: Qt.Key_Y, 0x221A: Qt.Key_V,
               0xB5: Qt.Key_M, 0x39C: Qt.Key_M, 0xC7: Qt.Key_C, 0xE7: Qt.Key_C, 0xAC: Qt.Key_L, 0x2026: Qt.Key_Semicolon,
-              0xAF: Qt.Key_Less, 0x2D8: Qt.Key_Greater }
+              0x203A: Qt.Key_Dollar, 0xAF: Qt.Key_Less, 0x2D8: Qt.Key_Greater }
+
+// Of the window's sides, as Emacs has them of its own.
+var SIDES = {}
+SIDES[Qt.Key_2] = SIDES[Qt.Key_3] = "twoSides"; SIDES[Qt.Key_O] = "otherSide"; SIDES[Qt.Key_0] = "closeSide"; SIDES[Qt.Key_1] = "closeOther"
 
 // The command `key` with `modifiers` asks for, "" for none. After "prefix" (C-x) it is that of the second key.
 function command(key, modifiers, prefixed) {
@@ -45,7 +49,7 @@ function command(key, modifiers, prefixed) {
     if (modifiers & Qt.ControlModifier) return ""  // Cmd: Nool's own
     if (prefixed)
         return key === Qt.Key_X && ctrl ? "exchange" : key === Qt.Key_H && !alt ? "markBlock"
-             : key === Qt.Key_U && !alt ? "undo" : "cancel"
+             : key === Qt.Key_U && !alt ? "undo" : !alt && SIDES[key] || "cancel"
     if ((modifiers & Qt.ShiftModifier) && SHIFTED[key] !== undefined) key = SHIFTED[key]
     if (alt && SIGNS[key] !== undefined) key = SIGNS[key]
     if (ctrl && alt) return key === Qt.Key_F ? "bracketRight" : key === Qt.Key_B ? "bracketLeft" : ""

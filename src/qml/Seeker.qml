@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import "Emacs.js" as Emacs
-import "Maps.js" as Maps
 import "Markup.js" as Markup
 
 // Finds words in the open page. Each key looks on from where it began, and all there are of them
@@ -26,10 +25,10 @@ Rectangle {
     width: 270; height: 34; radius: 9
     color: view.th.bg; border.color: view.th.border
 
-    function leaf(i) { var n = view.flatLeaves[i]; return n ? Maps.m.leafRegistry[n.obj] || null : null }
+    function leaf(i) { var n = view.flatLeaves[i]; return n ? view.maps.leafRegistry[n.obj] || null : null }
     function read() {
         texts = view.flatLeaves.map(function(n) {
-            var l = Maps.m.leafRegistry[n.obj], au = Maps.m.blockAuthority[n.obj]
+            var l = view.maps.leafRegistry[n.obj], au = view.maps.blockAuthority[n.obj]
             var t = l && l.seeded ? l.plainText() : au ? au.text : n.text || ""
             var typeset = l ? l.typeset && (!l.opened || l === lit) : view.typst.document && !view.typst.code
             var source = { text: t, at: null }

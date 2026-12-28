@@ -26,7 +26,7 @@ mod ffi;
 mod original;
 
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -68,7 +68,8 @@ type DispatchFn = unsafe extern "C" fn(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Who {
     Hub,
-    Backend,
+    /// The session of one side of the window, 0 or 1.
+    Side(usize),
 }
 
 /// What a route reaches.
@@ -177,8 +178,8 @@ pub(crate) fn describe(f: &Failure) -> String {
 enum Event {
     /// Published by the hub, or emulated for delivery: to the routes onto `from`.
     Module { from: Target, name: String, data: Vec<u8> },
-    /// Published by the backend: to the view.
-    View { name: CString, data: Vec<u8> },
+    /// Published by the backend of a side: to its view.
+    View { side: usize, name: CString, data: Vec<u8> },
     Stop,
 }
 
@@ -194,7 +195,11 @@ struct Sub {
 pub(crate) struct Inner {
     hooks: Hooks,
     hub: OnceLock<Module>,
-    backend: OnceLock<Module>,
+    sides: [OnceLock<Module>; 2],
+    /// The second side's, which is loaded when there is one.
+    backend_lib: PathBuf,
+    ui_state: PathBuf,
+    opening: Mutex<()>,
     subs: Mutex<Vec<Sub>>,
     next_id: AtomicU64,
     events: Mutex<Option<Sender<Event>>>,
@@ -228,7 +233,10 @@ impl Host {
         let inner = Arc::new(Inner {
             hooks,
             hub: OnceLock::new(),
-            backend: OnceLock::new(),
+            sides: Default::default(),
+            backend_lib: backend_lib.into(),
+            ui_state: state_dir.join("ui"),
+            opening: Mutex::new(()),
             subs: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             events: Mutex::new(Some(tx)),
@@ -243,13 +251,13 @@ impl Host {
                 .spawn(move || pump(&inner, rx))
                 .map_err(|e| format!("spawn the event thread: {e}"))?
         };
-        let mut host = Host { inner, pump: Some(pump) };
+        let host = Host { inner, pump: Some(pump) };
         host.load(Who::Hub, hub_lib, &state_dir.join("hub"))?;
-        host.load(Who::Backend, backend_lib, &state_dir.join("ui"))?;
+        host.load(Who::Side(0), backend_lib, &host.inner.ui_state)?;
         Ok(host)
     }
 
-    fn load(&mut self, who: Who, lib: &Path, state: &Path) -> Result<(), String> {
+    fn load(&self, who: Who, lib: &Path, state: &Path) -> Result<(), String> {
         std::fs::create_dir_all(state).map_err(|e| format!("create {}: {e}", state.display()))?;
         let binding = Box::new(Binding {
             rc: LogosRuntimeControlBinding { vtable: &RC_VTABLE, state: std::ptr::null_mut() },
@@ -282,7 +290,7 @@ impl Host {
         };
         let (name, slot) = match who {
             Who::Hub => ("nool_module", &self.inner.hub),
-            Who::Backend => ("nool_backend", &self.inner.backend),
+            Who::Side(n) => ("nool_backend", &self.inner.sides[n]),
         };
         // SAFETY: `input` and what it points to are valid; bindings outlive the module.
         let module = unsafe { Module::load(lib, name, &input) }?;
@@ -294,10 +302,22 @@ impl Host {
 
     /// A view call: one of the backend's methods, by bare name, with its request's CBOR.
     pub fn call(&self, method: &str, params: &[u8]) -> Result<Vec<u8>, Failure> {
+        self.call_side(0, method, params)
+    }
+
+    /// The same on a side: the second has a session of its own, from its first call on.
+    pub fn call_side(&self, side: usize, method: &str, params: &[u8]) -> Result<Vec<u8>, Failure> {
         if self.inner.stopping.load(Ordering::Acquire) {
             return Err(Failure::new(ErrorCode::NotReady, "nool is stopping"));
         }
-        match self.inner.backend.get() {
+        let slot = self.inner.sides.get(side).ok_or_else(|| Failure::new(ErrorCode::InvalidParams, "no such side"))?;
+        if slot.get().is_none() && side > 0 {
+            let _one = self.inner.opening.lock().unwrap_or_else(|p| p.into_inner());
+            if slot.get().is_none() {
+                self.load(Who::Side(side), &self.inner.backend_lib, &self.inner.ui_state).map_err(Failure::module)?;
+            }
+        }
+        match slot.get() {
             Some(b) => b.call(method, params),
             None => Err(Failure::new(ErrorCode::NotReady, "the backend is not loaded")),
         }
@@ -326,9 +346,9 @@ impl Host {
         }
         // The shim refuses delivery calls once it is stopping, so the starter ends promptly.
         self.inner.delivery.join_starter();
-        if let Some(b) = self.inner.backend.get() {
-            b.destroy();
-        }
+        // One that is being opened is open by then.
+        drop(self.inner.opening.lock());
+        self.inner.sides.iter().filter_map(OnceLock::get).for_each(Module::destroy);
         if let Some(h) = self.inner.hub.get() {
             h.destroy();
         }
@@ -383,7 +403,7 @@ fn pump(inner: &Inner, rx: Receiver<Event>) {
     while let Ok(ev) = rx.recv() {
         match ev {
             Event::Stop => break,
-            Event::View { name, data } => inner.hooks.view_event(&name, &data),
+            Event::View { side, name, data } => inner.hooks.view_event(side, &name, &data),
             Event::Module { from, name, data } => {
                 let targets: Vec<(LogosEventHandler, usize)> = inner
                     .lock_subs()
@@ -429,7 +449,7 @@ unsafe extern "C" fn publish_cb(
     // SAFETY: the host outlives its modules.
     let inner = unsafe { &*b.inner };
     match b.who {
-        Who::Backend => inner.send(Event::View { name: name.to_owned(), data }),
+        Who::Side(side) => inner.send(Event::View { side, name: name.to_owned(), data }),
         Who::Hub => inner.send(Event::Module {
             from: Target::Hub,
             name: name.to_string_lossy().into_owned(),
@@ -502,7 +522,7 @@ fn record(target: Target, consumer: Who, route_id: &str) -> rc::RouteRecord {
     };
     let consumer = match consumer {
         Who::Hub => "nool_module",
-        Who::Backend => "nool_backend",
+        Who::Side(_) => "nool_backend",
     };
     rc::RouteRecord {
         access: rc::RouteAccess { methods: None, publish_events: None, subscribe_events: None },
@@ -543,7 +563,7 @@ fn target_of(route_id: &str) -> Option<Target> {
 /// What each consumer's routes reach: the backend reaches the hub, the hub reaches delivery.
 fn target_for(who: Who) -> Target {
     match who {
-        Who::Backend => Target::Hub,
+        Who::Side(_) => Target::Hub,
         Who::Hub => Target::Delivery,
     }
 }

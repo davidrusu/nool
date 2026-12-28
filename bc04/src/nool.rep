@@ -24,6 +24,7 @@ class Nool
     PROP(QVariant review READONLY)
     PROP(QVariant shownVersion READONLY)
     PROP(QVariant trashed READONLY)
+    PROP(QVariant formatting READONLY)
     // The hub link is up and the view may call (logos-core-nim's isViewModuleReady).
     PROP(bool hostReady=false READONLY)
     // The page list as rows: 0.4.x's model replica drops rows that land while it starts.
@@ -122,6 +123,8 @@ class Nool
     SLOT(QVariant insert_block_after(QVariantMap args))
     SLOT(QVariant paste_markdown(QVariantMap args))
     SLOT(QVariant as_typst(QVariantMap args))
+    SLOT(QVariant misspelt(QVariantMap args))
+    SLOT(QVariant spelling(QVariantMap args))
     SLOT(QVariant look(QVariantMap args))
     SLOT(QVariant announce_presence(QVariantMap args))
     SLOT(QVariant set_handle(QVariantMap args))
@@ -131,4 +134,8 @@ class Nool
     // The sharp version of a picture whose original is in storage: { state: none | fetching |
     // ready, ?data_url }.
     SLOT(QVariant request_original(QVariantMap args))
+    // The other half of a window in two has a session of its own. What is above, there: { method,
+    // args }, and "open" for how it stands, { state, rows }; and what it says, { name, payload }.
+    SLOT(QVariant ask_beside(QVariantMap call))
+    SIGNAL(besideSaid(QVariantMap event))
 }

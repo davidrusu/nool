@@ -1,6 +1,5 @@
 import QtQuick
 import QtTest
-import "../src/qml/Maps.js" as Maps
 import "../src/qml/Blocks.js" as Blocks
 import "../src/qml/KbText.js" as KbText
 // The real view against a mock hub that really edits: blocks of text, with
@@ -291,17 +290,18 @@ Item {
             })
         }
     }
-    Loader { id: view; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    Loader { id: win; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    QtObject { id: view; readonly property var item: win.item ? win.item.side : null }
     function findBy(it, pred) {
         if (!it) return null
         if (pred(it)) return it
         for (var i = 0; i < it.children.length; i++) { var r = findBy(it.children[i], pred); if (r) return r }
         return null
     }
-    function editor(n) { var l = Maps.m.leafRegistry[oid(n)]; return l ? findBy(l, function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) : null }
-    function title() { return findBy(view.item, function(it) { return it.backendTitle !== undefined }) }
+    function editor(n) { var l = view.item.maps.leafRegistry[oid(n)]; return l ? findBy(l, function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) : null }
+    function title() { return findBy(win.item, function(it) { return it.backendTitle !== undefined }) }
     function focused() {
-        for (var o in Maps.m.leafRegistry) { var e = editor(num(o)); if (e && e.activeFocus) return { n: num(o), caret: e.cursorPosition } }
+        for (var o in view.item.maps.leafRegistry) { var e = editor(num(o)); if (e && e.activeFocus) return { n: num(o), caret: e.cursorPosition } }
         return null
     }
 
@@ -321,7 +321,7 @@ Item {
             top.calls = []
         }
         // The blocks as the page shows them, top to bottom.
-        function shown() { return view.item.flatLeaves.map(function(l) { return Maps.m.leafRegistry[l.obj].plainText() }) }
+        function shown() { return view.item.flatLeaves.map(function(l) { return view.item.maps.leafRegistry[l.obj].plainText() }) }
         function typeStr(s) { for (var i = 0; i < s.length; i++) keyClick(s[i]) }
 
         function test_open_block_then_type_fast() {
@@ -406,7 +406,7 @@ Item {
             compare(top.texts()[1], "fn f() {\n        a\n}")
             keyClick(Qt.Key_Backtab, Qt.ShiftModifier); alt(Qt.Key_Semicolon); settle()
             compare(top.texts()[1], "fn f() {\n    // a\n}")
-            compare(Maps.m.leafRegistry[top.oid("2")].plainText(), top.texts()[1])
+            compare(view.item.maps.leafRegistry[top.oid("2")].plainText(), top.texts()[1])
         }
         function test_code_undoes() {
             code("ab")
@@ -457,7 +457,7 @@ Item {
             compare(shown(), ["oneyz", "two"]); compare(shown(), top.texts()); where(1, 5)
         }
         // ── a selection across blocks ──
-        function sel() { return findChild(view.item, "pageKeys").parent }
+        function sel() { return findChild(win.item, "pageKeys").parent }
         function covers() {
             return sel().parts().map(function(p) { return top.num(p.obj) + ":" + p.from + "-" + p.to }).join(" ")
         }
@@ -547,7 +547,7 @@ Item {
             var c = covers(); verify(/^1:0-7 2:0-7 3:0-[2-6]$/.test(c), c)
             mouseRelease(top, q.x, q.y); wait(50); compare(covers(), c)
             compare(top.editor("2").selectedText, "two two")
-            verify(findChild(view.item, "pageSelBar").visible)
+            verify(findChild(win.item, "pageSelBar").visible)
             mouseClick(top, p.x, p.y); wait(50); verify(!sel().active); compare(top.editor("2").selectedText, ""); compare(top.focused().n, "1")
             mouseClick(top, q.x, q.y, Qt.LeftButton, Qt.ShiftModifier); wait(50); verify(/^1:0-7 2:0-7 3:0-/.test(covers()), covers())
         }
@@ -574,10 +574,10 @@ Item {
         }
         function test_search_in_the_page() {
             startAt(["one two", "Two", "x"], "1", 0)
-            var bar = findChild(view.item, "seeker"), f = findChild(view.item, "seekField")
+            var bar = findChild(win.item, "seeker"), f = findChild(win.item, "seekField")
             ctl(Qt.Key_S); verify(bar.visible && f.activeFocus)
             typeStr("two"); compare(bar.at.i, 0); compare(bar.at.pos, 4)
-            compare(Maps.m.leafRegistry[top.oid("1")].matchRects.length, 1)
+            compare(view.item.maps.leafRegistry[top.oid("1")].matchRects.length, 1)
             ctl(Qt.Key_S); compare(bar.at.i, 1); ctl(Qt.Key_S); compare(bar.at.i, 0, "round again")
             ctl(Qt.Key_R); compare(bar.at.i, 1)
             keyClick(Qt.Key_Return); where(2, 0, "backwards, the caret is at the match's start")
@@ -626,7 +626,7 @@ Item {
 
         function test_the_space_dag_opens_from_the_canvas_and_leads_to_pages() {
             top.setDoc(["ab"]); wait(150)
-            var v = view.item, sd = findChild(v, "spaceDagView"), tool = findChild(v, "spaceDagTool")
+            var v = view.item, sd = findChild(v, "spaceDagView"), tool = findChild(win.item, "spaceDagTool")
             verify(!tool.visible)
             v.canvasOpen = true; wait(100)
             verify(tool.visible && !sd.visible)
@@ -914,7 +914,7 @@ Item {
             var many = []
             for (var i = 0; i < 60; i++) many.push("line " + i)
             startAt(many, "1", 0)
-            var f = findChild(view.item, "docScroll").contentItem
+            var f = findChild(win.item, "docScroll").contentItem
             compare(f.contentY, 0)
             for (var k = 0; k < 59; k++) keyClick(Qt.Key_Down)
             compare(top.focused().n, "60")
@@ -927,7 +927,7 @@ Item {
         // diff: text that repeats its surroundings would come back trimmed.
         function test_a_paste_over_itself_sends_all_of_it() {
             startAt(["| A | B | | - | - |"], "1", 0)
-            var ed = top.editor("1"), leaf = Maps.m.leafRegistry[top.oid("1")]
+            var ed = top.editor("1"), leaf = view.item.maps.leafRegistry[top.oid("1")]
             ed.select(0, ed.length)
             leaf.pasteArmed = true
             leaf.pasteAt = { start: 0, end: ed.length, len: ed.length }
@@ -958,11 +958,11 @@ Item {
             typeStr("## Where"); settle()
             compare(top.texts(), ["## Where"])
             compare(top.editor("1").cursorPosition, 8)
-            compare(Maps.m.leafRegistry[top.oid("1")].headingLevel, 2)
+            compare(view.item.maps.leafRegistry[top.oid("1")].headingLevel, 2)
         }
         function test_list_items_nest_with_tab() {
             startAt(["a"], "1", 1)
-            var leaf = Maps.m.leafRegistry[top.oid("1")]
+            var leaf = view.item.maps.leafRegistry[top.oid("1")]
             top.blocks[0].kind = "number:1@4"; top.publish(); settle()
             compare(leaf.listLevel, 1)
             keyClick(Qt.Key_Tab); settle()
@@ -974,7 +974,7 @@ Item {
         function test_another_page_opens_at_its_top() {
             var many = []; for (var i = 0; i < 80; i++) many.push("line " + i)
             startAt(many, "1", 0)
-            var f = findChild(view.item, "docScroll").contentItem
+            var f = findChild(win.item, "docScroll").contentItem
             f.contentY = 600
             var was = backend.currentPage
             backend.currentPage = "another"; wait(50)
@@ -983,7 +983,7 @@ Item {
         }
         function test_cmd_k_finds_a_document_by_its_letters() {
             startAt(["body"], "1", 2)
-            var f = findChild(view.item, "finder"), list = findChild(view.item, "foundList")
+            var f = findChild(win.item, "finder"), list = findChild(win.item, "foundList")
             keyClick(Qt.Key_K, Qt.ControlModifier); wait(150)
             verify(f.opened)
             compare(f.found.length, 3)
@@ -998,7 +998,7 @@ Item {
             startAt(["body"], "1", 2)
             keyClick(Qt.Key_K, Qt.ControlModifier); wait(150)
             typeStr("qqq")
-            compare(findChild(view.item, "finder").found.length, 0)
+            compare(findChild(win.item, "finder").found.length, 0)
             keyClick(Qt.Key_Return); keyClick(Qt.Key_Escape); wait(150)
             typeStr("X"); settle()
             compare(top.texts(), ["boXdy"])
@@ -1007,7 +1007,7 @@ Item {
         function test_a_page_link_is_found_the_same_way() {
             startAt([""], "1", 0)
             typeStr("/page link"); keyClick(Qt.Key_Return); wait(150)
-            verify(findChild(view.item, "finder").opened)
+            verify(findChild(win.item, "finder").opened)
             typeStr("quota"); keyClick(Qt.Key_Return); settle()
             compare(called("insert_page_link").length, 1)
             verify(called("insert_page_link")[0].indexOf('"p3"') > 0)
@@ -1015,7 +1015,7 @@ Item {
         // Return on a selected image opens a paragraph below it.
         function test_return_on_an_image_writes_below_it() {
             top.setDoc(["intro", "\uFFFC"]); top.blocks[1].img = true; top.publish(); top.push(top.blocks[1], 0, true); wait(150)
-            var leaf = Maps.m.leafRegistry[top.oid("2")]
+            var leaf = view.item.maps.leafRegistry[top.oid("2")]
             verify(leaf.isImageBlock)
             // Focus arriving the generic way (the scope's remembered child is the
             // hidden editor) still ends on the image itself.
@@ -1050,7 +1050,7 @@ Item {
             backend.comments = [{ tag: "a".padEnd(64, "0"), thread_obj: "a".padEnd(64, "0"), fragments: [], messages: [{ author: "ana", text: "first" }] }]
             startAt(["text"], "1", 0)
             wait(100)
-            var field = findChild(view.item, "replyField")
+            var field = findChild(win.item, "replyField")
             field.forceActiveFocus()
             typeStr("half a tho")
             backend.comments = backend.comments.concat([{ tag: "b".padEnd(64, "0"), thread_obj: "b".padEnd(64, "0"), fragments: [], messages: [{ author: "bo", text: "peer" }] }])
@@ -1084,7 +1084,7 @@ Item {
             typeStr("- item"); settle()
             compare(top.blocks[0].kind, "bullet")
             compare(top.texts(), ["item"])
-            var leaf = Maps.m.leafRegistry[top.oid("1")]
+            var leaf = view.item.maps.leafRegistry[top.oid("1")]
             compare(leaf.blockKind, "bullet")
             top.blocks[0].kind = ""; top.publish(); wait(100)
             compare(leaf.blockKind, "")  // an absent kind is plain, not stale
@@ -1142,7 +1142,7 @@ Item {
             startAt([""], "1", 0)
             typeStr("/equation"); keyClick(Qt.Key_Return); settle()
             compare(top.texts(), ["a^2 + b^2 = c^2"])
-            var l = Maps.m.leafRegistry[top.oid("1")], e = top.editor("1")
+            var l = view.item.maps.leafRegistry[top.oid("1")], e = top.editor("1")
             compare(e.length, 15, "shown")
             var want = "a^2 + b^2 = c^2"
             ;[0, 7, 1e6].forEach(function(at) {
@@ -1175,7 +1175,7 @@ Item {
         function test_slash_query_with_a_space() {
             startAt([""], 1, 0)
             typeStr("/page link")
-            var m = findChild(view.item, "slashMenu")
+            var m = findChild(win.item, "slashMenu")
             verify(m.visible)
             compare(m.filtered.length, 1)
             compare(m.filtered[0].act, "pagelink")

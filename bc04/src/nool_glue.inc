@@ -80,8 +80,11 @@
     QVariant insert_block_after(QVariantMap args) override;
     QVariant paste_markdown(QVariantMap args) override;
     QVariant as_typst(QVariantMap args) override;
+    QVariant misspelt(QVariantMap args) override;
+    QVariant spelling(QVariantMap args) override;
     QVariant look(QVariantMap args) override;
     QVariant announce_presence(QVariantMap args) override;
     QVariant set_handle(QVariantMap args) override;
     QVariant upload_image(QVariantMap args) override;
     QVariant request_original(QVariantMap args) override;
+    QVariant ask_beside(QVariantMap call) override;

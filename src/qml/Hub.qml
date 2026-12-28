@@ -1,5 +1,4 @@
 import QtQuick
-import "Maps.js" as Maps
 
 // All that is asked of the hub, one after another.
 QtObject {
@@ -74,13 +73,13 @@ QtObject {
         queue = []
         inflight = null
         // A new backend has seen none of our edits, and will report none.
-        Maps.m.lastEditSeq = {}
+        view.maps.lastEditSeq = {}
         view.pageState.takeBack()
     }
     // `args` with the version of the block's text its positions count in:
     // the one the editor last took from the hub (view.took).
     function based(args) {
-        var rev = Maps.m.tookRev[args.object]
+        var rev = view.maps.tookRev[args.object]
         if (rev !== undefined)
             args.base = rev
         return args
@@ -138,7 +137,7 @@ QtObject {
     function applyBlockEdit(object, pos, removed, inserted) {
         if (view.pageReadOnly) { view.sayReadOnly(); return }
         var seq = ++view.editSeq
-        Maps.m.lastEditSeq[object] = seq
+        view.maps.lastEditSeq[object] = seq
         var last = queue.length > 0 ? queue[queue.length - 1] : null
         if (last && last.method === "apply_block_edit" && last.args.object === object) {
             var a = last.args
@@ -194,19 +193,19 @@ QtObject {
     // An artifact's bytes as a displayable URL ("" until they arrive, or
     // when they are not PNG/JPEG: the sandbox decodes only those).
     function requestImage(artifact) {
-        if (Maps.m.imageCache[artifact] || Maps.m.imagePending[artifact])
+        if (view.maps.imageCache[artifact] || view.maps.imagePending[artifact])
             return
-        Maps.m.imagePending[artifact] = true
+        view.maps.imagePending[artifact] = true
         direct("request_image", { artifact: artifact }, function(r) {
-            Maps.m.imagePending[artifact] = undefined
-            if (Maps.m.originals[artifact] === "shown")
+            view.maps.imagePending[artifact] = undefined
+            if (view.maps.originals[artifact] === "shown")
                 return
             var url = view.pictures.take(r && r.data_url)
             if (url === "")
                 return
-            Maps.m.imageCache[artifact] = url
+            view.maps.imageCache[artifact] = url
             view.imageCacheRev++
-        }, function() { Maps.m.imagePending[artifact] = undefined })
+        }, function() { view.maps.imagePending[artifact] = undefined })
     }
 
     // A big picture's artifact is a preview; its original is in storage.
@@ -214,15 +213,15 @@ QtObject {
     // is on its way, "shown" once it has taken the preview's place, "none"
     // for a picture that is all here. Unset again when nobody has it.
     function requestOriginal(artifact) {
-        if (!view.session.bc04 || Maps.m.originals[artifact])
+        if (!view.session.bc04 || view.maps.originals[artifact])
             return
-        Maps.m.originals[artifact] = "asked"
+        view.maps.originals[artifact] = "asked"
         direct("request_original", { artifact: artifact }, function(r) {
             if (r && r.state === "ready")
                 view.showOriginal(artifact, r.data_url)
             else if (r && r.state === "none")
-                Maps.m.originals[artifact] = "none"
-        }, function() { Maps.m.originals[artifact] = undefined })
+                view.maps.originals[artifact] = "none"
+        }, function() { view.maps.originals[artifact] = undefined })
     }
 
     // Image upload: the host's file picker hands back an opaque token

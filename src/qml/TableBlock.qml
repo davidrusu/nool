@@ -161,6 +161,7 @@ Item {
                             // A cell is one line of meaning: Enter commits
                             // instead of breaking the line.
                             Keys.onReturnPressed: function(event) { event.accepted = true; commit() }
+                            Keys.onPressed: function(event) { event.accepted = view.fields.press(cellField, event) }
                             Keys.onEnterPressed: function(event) { event.accepted = true; commit() }
                         }
                     }

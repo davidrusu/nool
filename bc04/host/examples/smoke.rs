@@ -11,7 +11,7 @@ use nool_host::{Hooks, Host};
 
 static HOST: AtomicUsize = AtomicUsize::new(0);
 
-unsafe extern "C" fn view_event(_: *mut c_void, name: *const c_char, data: *const u8, len: usize) {
+unsafe extern "C" fn view_event(_: *mut c_void, _: c_int, name: *const c_char, data: *const u8, len: usize) {
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     let bytes = unsafe { std::slice::from_raw_parts(data, len) };
     println!("  event {name}: {}", show(bytes, 300));

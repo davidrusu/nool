@@ -221,6 +221,14 @@ TestCase {
         var one = '#image("a.png")', wide = Markup.setWidth(one, "60%")
         compare(wide, '#image("a.png", width: 60%)')
         compare(Markup.setWidth(wide, "35%"), '#image("a.png", width: 35%)')
+        // As a new one is, in the middle.
+        var mid = '#align(center, image("a.png"))'
+        compare(Markup.setWidth(mid, "60%"), '#align(center, image("a.png", width: 60%))')
+        compare(Markup.picture('#align(center, image("a.png", width: 60%))').width, "60%")
+        compare(Markup.setWidth('#align(right)[#image("a.png", width: 60%)]', "35%"), '#align(right)[#image("a.png", width: 35%)]')
+        compare(Markup.captioned(mid), Markup.captioned(one))
+        compare(Markup.captioned('#align(right, image("a.png"))'), '#align(right, figure(\n  image("a.png"),\n  caption: [' + Markup.CAPTION + '],\n))')
+        compare(Markup.picture('#align(center, table())'), null)
         var f = Markup.captioned(wide)
         compare(f, '#figure(\n  image("a.png", width: 60%),\n  caption: [What it shows],\n)')
         compare(Markup.setWidth(f, "35%"), f.replace("60%", "35%"))

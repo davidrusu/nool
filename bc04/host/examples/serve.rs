@@ -25,22 +25,25 @@ fn host() -> &'static Host {
     unsafe { &*HOST.get().unwrap().0 }
 }
 
-unsafe extern "C" fn view_event(_: *mut c_void, name: *const c_char, data: *const u8, len: usize) {
+unsafe extern "C" fn view_event(_: *mut c_void, side: c_int, name: *const c_char, data: *const u8, len: usize) {
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     let bytes = unsafe { std::slice::from_raw_parts(data, len) };
     let data = decode(bytes, &DecodeOptions::STRICT).map(|v| to_json(&v)).unwrap_or_default();
     if name == "nool_view.agents_picture_event" {
+        if side > 0 {
+            return;
+        }
         // As the shim does, but that a camera's words stay in, and there is no storage network.
         std::thread::spawn(move || {
             let made = match std::fs::read(data["path"].as_str().unwrap()) {
                 Ok(b) if b.len() < 120_000 => (Value::text("data"), Value::Bytes(b)),
                 _ => (Value::text("failure"), Value::text("there is no storage here")),
             };
-            ask("agents_picture", Value::Map(vec![(Value::text("id"), Value::Uint(data["id"].as_u64().unwrap())), made]));
+            ask(0, "agents_picture", Value::Map(vec![(Value::text("id"), Value::Uint(data["id"].as_u64().unwrap())), made]));
         });
         return;
     }
-    EVENTS.lock().unwrap().push(json!({ "name": name, "data": data }));
+    EVENTS.lock().unwrap().push(json!({ "side": side, "name": name, "data": data }));
     SOME.notify_one();
 }
 
@@ -98,29 +101,30 @@ fn from_json(j: &Json) -> Value {
     }
 }
 
-fn ask(method: &str, req: Value) -> Json {
-    match host().call(method, &encode(&req).unwrap()) {
+fn ask(side: usize, method: &str, req: Value) -> Json {
+    match host().call_side(side, method, &encode(&req).unwrap()) {
         Ok(out) => decode(&out, &DecodeOptions::STRICT).map(|v| to_json(&v)).unwrap_or_default(),
         Err(e) => json!({ "failure": { "code": "unavailable", "detail": format!("{:?} {:?}", e.code(), e.message()) } }),
     }
 }
 
 /// `{ object, path }`: a picture as it is, in the backend's three steps.
-fn upload(req: &Json) -> Json {
-    let path = std::path::Path::new(req["path"].as_str().unwrap());
+fn upload(side: usize, req: &Json) -> Json {
+    let path = req["path"].as_str().or(req["url"].as_str()).unwrap().trim_start_matches("file://");
+    let path = std::path::Path::new(path);
     let bytes = std::fs::read(path).unwrap();
     let name = path.file_name().unwrap().to_string_lossy();
-    let begun = ask("upload_init", from_json(&json!({ "object": req["object"], "filename": name })));
+    let begun = ask(side, "upload_init", from_json(&json!({ "object": req["object"], "filename": name })));
     let Some(session) = begun["session"].as_str() else { return begun };
     for part in bytes.chunks(48 * 1024) {
-        ask("upload_chunk", Value::Map(vec![(Value::text("session"), Value::text(session)), (Value::text("data"), Value::Bytes(part.to_vec()))]));
+        ask(side, "upload_chunk", Value::Map(vec![(Value::text("session"), Value::text(session)), (Value::text("data"), Value::Bytes(part.to_vec()))]));
     }
-    ask("upload_finalize", from_json(&json!({ "session": session })))
+    ask(side, "upload_finalize", from_json(&json!({ "session": session })))
 }
 
 /// `{ name, tool, args }`: a call of an agent, as nool-mcp makes it.
 fn agent(req: &Json) -> Json {
-    let door = std::path::Path::new(ask("agents", from_json(&json!({})))["program"].as_str().unwrap()).with_file_name("door");
+    let door = std::path::Path::new(ask(0, "agents", from_json(&json!({})))["program"].as_str().unwrap()).with_file_name("door");
     let Some(to) = std::fs::read(door).ok().and_then(|d| serde_json::from_slice::<Json>(&d).ok()) else { return json!({ "closed": true }) };
     let mut stream = TcpStream::connect(("127.0.0.1", to["port"].as_u64().unwrap() as u16)).unwrap();
     let call = json!({ "key": to["key"], "agent": { "id": req["name"], "name": req["name"] }, "tool": req["tool"], "args": req["args"] });
@@ -149,23 +153,32 @@ fn answer(mut stream: TcpStream) -> std::io::Result<()> {
     let mut body = vec![0; len];
     from.read_exact(&mut body)?;
     let req: Json = serde_json::from_slice(&body).unwrap_or_default();
-    let out = match method.as_str() {
+    let out = if method == "ask_beside" {
+        reply(1, req["method"].as_str().unwrap_or_default(), &req["args"])
+    } else {
+        reply(0, &method, &req)
+    }
+    .to_string();
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len())
+}
+
+fn reply(side: usize, method: &str, req: &Json) -> Json {
+    match method {
         "events" => {
             let (mut some, _) = SOME.wait_timeout_while(EVENTS.lock().unwrap(), Duration::from_secs(1), |e| e.is_empty()).unwrap();
             Json::Array(std::mem::take(&mut *some))
         }
-        "upload_image" => upload(&req),
-        "agent" => agent(&req),
+        "upload_image" => upload(side, req),
+        "agent" => agent(req),
         // Every picture's original, if the folder has one: the storage network is not there.
         "request_original" => match std::fs::read(format!("{}/original.txt", std::env::args().nth(3).unwrap())) {
             Ok(url) => json!({ "state": "ready", "data_url": String::from_utf8(url).unwrap().trim() }),
             Err(_) => json!({ "state": "none" }),
         },
         "where" => json!(std::env::args().nth(3)),
-        m => ask(m, from_json(&req)),
-    };
-    let out = out.to_string();
-    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len())
+        "open" => json!({ "state": ask(side, "get_view_state", from_json(&json!({}))), "rows": ask(side, "pages_snapshot", from_json(&json!({})))["rows"] }),
+        m => ask(side, m, from_json(req)),
+    }
 }
 
 fn main() {

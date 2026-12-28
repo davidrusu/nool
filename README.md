@@ -21,9 +21,12 @@ images, tables, page links and comments, with live peers.
   `logos.module("nool_backend")`. Blocks edit as rich text built by
   `src/qml/KbText.js`. `MathRender.js` draws formulas on a Canvas, which
   reach the sandboxed engine through `SandboxImages`, as artifact images
-  do. `NoolView.qml` holds the page and what is done to it; a block is `TextBlock.qml`, the queue
+  do. `NoolView.qml` is the window: the theme, the settings, the pictures, and one side or two.
+  A side (`Side.qml`, in a `Seat.qml`) is a whole Nool, with its own page, canvas and way back. The
+  second one has a session of its own in the backend, reached through `Beside.qml`; to others the two
+  are one person. `Side.qml` holds the page and what is done to it; a block is `TextBlock.qml`, the queue
   of calls `Hub.qml`, and the bar, the panels and the menus have a file each. All of them have
-  it as `view`.
+  the side as `view`, and the window as `view.whole`.
 
 Positions are UTF-16 code units end to end, the unit QML editors count in.
 
@@ -44,6 +47,7 @@ Emacs keys work in the page (`src/qml/Emacs.js`); Nool's own shortcuts are on Cm
 | Region | C-Space, C-x C-x, C-x h, C-g |
 | Kill and yank | C-k, C-w, M-w, M-d, M-Backspace, C-y, M-y; the newest kill is the clipboard |
 | Edit | C-d, C-t, C-o, C-j, M-u M-l M-c, C-/ and C-x u undo, C-? redo |
+| Two sides | C-x 3 or C-x 2 shows two, C-x o goes across, C-x 0 closes this one, C-x 1 the other |
 | Code | Return and } indent, Tab and Shift-Tab, M-; comments |
 
 A region, like any selection, goes on over blocks (Shift+arrows, or the mouse), as text and as a

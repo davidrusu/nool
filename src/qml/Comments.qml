@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "Maps.js" as Maps
 
 // The comments on the page, beside it.
 Rectangle {
@@ -202,16 +201,17 @@ Rectangle {
                                 text = ""
                             }
                         }
-                        onTextChanged: Maps.m.replyDrafts[commentCard.modelData.tag] = text
+                        onTextChanged: view.maps.replyDrafts[commentCard.modelData.tag] = text
                         objectName: "replyField"
                         onActiveFocusChanged: {
                             if (activeFocus) view.replyFocusTag = commentCard.modelData.tag
                             else Qt.callLater(view.dropReplyFocusIfGone)
                         }
                         Keys.onEscapePressed: { view.replyFocusTag = ""; focus = false }
+                        Keys.onPressed: function(event) { event.accepted = view.fields.press(replyField, event) }
                         Component.onCompleted: {
                             var tag = commentCard.modelData.tag
-                            text = Maps.m.replyDrafts[tag] || ""
+                            text = view.maps.replyDrafts[tag] || ""
                             var take = false
                             if (view.claimsNewComment(commentCard.modelData)) {
                                 view.commentArmedAt = 0

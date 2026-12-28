@@ -9,8 +9,8 @@ use crate::Host;
 #[repr(C)]
 pub struct Hooks {
     pub user_data: *mut c_void,
-    /// A backend event for the view (its qualified id and CBOR payload).
-    pub view_event: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const u8, usize)>,
+    /// A backend event for the view of a side (its qualified id and CBOR payload).
+    pub view_event: Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char, *const u8, usize)>,
     /// A delivery_module call: `op` is "start" (createNode + start), "subscribe",
     /// "unsubscribe" or "send". Returns 0, or nonzero with a message in `err`.
     pub delivery: Option<
@@ -26,10 +26,10 @@ unsafe impl Send for Hooks {}
 unsafe impl Sync for Hooks {}
 
 impl Hooks {
-    pub(crate) fn view_event(&self, name: &CStr, data: &[u8]) {
+    pub(crate) fn view_event(&self, side: usize, name: &CStr, data: &[u8]) {
         if let Some(f) = self.view_event {
             // SAFETY: the shim's callback; the arguments are valid for the call.
-            unsafe { f(self.user_data, name.as_ptr(), data.as_ptr(), data.len()) };
+            unsafe { f(self.user_data, side as c_int, name.as_ptr(), data.as_ptr(), data.len()) };
         }
     }
 
@@ -112,11 +112,12 @@ pub unsafe extern "C" fn nool_host_start(
     }
 }
 
-/// One backend method. Returns 0 with the response in `out` (free it with `nool_host_free`), or
+/// One backend method, for a side of the window: 0, or 1 where there are two. Returns 0 with the response in `out` (free it with `nool_host_free`), or
 /// the Logos error code with the message in `err`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nool_host_call(
     host: *mut Host,
+    side: c_int,
     method: *const c_char,
     params: *const u8,
     params_len: usize,
@@ -134,7 +135,7 @@ pub unsafe extern "C" fn nool_host_call(
         let params = if params_len == 0 { &[][..] } else { std::slice::from_raw_parts(params, params_len) };
         (&*host, CStr::from_ptr(method).to_string_lossy(), params)
     };
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.call(&method, params)));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| host.call_side(side as usize, &method, params)));
     match r {
         Ok(Ok(bytes)) => {
             let boxed = bytes.into_boxed_slice();

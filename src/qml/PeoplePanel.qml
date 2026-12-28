@@ -144,6 +144,7 @@ Panel {
         background: Rectangle { color: "transparent"; radius: 8; border.color: f.activeFocus ? pp.th.dim : pp.th.border }
         property var enter: pp.add
         onAccepted: enter()
+        Keys.onPressed: function(event) { event.accepted = pp.view.fields.press(f, event) }
     }
 
     contentItem: Item {

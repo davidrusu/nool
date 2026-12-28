@@ -182,6 +182,7 @@ Panel {
                 width: parent.width
                 height: 34
                 maximumLength: 250
+                Keys.onPressed: function(event) { event.accepted = rp.view.fields.press(note, event) }
                 placeholderText: "What changed, in a few words"
                 placeholderTextColor: rp.th.dimmer
                 color: rp.th.text

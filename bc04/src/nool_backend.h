@@ -64,7 +64,7 @@ public:
 #include "nool_glue.inc"
 
     // nool-host's callbacks land here (on any thread).
-    void postEvent(QString id, QByteArray cbor);
+    void postEvent(int side, QString id, QByteArray cbor);
     int delivery(const QString& op, const QString& topic, const QByteArray& payload, QString& err);
     void log(const QString& line) const;
 
@@ -73,9 +73,12 @@ protected:
     LogosShutdown aboutToUnload() override;
 
 private:
-    QVariant forward(const char* method, const QVariantMap& args);
-    QVariant call(const char* method, const QVariantMap& args, QString* err = nullptr);
-    void handleEvent(const QString& id, const QByteArray& cbor);
+    // `side`: which half of the window, 0 or 1. The second has a session of its own in the host.
+    QVariant forward(int side, const char* method, const QVariantMap& args);
+    QVariant call(int side, const char* method, const QVariantMap& args, QString* err = nullptr);
+    void handleEvent(int side, const QString& id, const QByteArray& cbor);
+    void sayBeside(const QString& name, const QVariantMap& payload);
+    QVariantMap viewState(int side);
     void setStateField(const QString& field, const QVariant& value);
     bool emitEvent(const QString& id, const QVariantMap& payload);
     void hydrate();
@@ -102,8 +105,10 @@ private:
     void openPictures(const QString& stateDir);
     void readyPicture(const QString& path, std::function<void(QByteArray bytes, QString error)> then);
     void agentPicture(const QVariantMap& ev);
-    QVariantMap insertPicture(const QString& session, const QByteArray& bytes);
-    void finishUpload(const QString& object, const QVariantMap& result);
+    QVariant uploadImage(int side, const QVariantMap& args);
+    QVariant original(int side, const QVariantMap& args);
+    QVariantMap insertPicture(int side, const QString& session, const QByteArray& bytes);
+    void finishUpload(int side, const QString& object, const QVariantMap& result);
     void withStorage(std::function<void(QString)> then);
     void pollStorage(int triesLeft);
     void storageUp(const QString& error);
@@ -128,6 +133,8 @@ private:
     int fetching_ = 0;
 
     nool::PagesModel* pages_;
+    nool::PagesModel* besidePages_;
+    bool beside_ = false;  // there has been a second half
     std::atomic<NoolHost*> host_{nullptr};
     std::atomic<bool> stopping_{false};
     bool deliveryEventsArmed_ = false;

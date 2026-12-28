@@ -160,10 +160,10 @@ QVariant decode(const QByteArray& cbor)
 
 // -- nool-host's callbacks ------------------------------------------------------------------------
 
-void onViewEvent(void* ud, const char* id, const uint8_t* cbor, size_t len)
+void onViewEvent(void* ud, int side, const char* id, const uint8_t* cbor, size_t len)
 {
     static_cast<NoolBackend*>(ud)->postEvent(
-        QString::fromUtf8(id), QByteArray(reinterpret_cast<const char*>(cbor), qsizetype(len)));
+        side, QString::fromUtf8(id), QByteArray(reinterpret_cast<const char*>(cbor), qsizetype(len)));
 }
 
 int onDelivery(void* ud, const char* op, const char* topic, const uint8_t* payload, size_t len,
@@ -313,7 +313,8 @@ void PagesModel::apply(const QVariantList& ops)
 // -- the backend ----------------------------------------------------------------------------------
 
 NoolBackend::NoolBackend(QObject* parent)
-    : NoolSimpleSource(parent), pages_(new nool::PagesModel(pageRoles(), this))
+    : NoolSimpleSource(parent), pages_(new nool::PagesModel(pageRoles(), this)),
+      besidePages_(new nool::PagesModel(pageRoles(), this))
 {
 }
 
@@ -373,7 +374,7 @@ void NoolBackend::onContextReady()
     LogosAPI* api = modules().api;
     logos::qt::LpBridge::forTarget(api, QStringLiteral("blockchain_module"))->client();
     callsAs = api->moduleName().toStdString();
-    call("connect_chain", {{QStringLiteral("plugin"), besidePlugin(modulePath(), "nool_backend_plugin" NOOL_LIB_SUFFIX)}});
+    call(0, "connect_chain", {{QStringLiteral("plugin"), besidePlugin(modulePath(), "nool_backend_plugin" NOOL_LIB_SUFFIX)}});
     hydrate();
     openPictures(state);
     setHostReady(true);
@@ -393,17 +394,43 @@ LogosShutdown NoolBackend::aboutToUnload()
 // The view state and the page list as they stand; events keep them current from here.
 void NoolBackend::hydrate()
 {
-    const QVariantMap vs = call("get_view_state", {}).toMap();
+    const QVariantMap now = viewState(0);
+    const QVariantMap vs = now.value(QStringLiteral("state")).toMap();
     for (auto it = vs.cbegin(); it != vs.cend(); ++it) setStateField(it.key(), it.value());
-    const QVariantMap snap = call("pages_snapshot", {}).toMap();
-    const QVariantList rows = snap.value(QStringLiteral("rows")).toList();
-    log(QStringLiteral("hydrate: %1 page(s), revision %2")
-            .arg(rows.size()).arg(snap.value(QStringLiteral("revision")).toString()));
-    pages_->reset(rows);
     setPageRows(pages_->rows());
 }
 
-QVariant NoolBackend::call(const char* method, const QVariantMap& args, QString* errOut)
+// How a side stands: { state, rows }.
+QVariantMap NoolBackend::viewState(int side)
+{
+    const QVariant state = call(side, "get_view_state", {});
+    const QVariantMap snap = call(side, "pages_snapshot", {}).toMap();
+    const QVariantList rows = snap.value(QStringLiteral("rows")).toList();
+    log(QStringLiteral("hydrate: %1 page(s), revision %2")
+            .arg(rows.size()).arg(snap.value(QStringLiteral("revision")).toString()));
+    (side ? besidePages_ : pages_)->reset(rows);
+    return {{QStringLiteral("state"), state}, {QStringLiteral("rows"), rows}};
+}
+
+QVariant NoolBackend::ask_beside(QVariantMap ask)
+{
+    const QByteArray method = ask.value(QStringLiteral("method")).toString().toLatin1();
+    const QVariantMap args = ask.value(QStringLiteral("args")).toMap();
+    if (method == "open") {
+        beside_ = true;
+        return viewState(1);
+    }
+    if (method == "upload_image") return uploadImage(1, args);
+    if (method == "request_original") return original(1, args);
+    return forward(1, method.constData(), args);
+}
+
+void NoolBackend::sayBeside(const QString& name, const QVariantMap& payload)
+{
+    if (beside_) Q_EMIT besideSaid({{QStringLiteral("name"), name}, {QStringLiteral("payload"), payload}});
+}
+
+QVariant NoolBackend::call(int side, const char* method, const QVariantMap& args, QString* errOut)
 {
     NoolHost* h = host_.load();
     if (!h) {
@@ -415,7 +442,7 @@ QVariant NoolBackend::call(const char* method, const QVariantMap& args, QString*
     uint8_t* out = nullptr;
     size_t outLen = 0;
     char err[512] = {0};
-    const int rc = nool_host_call(h, method, reinterpret_cast<const uint8_t*>(req.constData()),
+    const int rc = nool_host_call(h, side, method, reinterpret_cast<const uint8_t*>(req.constData()),
                                   size_t(req.size()), &out, &outLen, err, sizeof err);
     if (rc != 0) {
         const QString msg = QString::fromUtf8(err);
@@ -430,10 +457,10 @@ QVariant NoolBackend::call(const char* method, const QVariantMap& args, QString*
 
 // A view call: the response map, a failure arm as it came, or { failure } for a call that
 // never reached the backend (so the view's error path sees one shape).
-QVariant NoolBackend::forward(const char* method, const QVariantMap& args)
+QVariant NoolBackend::forward(int side, const char* method, const QVariantMap& args)
 {
     QString err;
-    QVariant r = call(method, args, &err);
+    QVariant r = call(side, method, args, &err);
     if (!r.isValid()) {
         return QVariantMap{{QStringLiteral("failure"),
                             QVariantMap{{QStringLiteral("code"), QStringLiteral("unavailable")},
@@ -442,19 +469,26 @@ QVariant NoolBackend::forward(const char* method, const QVariantMap& args)
     return r;
 }
 
-void NoolBackend::postEvent(QString id, QByteArray cbor)
+void NoolBackend::postEvent(int side, QString id, QByteArray cbor)
 {
     if (stopping_) return;
     QPointer<NoolBackend> self(this);
-    QMetaObject::invokeMethod(this, [self, id = std::move(id), cbor = std::move(cbor)] {
-        if (self) self->handleEvent(id, cbor);
+    QMetaObject::invokeMethod(this, [self, side, id = std::move(id), cbor = std::move(cbor)] {
+        if (self) self->handleEvent(side, id, cbor);
     }, Qt::QueuedConnection);
 }
 
-void NoolBackend::handleEvent(const QString& id, const QByteArray& cbor)
+void NoolBackend::handleEvent(int side, const QString& id, const QByteArray& cbor)
 {
     const QVariantMap ev = decode(cbor).toMap();
-    if (id == QLatin1String("nool_view.view_state_changed_event")) {
+    if (side > 0) {
+        // Named as in the contract, without what is around that.
+        const QString name = id.section(QLatin1Char('.'), -1).chopped(int(sizeof "_event") - 1);
+        if (name == QLatin1String("agents_picture")) return;  // the first side sees to it
+        if (name != QLatin1String("pages_delta")) return sayBeside(name, ev);
+        besidePages_->apply(ev.value(QStringLiteral("ops")).toList());
+        sayBeside(QStringLiteral("pages"), {{QStringLiteral("rows"), besidePages_->rows()}});
+    } else if (id == QLatin1String("nool_view.view_state_changed_event")) {
         for (auto it = ev.cbegin(); it != ev.cend(); ++it) setStateField(it.key(), it.value());
     } else if (id == QLatin1String("nool_view.pages_delta_event")) {
         const QVariantList ops = ev.value(QStringLiteral("ops")).toList();

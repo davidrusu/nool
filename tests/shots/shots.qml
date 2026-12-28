@@ -101,7 +101,8 @@ Item {
     }
     property var dagSample: null
 
-    Loader { id: view; anchors.fill: parent; source: "../../src/qml/NoolView.qml" }
+    Loader { id: win; anchors.fill: parent; source: "../../src/qml/NoolView.qml" }
+    QtObject { id: view; readonly property var item: win.item ? win.item.side : null }
 
     TestCase {
         name: "shots"
@@ -130,17 +131,17 @@ Item {
             xhr.open("GET", Qt.resolvedUrl("dag.json"), false)
             xhr.send()
             if (xhr.responseText) top.dagSample = JSON.parse(xhr.responseText)
-            v().light = true
-            v().handle = "plucky-otter"
+            win.item.light = true
+            win.item.handle = "plucky-otter"
         }
 
         function test_01_landing() {
             backend.spaceId = ""
             wait(200)
             shot("01-landing")
-            v().light = false
+            win.item.light = false
             shot("02-landing-dark")
-            v().light = true
+            win.item.light = true
             backend.spaceId = "garden"
         }
         function test_03_page() {
@@ -150,9 +151,9 @@ Item {
                                 { name: "minty-lynx", color: "#7048e8", block: top.gid("2"), page: "p1", caret: 30 }]
             setPage(top.richPage)
             shot("03-page")
-            v().light = false
+            win.item.light = false
             shot("04-page-dark")
-            v().light = true
+            win.item.light = true
         }
         function test_05_scrolled() {
             var sv = findChild(v(), "docScroll")

@@ -5,7 +5,6 @@ import "KbText.js" as KbText
 import "Markup.js" as Markup
 import "Blocks.js" as Blocks
 import "Emacs.js" as Emacs
-import "Maps.js" as Maps
 
 // One block of the page: its text and all that is typed into it, its marks, its pictures.
 // It lives as long as the block does (NoolView, adoptLeaf), wherever the page puts it.
@@ -93,7 +92,7 @@ FocusScope {
 
     // Content authority: blockUpdated pushes newer text/spans/embeds
     // than the (structure-frozen) tree carries.
-    // Set by hand (onNodeChanged, view.onBlockUpdated via Maps.m.leafRegistry), not bound
+    // Set by hand (onNodeChanged, view.onBlockUpdated via view.maps.leafRegistry), not bound
     // to a page-wide counter: a push then wakes only its own block, so typing
     // costs the same on a 10-block page as on a 1000-block one.
     property var auth: undefined
@@ -166,11 +165,11 @@ FocusScope {
     function setContent(c) {
         var ch = KbText.diff(plainText(), c.text)
         mark = mark < 0 ? -1 : KbText.shift(ch, mark)
-        Maps.m.blockAuthority[object] = {
+        view.maps.blockAuthority[object] = {
             text: c.text, spans: c.spans, embeds: c.embeds, ours: true, forced: false,
-            seq: auth ? auth.seq : 0, rev: ++view.authorityRev, hubRev: Maps.m.tookRev[object] || 0,
+            seq: auth ? auth.seq : 0, rev: ++view.authorityRev, hubRev: view.maps.tookRev[object] || 0,
         }
-        auth = Maps.m.blockAuthority[object]
+        auth = view.maps.blockAuthority[object]
         renderAuth(true)
     }
 
@@ -251,7 +250,7 @@ FocusScope {
             written = true
         }
         // A search from here may come back, or go on with what is chosen.
-        else if ((!Window.window || Window.window.activeFocusItem) && !view.seeker.visible) written = false
+        else if ((!Window.window || Window.window.activeFocusItem) && !view.seeker.visible && !view.spelling.asking) written = false
     }
     onWrittenChanged: if (!written && isSource) { showResult(); opened = false; Qt.callLater(view.typst.leave) }
     // On the page, or to be.
@@ -440,11 +439,29 @@ FocusScope {
         found.forEach(function(m) {
             // Of a formula there is only all of it.
             var f = faceOnly ? Markup.formulaAt(textNow, m.from, m.to) : null
-            var on = f ? typstFace.boxes(f.from, f.to).slice(-1) : faceOnly ? typstFace.boxes(m.from, m.to) : boxesOf(m.from, m.to)
+            var on = f ? typstFace.boxes(f.from, f.to).slice(-1) : boxesOn(m.from, m.to)
             on.forEach(function(r) { all.push({ x: r.x, y: r.y, w: r.w, h: r.h, on: m.on }) })
         })
         return all
     }
+    function boxesOn(from, to) { return faceOnly ? typstFace.boxes(from, to) : boxesOf(from, to) }
+    // The words that are in no dictionary (Spelling.qml), as they were in `spelt.text`; but the one
+    // that is written is not one yet.
+    readonly property bool isProse: isSource || !isCodePanel && !isImageBlock && !isTableBlock
+    property var spelt: null
+    readonly property var misspelt: {
+        if (!spelt || spelt.words.length === 0) return []
+        var t = (textRev, plainText()), ch = spelt.text !== t ? KbText.diff(spelt.text, t) : null
+        if (!ch) return spelt.words
+        return spelt.words.filter(function(w) { return w.to < ch.pos || w.from > ch.pos + ch.removed })
+                          .map(function(w) { return { from: KbText.shift(ch, w.from), to: KbText.shift(ch, w.to) } })
+    }
+    readonly property var misspeltRects: {
+        var p = blockEditor.activeFocus && !view.spelling.asking ? blockEditor.cursorPosition : -1
+        return [].concat.apply([], misspelt.filter(function(w) { return p < w.from || p > w.to }).map(function(w) { return boxesOn(w.from, w.to) }))
+    }
+    onTextRevChanged: view.spelling.look(leafRoot)
+    onIsProseChanged: view.spelling.look(leafRoot)
     function boxesOf(from, to) {
         var dep = [textRev, renderRev, blockEditor.width], out = [], end = Math.min(blockEditor.length, to)
         for (var i = from; i < end; i++) {
@@ -496,7 +513,7 @@ FocusScope {
     }
     // Whether the block after this one is text that can come up into it.
     function textBelow() {
-        var n = view.flatLeaves[view.leafIndex(object) + 1], l = n ? Maps.m.leafRegistry[n.obj] : null
+        var n = view.flatLeaves[view.leafIndex(object) + 1], l = n ? view.maps.leafRegistry[n.obj] : null
         return l && isText && l.isText ? n.obj : ""
     }
     // ── on the page of a Typst document ──
@@ -524,10 +541,14 @@ FocusScope {
         return a < b && !view.pageReadOnly ? view.hub.based({ object: object, pos: a, end: b }) : null
     }
     function linkOver(a, b, to, name) { edit({ pos: a, removed: b - a, inserted: '#link("' + to + '")[' + name + "]" }) }
-    function follow(to) {
-        if (to.indexOf("nool:") === 0) view.goTo(to.substring(5))
+    function follow(to, beside) {
+        if (to.indexOf("nool:") === 0) view.goTo(to.substring(5), beside)
         else if (to.indexOf("y:") === 0) { view.trail.leave(); view.typst.goDown(Number(to.substring(2))) }
-        else if (/^(https?|mailto):/i.test(to)) Qt.openUrlExternally(to)
+        else if (/^(https?|mailto):/i.test(to)) {
+            // Basecamp opens nothing outside itself for an app.
+            view.putOnClipboard(to)
+            view.toast.show("Basecamp opens no links yet: the address is copied")
+        }
     }
     function formatInPlace(kind) {
         var t = plainText(), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
@@ -821,6 +842,7 @@ FocusScope {
         if (Emacs.isModifier(event.key)) return false
         var cmd = Emacs.command(event.key, event.modifiers, view.emacsPrefix)
         view.emacsPrefix = false
+        if (view.whole.command(cmd)) return true
         var ed = blockEditor, bare = (event.modifiers & ~Qt.KeypadModifier) === 0
         // Plain arrows carry the region along too.
         if (cmd === "" && marking && bare)
@@ -897,6 +919,7 @@ FocusScope {
             view.pageBy(cmd === "pageDown" ? 1 : -1)
             break
         case "recenter": view.centre(ground); break
+        case "spell": view.spelling.askHere(leafRoot); break
         case "prefix": view.emacsPrefix = true; break
         case "mark": mark = p; marking = true; stepping = true; ed.deselect(); stepping = false; break
         case "cancel": marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false; break
@@ -1000,7 +1023,7 @@ FocusScope {
             for (var m = 0; m < sp.marks.length; m++)
                 if (sp.marks[m].kind === "math") isMath = true
             if (isMath && sp.text.trim() !== "") {
-                var hit = Maps.m.mathCache[view.mathKey(sp.text, false)]
+                var hit = view.maps.mathCache[view.mathKey(sp.text, false)]
                 if (!hit) view.requestMath(sp.text, false)
                 else if (!(caret >= off && caret <= off + len)) out[i] = hit.w
             }
@@ -1169,10 +1192,10 @@ FocusScope {
     // found nothing (caught live: title Enter never moved focus
     // into the new block).
     onNodeChanged: {
-        auth = node ? Maps.m.blockAuthority[node.obj] : undefined
+        auth = node ? view.maps.blockAuthority[node.obj] : undefined
         if (!node)
             return
-        Maps.m.leafRegistry[node.obj] = leafRoot
+        view.maps.leafRegistry[node.obj] = leafRoot
         made = view.typst.made[node.obj]
         if (view.awaited && view.awaited.obj === node.obj)
             Qt.callLater(view.landCaret)
@@ -1185,8 +1208,8 @@ FocusScope {
             syncAuth()
     }
     Component.onDestruction: {
-        if (node && Maps.m.leafRegistry[node.obj] === leafRoot)
-            Maps.m.leafRegistry[node.obj] = undefined
+        if (node && view.maps.leafRegistry[node.obj] === leafRoot)
+            view.maps.leafRegistry[node.obj] = undefined
     }
 
     // Every push, text changed or not (a push may only advance the
@@ -1352,6 +1375,7 @@ FocusScope {
             // the block is hovered.
             Label {
                 id: handle
+                objectName: "handle"
                 visible: !view.pageReadOnly && !leafRoot.hidden
                 text: "⠿"
                 parent: leafRoot
@@ -1505,6 +1529,10 @@ FocusScope {
                     Repeater {
                         model: leafRoot.matchRects
                         Found { th: view.th; z: -1 }
+                    }
+                    Repeater {
+                        model: leafRoot.faceOnly ? [] : leafRoot.misspeltRects
+                        Misspelt { light: view.light }
                     }
                     // With its first letter where those of the page start.
                     x: leafRoot.paired ? -14 : 0
@@ -1971,8 +1999,10 @@ FocusScope {
                     text: leafRoot.textNow
                     noted: leafRoot.noted
                     found: leafRoot.matchRects
+                    misspelt: leafRoot.misspeltRects
                     live: leafRoot.faceOnly
                     active: blockEditor.activeFocus
+                    rests: view.whole.two && !view.active && blockEditor.focus
                     cursor: blockEditor.cursorPosition
                     formula: leafRoot.formula
                     from: leafRoot.faceOnly && (active || leafRoot.chosen) ? blockEditor.selectionStart : 0
@@ -1991,7 +2021,7 @@ FocusScope {
                         cursorShape: over && !typstFace.isFormula(over) || page ? Qt.PointingHandCursor : Qt.IBeamCursor
                         ToolTip.visible: link !== "" && !page && !pressed
                         ToolTip.delay: 500
-                        ToolTip.text: (Qt.platform.os === "osx" ? "⌘" : "Ctrl") + "-click to open " + link
+                        ToolTip.text: (Qt.platform.os === "osx" ? "⌘" : "Ctrl") + "-click to copy " + link
                         property int anchor: 0
                         property double last: 0
                         property int presses: 0
@@ -2000,9 +2030,9 @@ FocusScope {
                             formula = null
                             var x = mouse.x - 6, pos = typstFace.positionAt(x, mouse.y), was = leafRoot.selectionAnchor()
                             var to = typstFace.linkAt(x, mouse.y), cmd = (mouse.modifiers & Qt.ControlModifier) !== 0
-                            if (to !== "" && (cmd || page && !blockEditor.activeFocus)) {
+                            if (to !== "" && (cmd || /^(nool|y):/.test(to) && (!blockEditor.activeFocus || mouse.modifiers & Qt.ShiftModifier))) {
                                 mouse.accepted = false
-                                leafRoot.follow(to)
+                                leafRoot.follow(to, (mouse.modifiers & Qt.ShiftModifier) !== 0)
                                 return
                             }
                             var near = typstFace.hint && Math.abs(typstFace.hint.x - x) + Math.abs(typstFace.hint.y - mouse.y) < 8
@@ -2028,6 +2058,14 @@ FocusScope {
                         }
                         // A click on a formula is to write in it.
                         onClicked: if (formula && blockEditor.selectionStart === blockEditor.selectionEnd) leafRoot.intoFormula(formula)
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onPressed: function(mouse) {
+                        var at = mapToItem(leafRoot.ground, mouse.x, mouse.y)
+                        if (!view.spelling.askAt(leafRoot, leafRoot.ground.positionAt(at.x, at.y))) mouse.accepted = false
                     }
                 }
                 Column {
@@ -2061,7 +2099,7 @@ FocusScope {
                     id: eqFace
                     readonly property var hit:
                         (view.mathCacheRev,
-                         Maps.m.mathCache[view.mathKey(leafRoot.eqTex, true)])
+                         view.maps.mathCache[view.mathKey(leafRoot.eqTex, true)])
                     visible: !blockEditor.activeFocus
                              && leafRoot.eqTex !== "" && !!hit
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -2117,7 +2155,7 @@ FocusScope {
                             && blockEditor.cursorPosition <= modelData.end
                         readonly property var hit:
                             (view.mathCacheRev,
-                             Maps.m.mathCache[view.mathKey(modelData.tex, false)])
+                             view.maps.mathCache[view.mathKey(modelData.tex, false)])
 
                         Image {
                             visible: !mathOverlay.editing && !!mathOverlay.hit
@@ -2281,13 +2319,16 @@ FocusScope {
                     readonly property bool of: can && (leafRoot.under || leafRoot.opened || hovered
                                                        || blockEditor.activeFocus && selBar.chosen)
                     readonly property var line: typstFace.visible && typstFace.lines[0] || null
-                    // In columns there is only the gap between two.
+                    // Left of another there is only the gap between the two.
                     readonly property bool column: leafRoot.width < view.blocksHost.width - 1
+                        && (leafRoot.under, leafRoot.mapToItem(view.blocksHost, leafRoot.width, 0).x) < view.blocksHost.width - 1
                     readonly property real room: column ? 20 : view.typst.beyond
-                    readonly property bool brief: room < 140
+                    // Beside the frame, where there is one; with no room there, in it.
+                    readonly property real edge: leafRoot.paired ? 14 : 0
+                    readonly property bool brief: room - edge < 140
                     HoverHandler { id: sideHover; enabled: sideButtons.can }
                     spacing: brief ? 10 : 14
-                    x: parent.width + Math.min(10, room - width - 3)
+                    x: parent.width + (edge > 0 && room - edge < width + 3 ? -width - 4 : edge + Math.min(10, room - edge - width - 3))
                     y: line ? (line.y < 12 ? line.y + (line.h - height) / 2 : 0) : leafRoot.isSource ? blockEditor.y - 5 : 2
                     z: 5
                     Parts.SideButton {
@@ -2390,7 +2431,7 @@ FocusScope {
                     Image {
                         id: img
                         x: 4; y: 4
-                        source: (view.imageCacheRev, Maps.m.imageCache[payload] || "")
+                        source: (view.imageCacheRev, view.maps.imageCache[payload] || "")
                         fillMode: Image.PreserveAspectFit
                         width: Math.min(implicitWidth, embedStrip.width - 8)
                         asynchronous: true
@@ -2398,7 +2439,7 @@ FocusScope {
                         function ask() {
                             if (!view.session.ready)
                                 return
-                            if (!Maps.m.imageCache[payload])
+                            if (!view.maps.imageCache[payload])
                                 view.hub.requestImage(payload)
                             view.hub.requestOriginal(payload)
                         }

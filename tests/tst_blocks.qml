@@ -1,6 +1,5 @@
 import QtQuick
 import QtTest
-import "../src/qml/Maps.js" as Maps
 import "../src/qml/Blocks.js" as Blocks
 // Enter, Backspace and typing at random, against a hub that answers late and a peer who writes
 // in the same blocks. Each key does exactly what it would with no hub to wait for; what the page
@@ -72,7 +71,7 @@ Item {
     property var log: []
     // All the page shows, without its blocks' edges.
     function letters() {
-        return view.item.flatLeaves.map(function(l) { return Maps.m.leafRegistry[l.obj].plainText().replace(/\n/g, "") }).join("")
+        return view.item.flatLeaves.map(function(l) { return view.item.maps.leafRegistry[l.obj].plainText().replace(/\n/g, "") }).join("")
     }
     // As the backend does then (module.cpp `shown_gesture`).
     function refused(objs) {
@@ -216,7 +215,8 @@ Item {
             return { m: "kind", a: a, no: function() { top.refused([]) }, fx: function() { top.order[top.where(a.object)].kind = a.kind; top.done(a.seq, []); top.tell() } }
         }
     }
-    Loader { id: view; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    Loader { id: win; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    QtObject { id: view; readonly property var item: win.item ? win.item.side : null }
 
     TestCase {
         name: "blocks"
@@ -264,7 +264,7 @@ Item {
         function page() {
             var at = -1, caret = -1
             var blocks = view.item.flatLeaves.map(function(l, i) {
-                var leaf = Maps.m.leafRegistry[l.obj]
+                var leaf = view.item.maps.leafRegistry[l.obj]
                 if (leaf.editorFocused) { at = i; caret = leaf.caretPos() }
                 return [leaf.blockKind, leaf.plainText()]
             })
@@ -318,7 +318,7 @@ Item {
             top.show(["one two", "three", ""]); wait(60)
             top.withPeer = row.peer
             top.refuse = 3; top.refusals = 0; top.mercy = 0
-            Maps.m.leafRegistry[view.item.flatLeaves[1].obj].focusAt(2)
+            view.item.maps.leafRegistry[view.item.flatLeaves[1].obj].focusAt(2)
             var keys = ["Enter", "Enter", "Enter", "Backspace", "Backspace", "Backspace", "Left", "Left", "Right", "a", "b", "c", "d", "e"]
             var trail = []
             for (var n = 0; n < row.keys && top.problems.length === 0; n++) {
@@ -340,7 +340,7 @@ Item {
         // The calls about the blocks that are not shown as the hub has them.
         function astray() {
             var off = top.order.filter(function(b) {
-                var l = Maps.m.leafRegistry[b.obj]
+                var l = view.item.maps.leafRegistry[b.obj]
                 return !l || l.plainText() !== top.str(top.docs[b.obj])
             }).map(function(b) { return b.obj.substr(0, 4) })
             return "quiet " + view.item.quiet + " " + off.join() + "\n" + top.log.filter(function(l) { return off.some(function(o) { return l.indexOf(o) >= 0 }) }).join("\n")
@@ -351,7 +351,7 @@ Item {
         }
         // Text from a place in one block to one in another, selected and deleted.
         function press(key) {
-            var ls = view.item.flatLeaves, sel = findChild(view.item, "pageKeys").parent, c = key.cut
+            var ls = view.item.flatLeaves, sel = findChild(win.item, "pageKeys").parent, c = key.cut
             var code = { Enter: Qt.Key_Return, Backspace: Qt.Key_Backspace, Left: Qt.Key_Left, Right: Qt.Key_Right }
             top.pressing = true
             if (c) sel.set({ obj: ls[c[0]].obj, pos: c[1] }, { obj: ls[c[2]].obj, pos: c[3] })
@@ -378,7 +378,7 @@ Item {
             tryVerify(function() { return view.item.quiet }, 30000)  // after a case that failed
             top.seed = row.seed; top.slowest = row.slowest
             top.show(["one two", "three", ""]); wait(60)
-            var first = Maps.m.leafRegistry[view.item.flatLeaves[1].obj]
+            var first = view.item.maps.leafRegistry[view.item.flatLeaves[1].obj]
             first.focusAt(2)
             var keys = ["Enter", "Enter", "Backspace", "Backspace", "Backspace", "Backspace", "Left", "Left", "Right", "a", "b", "c", ["-", " "], "Cut"]
             var last = null, trail = []

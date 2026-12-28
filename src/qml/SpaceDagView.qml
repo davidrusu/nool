@@ -3,7 +3,6 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "DagPaint.js" as Paint
 import "SpaceMap.js" as SpaceMap
-import "Maps.js" as Maps
 
 // The whole space's DAG: every page's own, as graphviz lays it out, in its tile in its board's
 // box (SpaceMap.js). Close up it is drawn as in the page's view; further off what belongs
@@ -45,6 +44,7 @@ Item {
     property string reading: ""
     property string drawnSpace: ""
 
+    property var maps: ({ spaceGraphs: new Map(), spaceOutlines: new Map() })  // or the side's (Maps.js)
     onPagesChanged: rebuild()
     onHiddenChanged: redraw()
     onSelectedChanged: redraw()
@@ -52,9 +52,9 @@ Item {
     onVisibleChanged: if (visible) { forceActiveFocus(); want.restart(); if (pan.autoFit) Qt.callLater(fit) }
 
     // obj -> { dag, ops, used }: graphs read, by the op count they were read at.
-    function graphs() { return Maps.m.spaceGraphs }
+    function graphs() { return maps.spaceGraphs }
     // obj -> { dag, ops }: outlines read, likewise.
-    function outlines() { return Maps.m.spaceOutlines }
+    function outlines() { return maps.spaceOutlines }
 
     function rebuild() {
         var chosen = selected >= 0 && map ? map.pages[selected].obj : ""

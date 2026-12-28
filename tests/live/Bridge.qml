@@ -30,6 +30,11 @@ QtObject {
     function readPages() { ask("pages_snapshot").then(function(r) { backend.pageRows = r.rows }) }
     function heard(ev) {
         var n = ev.name.replace(/^nool_view\.|_event$/g, "")
+        if (ev.side === 1) {
+            if (n === "pages_delta") ask("ask_beside", { method: "pages_snapshot", args: {} }).then(function(r) { backend.besideSaid({ name: "pages", payload: { rows: r.rows } }) })
+            else backend.besideSaid({ name: n, payload: ev.data })
+            return
+        }
         if (n === "view_state_changed") take(ev.data)
         else if (n === "pages_delta") readPages()
         else backend[camel(n)](ev.data)

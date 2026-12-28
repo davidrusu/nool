@@ -1,6 +1,5 @@
 import QtQuick
 import QtTest
-import "../src/qml/Maps.js" as Maps
 // Editing text that a peer is changing. The mock hub keeps versions, as the
 // real one does: a position counts in the version the view took, with the
 // view's own edits since (nool_backend's chain, nool_module's seen.rs).
@@ -144,7 +143,8 @@ Item {
             return rec("resolve_comment", a, function() { backend.comments = backend.comments.filter(function(c) { return c.tag !== a.tag }) })
         }
     }
-    Loader { id: view; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    Loader { id: win; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    QtObject { id: view; readonly property var item: win.item ? win.item.side : null }
     function findBy(it, pred) {
         if (!it) return null
         if (pred(it)) return it
@@ -156,7 +156,7 @@ Item {
         for (var i = 0; i < it.children.length; i++) all(it.children[i], pred, out)
         return out
     }
-    function leaf(n) { return Maps.m.leafRegistry[oid(n)] }
+    function leaf(n) { return view.item.maps.leafRegistry[oid(n)] }
     // Answered, and nothing came of it.
     function done(a) { applied[a.object] = a.seq; backend.seq = a.seq }
     function editor(n) { return findBy(leaf(n), function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) }
@@ -226,7 +226,7 @@ Item {
             start({ 1: "hello " }, 1, 6)
             typeStr("/bul"); settle()
             top.peer(1, 0, 0, "PEER "); wait(50)
-            var m = findChild(view.item, "slashMenu")
+            var m = findChild(win.item, "slashMenu")
             verify(m.visible)
             keyClick(Qt.Key_Return); settle()
             compare(top.text(1), "PEER hello ")
@@ -243,7 +243,7 @@ Item {
             top.peer(1, 3, 0, " more"); wait(50)
             compare(e.cursorPosition, 1)
         }
-        function cell(n) { return top.findBy(view.item, function(it) { return it.cell !== undefined && it.cell && it.cell.obj === top.oid(n) }) }
+        function cell(n) { return top.findBy(win.item, function(it) { return it.cell !== undefined && it.cell && it.cell.obj === top.oid(n) }) }
         function test_a_table_cell_being_edited_takes_a_peers_text() {
             top.show({ 9: "\uFFFC" }); wait(200)
             var c = cell(7)
@@ -261,12 +261,12 @@ Item {
         }
         function test_a_title_goes_to_the_page_it_was_typed_on() {
             top.show({ 1: "a" }); wait(100)
-            var t = top.findBy(view.item, function(it) { return it.backendTitle !== undefined })
+            var t = top.findBy(win.item, function(it) { return it.backendTitle !== undefined })
             t.forceActiveFocus(); t.cursorPosition = t.length; top.calls = []
             typeStr("!!")
             var was = view.item.sidebarOpen
             view.item.sidebarOpen = true; wait(100)
-            mouseClick(top.findBy(view.item, function(it) { return it.pageObj === "p2" }), 60, 15)
+            mouseClick(top.findBy(win.item, function(it) { return it.pageObj === "p2" }), 60, 15)
             wait(900)
             view.item.sidebarOpen = was
             compare(called("canvas_rename").map(function(a) { return a.node + ":" + a.title }), ["p1:Home!!"])

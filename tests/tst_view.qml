@@ -1,6 +1,5 @@
 import QtQuick
 import QtTest
-import "../src/qml/Maps.js" as Maps
 import "../src/qml/Emacs.js" as Emacs
 Item {
     id: top
@@ -32,7 +31,7 @@ Item {
         col.depth = 2
         return [cont("8" + s, [col, leaf("99", "beside", 2)])]
     }
-    function leafText(obj) { var l = Maps.m.leafRegistry[obj]; return l ? l.plainText() : textOf(obj) }
+    function leafText(obj) { var l = view.item.maps.leafRegistry[obj]; return l ? l.plainText() : textOf(obj) }
     // As the hub's: letters 6 points wide, lines 20 high, the marks not drawn, `$..$` and `#..` things,
     // but for the formula at `writing`.
     function pictureOf(text, writing) {
@@ -152,7 +151,8 @@ Item {
         function join_block(a) { return rec("join_block", a) }
         function split_block(a) { return rec("split_block", a) }
     }
-    Loader { id: view; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    Loader { id: win; anchors.fill: parent; source: "../src/qml/NoolView.qml" }
+    QtObject { id: view; readonly property var item: win.item ? win.item.side : null }
     function findBy(it, pred) {
         if (!it) return null
         if (pred(it)) return it
@@ -167,7 +167,7 @@ Item {
         name: "view"
         when: windowShown
 
-        function named(n) { return top.findBy(view.item, function(it) { return it.objectName === n }) }
+        function named(n) { return top.findBy(win.item, function(it) { return it.objectName === n }) }
 
         // Where the caret is goes out when it will.
         function done() { return top.calls.filter(function(c) { return c.indexOf("announce_presence") !== 0 }) }
@@ -180,7 +180,7 @@ Item {
                                    chain: Object.assign({ channel: channel, waiting: 0, settled: true, problem: "", refused: "" }, chain) }, more)
         }
         function people(list) {
-            var panel = findChild(view.item, "peoplePanel")
+            var panel = findChild(win.item, "peoplePanel")
             backend.list = list
             if (panel.opened) panel.read(); else panel.ask()
             tryCompare(panel, "opened", true)
@@ -190,7 +190,7 @@ Item {
             return panel
         }
         function onPeople(n) {
-            return top.findBy(findChild(view.item, "peoplePanel").contentItem, function(it) { return it.objectName === n && it.visible })
+            return top.findBy(findChild(win.item, "peoplePanel").contentItem, function(it) { return it.objectName === n && it.visible })
         }
         function sent(c) { tryVerify(function() { return top.calls.indexOf(c) >= 0 }, 3000, c) }
         function closePeople(panel) {
@@ -375,7 +375,7 @@ Item {
         }
 
         function test_a_link_pasted_where_a_name_goes() {
-            var field = findChild(view.item, "spaceField"), landing = field
+            var field = findChild(win.item, "spaceField"), landing = field
             while (landing && landing.spaceValid === undefined) landing = landing.parent
             var secret = "5e".repeat(32), id = "0123456789abcdef"
             top.calls = []
@@ -409,7 +409,7 @@ Item {
                 { change: "added", kind: "", gap: 3, parts: [{ op: "added", text: "a new line" }] },
                 { change: "moved", kind: "", gap: 1, parts: [{ op: "same", text: "x".repeat(400) }] }]
             mouseClick(standing)
-            var panel = findChild(view.item, "reviewPanel")
+            var panel = findChild(win.item, "reviewPanel")
             tryCompare(panel, "opened", true)
             compare(panel.changes.length, 3)
             verify(panel.html(backend.changes[0]).indexOf("&lt;b&gt;") > 0, "a peer's text is text")
@@ -439,7 +439,7 @@ Item {
             backend.shownVersion = v("a")
             verify(named("otherFace").visible)
             top.calls = []
-            var ed = top.editorOf(Maps.m.leafRegistry[top.oid("1")])
+            var ed = top.editorOf(view.item.maps.leafRegistry[top.oid("1")])
             ed.forceActiveFocus()
             keyClick(Qt.Key_X); keyClick(Qt.Key_Return)
             compare(top.calls.filter(function(c) { return /^(apply|split)/.test(c) }), [])
@@ -454,7 +454,7 @@ Item {
         // says so, and takes no edits.
         function test_the_trash() {
             reset([top.leaf("1", "alpha")])
-            var panel = findChild(view.item, "trashPanel")
+            var panel = findChild(win.item, "trashPanel")
             var inside = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n }) }
             backend.deleted = []
             panel.ask()
@@ -485,7 +485,7 @@ Item {
             compare(named("trashedNote").text, "deleted by ann, 5 min ago")
             verify(!named("standing").visible && !named("otherFace").visible)
             top.calls = []
-            var ed = top.editorOf(Maps.m.leafRegistry[top.oid("1")])
+            var ed = top.editorOf(view.item.maps.leafRegistry[top.oid("1")])
             ed.forceActiveFocus()
             keyClick(Qt.Key_X); keyClick(Qt.Key_Return)
             compare(top.calls.filter(function(c) { return /^(apply|split)/.test(c) }), [])
@@ -502,7 +502,7 @@ Item {
         function test_a_reader_changes_nothing() {
             var v = view.item, l = null
             reset([top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("3", "gamma")])
-            tryVerify(function() { l = Maps.m.leafRegistry[top.oid("1")]; return !!l })
+            tryVerify(function() { l = view.item.maps.leafRegistry[top.oid("1")]; return !!l })
             backend.readOnly = true
             top.calls = []
             var ed = top.editorOf(l), was = ed.getText(0, ed.length)
@@ -524,14 +524,14 @@ Item {
             var sent = top.calls.filter(function(c) { return !/^(announce_presence|set_handle|start) /.test(c) })
             compare(sent, [])
             verify(!top.handleOf(l).visible)
-            verify(top.findBy(v, function(it) { return it.objectName === "readOnlyNote" }).visible)
+            verify(top.findBy(win.item, function(it) { return it.objectName === "readOnlyNote" }).visible)
             // An editor again: the same key goes through.
             backend.readOnly = false
             ed.deselect()
             ed.cursorPosition = 2
             keyClick(Qt.Key_X)
             tryVerify(function() { return top.calls.some(function(c) { return /^apply_block_edit /.test(c) }) })
-            compare(top.findBy(v, function(it) { return it.objectName === "readOnlyNote" }).visible, false)
+            compare(top.findBy(win.item, function(it) { return it.objectName === "readOnlyNote" }).visible, false)
             // As it was, for the tests after this one.
             keyClick(Qt.Key_Backspace)
             wait(300)
@@ -629,8 +629,8 @@ Item {
             if (data.caret === "title") backend.focusTitle({})
             else if (data.caret !== "none") v().focusBlockAt(top.oid(at), 2)
             wait(60)
-            tryVerify(function() { return !!Maps.m.leafRegistry[top.oid("60")] })
-            var l42 = Maps.m.leafRegistry[top.oid("42")], l45 = Maps.m.leafRegistry[top.oid("45")]
+            tryVerify(function() { return !!view.item.maps.leafRegistry[top.oid("60")] })
+            var l42 = view.item.maps.leafRegistry[top.oid("42")], l45 = view.item.maps.leafRegistry[top.oid("45")]
             scroll.contentY = l42.mapToItem(scroll.contentItem, 0, 0).y - 250
             wait(30)
             var before = scroll.contentY
@@ -662,7 +662,7 @@ Item {
             if (data.focus === "after") { wait(30); focus() }
             wait(300)
             scroll.contentYChanged.disconnect(see)
-            var inIt = top.editorOf(Maps.m.leafRegistry[top.oid("42")]).activeFocus
+            var inIt = top.editorOf(view.item.maps.leafRegistry[top.oid("42")]).activeFocus
             verify(Math.abs(low - before) < 40 && Math.abs(high - before) < 40, "from " + before + " to " + low + ".." + high)
             verify(inIt, "the caret is in the dropped block")
             top.forceActiveFocus()
@@ -677,7 +677,7 @@ Item {
         }
         function test_1_drag_layout_change(data) {
             reset([top.leaf("1", "alpha"), top.leaf("2", "beta"), top.leaf("3", "gamma")])
-            var l1 = Maps.m.leafRegistry[top.oid("1")], l3 = Maps.m.leafRegistry[top.oid("3")]
+            var l1 = view.item.maps.leafRegistry[top.oid("1")], l3 = view.item.maps.leafRegistry[top.oid("3")]
             verify(l1 && l3)
             var h = top.handleOf(l1)
             verify(h)
@@ -695,14 +695,14 @@ Item {
             wait(120)
             console.log(data.tag, "after release: dragOrigin", JSON.stringify(v().dragOrigin), "hover", JSON.stringify(v().hoverDrop), "calls", JSON.stringify(top.calls), "ms", Date.now() - t0)
             // can a new drag still start?
-            var l2 = Maps.m.leafRegistry[top.oid("2")]
+            var l2 = view.item.maps.leafRegistry[top.oid("2")]
             if (l2) { var h2 = top.handleOf(l2); mousePress(h2, 3, 8); console.log(data.tag, "second drag origin", v().dragOrigin); mouseRelease(h2, 3, 8) }
-            console.log(data.tag, "final dragOrigin", JSON.stringify(v().dragOrigin), "pool", Object.keys(Maps.m.leafPool).length)
+            console.log(data.tag, "final dragOrigin", JSON.stringify(v().dragOrigin), "pool", Object.keys(view.item.maps.leafPool).length)
         }
 
         function test_2_inflight_typing_vs_layout() {
             reset([top.leaf("1", "alpha"), top.leaf("2", "beta")])
-            var l1 = Maps.m.leafRegistry[top.oid("1")]
+            var l1 = view.item.maps.leafRegistry[top.oid("1")]
             var ed = top.editorOf(l1)
             ed.forceActiveFocus(); ed.cursorPosition = 5
             ed.insert(5, "X")
@@ -742,10 +742,10 @@ Item {
             var took = Date.now() - t
             verify(v().unbuilt, "the rest is still to come")
             verify(took < 150, "blocked for " + took + " ms")
-            tryVerify(function() { return !Maps.m.leafRegistry[top.oid("1")] }, 1000, "the page before is gone")
-            verify(v().unbuilt || Maps.m.leafRegistry[many[390].obj])
+            tryVerify(function() { return !view.item.maps.leafRegistry[top.oid("1")] }, 1000, "the page before is gone")
+            verify(v().unbuilt || view.item.maps.leafRegistry[many[390].obj])
             backend.focusBlock({ object: many[390].obj, caret: 2 })
-            tryVerify(function() { var l = Maps.m.leafRegistry[many[390].obj]; return l && l.editorFocused && l.caretPos() === 2 })
+            tryVerify(function() { var l = view.item.maps.leafRegistry[many[390].obj]; return l && l.editorFocused && l.caretPos() === 2 })
             verify(!v().unbuilt)
             // Changed while it is being made: ends as the last layout says.
             reset([top.leaf("1", "alpha")])
@@ -758,9 +758,9 @@ Item {
             // Laid out by the next frame.
             tryVerify(function() {
                 var y = -1
-                return fewer.every(function(n) { var was = y; return (y = Maps.m.leafRegistry[n.obj].mapToItem(v(), 0, 0).y) > was })
+                return fewer.every(function(n) { var was = y; return (y = view.item.maps.leafRegistry[n.obj].mapToItem(v(), 0, 0).y) > was })
             }, 2000, "each block in its place")
-            tryVerify(function() { return !Maps.m.leafRegistry[many[0].obj] })
+            tryVerify(function() { return !view.item.maps.leafRegistry[many[0].obj] })
             reset([top.leaf("1", "alpha")])
         }
         // A table's rows: made a few at a time, all there in the end; a row more or less keeps
@@ -775,7 +775,7 @@ Item {
             }
             function cells() {
                 var out = []
-                ;(function w(it) { for (var i = 0; i < it.children.length; i++) { var c = it.children[i]; if (c.naturalH !== undefined && c.cell) out.push(c); w(c) } })(Maps.m.leafRegistry[top.oid("5")])
+                ;(function w(it) { for (var i = 0; i < it.children.length; i++) { var c = it.children[i]; if (c.naturalH !== undefined && c.cell) out.push(c); w(c) } })(view.item.maps.leafRegistry[top.oid("5")])
                 return out
             }
             v().canvasOpen = false
@@ -797,10 +797,10 @@ Item {
             for (var i = 0; i < n; i++) a.push(top.leaf("" + (100 + i), "Paragraph " + i + " lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor."))
             var t0 = Date.now(); backend.nodes = a; wait(0); var t1 = Date.now()
             wait(300)
-            var revs = 0; for (var o in Maps.m.leafPool) if (Maps.m.leafPool[o]) revs += Maps.m.leafPool[o].renderRev
+            var revs = 0; for (var o in view.item.maps.leafPool) if (view.item.maps.leafPool[o]) revs += view.item.maps.leafPool[o].renderRev
             var b = a.slice(); b.splice(150, 0, top.leaf("x", ""))
             var t2 = Date.now(); backend.nodes = b; wait(0); var t3 = Date.now()
-            var revs2 = 0; for (var o2 in Maps.m.leafPool) if (Maps.m.leafPool[o2]) revs2 += Maps.m.leafPool[o2].renderRev
+            var revs2 = 0; for (var o2 in view.item.maps.leafPool) if (view.item.maps.leafPool[o2]) revs2 += view.item.maps.leafPool[o2].renderRev
             console.log("initial", n, "blocks:", t1 - t0, "ms; one-block insert (an Enter):", t3 - t2, "ms; editor re-renders on insert:", revs2 - revs)
             var t4 = Date.now()
             for (var k = 0; k < 20; k++) backend.blockUpdated({ object: top.oid("100"), text: "k" + k, spans: [{ text: "k" + k, marks: [] }], embeds: [], forced: false })
@@ -964,8 +964,9 @@ Item {
 
         function test_a_typst_page_shows_what_its_blocks_make() {
             backend.pageKind = "typst"
+            win.item.pagesWithCode = ""  // it is remembered between runs
             reset([top.leaf("c1", "= Title"), top.leaf("c2", "#let x = 1"), top.leaf("c3", "x\nbad")])
-            var l = function(s) { return Maps.m.leafRegistry[top.oid(s)] }
+            var l = function(s) { return view.item.maps.leafRegistry[top.oid(s)] }
             var says = function(leaf, t) { return top.findBy(leaf, function(it) { return it.text === t && it.visible }) }
             v().typst.margin = 120
             v().titleField.forceActiveFocus()
@@ -1082,9 +1083,9 @@ Item {
             // With all the code everything is source, what it makes under it.
             v().typst.toggleCode()
             tryVerify(function() { return !l("m1").hidden && !l("m0").faceOnly && l("m0").height > 110 })
-            verify(v().pagesWithCode.indexOf(v().currentPage) >= 0)
+            verify(win.item.pagesWithCode.indexOf(v().currentPage) >= 0)
             v().typst.toggleCode()
-            tryVerify(function() { return l("m1").hidden && l("m0").faceOnly && v().pagesWithCode === "" })
+            tryVerify(function() { return l("m1").hidden && l("m0").faceOnly && win.item.pagesWithCode === "" })
             // A mistake is told once, in the margin of the first block that has it.
             backend.broken = true
             v().typst.ask()
@@ -1157,7 +1158,7 @@ Item {
                 return Date.now() - t0 - 20
             }
             reset([code("c", lines.join("\n"))])
-            var l = Maps.m.leafRegistry[top.oid("c")]
+            var l = view.item.maps.leafRegistry[top.oid("c")]
             var ed = top.editorOf(l)
             compare(l.plainText(), lines.join("\n"))
             var at = 0; for (i = 0; i < 300; i++) at += lines[i].length + 1
@@ -1189,13 +1190,13 @@ Item {
                 l.spans = [{ text: text, marks: [], start: 0, end: text.length }]
                 return l
             }
-            var was = v().light
-            v().light = true
+            var was = win.item.light
+            win.item.light = true
             reset([code("r", "rust", "fn f<'a>(x: &'a str) {} // note\nplain"), code("p", "Proto", "message A {\n}"),
                    code("d", "diff", "-old\n+new"), code("n", "", "just text")])
             wait(50)
             function inks(s) {
-                var ed = top.editorOf(Maps.m.leafRegistry[top.oid(s)])
+                var ed = top.editorOf(view.item.maps.leafRegistry[top.oid(s)])
                 return ed.getFormattedText(0, ed.length)
             }
             function check(on, off) {
@@ -1205,17 +1206,17 @@ Item {
                         tryVerify(function() { return inks(s).indexOf(on[k]) !== -1 && inks(s).indexOf(off[k]) === -1 }, 1000, s + " " + k)
                     })
                     // The rest is in the block's own ink.
-                    verify(Qt.colorEqual(top.editorOf(Maps.m.leafRegistry[top.oid(s)]).color, on.codeBlockInk), s)
+                    verify(Qt.colorEqual(top.editorOf(view.item.maps.leafRegistry[top.oid(s)]).color, on.codeBlockInk), s)
                     ;[on, off].forEach(function(th) { compare(inks(s).indexOf(th.codeBlockInk), -1, s) })
                 }
                 compare(inks("r").indexOf(on.str), -1, "a lifetime is not a string")
             }
-            check(v().themeLight, v().themeDark)
-            v().light = false
-            check(v().themeDark, v().themeLight)
-            v().light = true
-            check(v().themeLight, v().themeDark)
-            v().light = was
+            check(win.item.themeLight, win.item.themeDark)
+            win.item.light = false
+            check(win.item.themeDark, win.item.themeLight)
+            win.item.light = true
+            check(win.item.themeLight, win.item.themeDark)
+            win.item.light = was
         }
 
         // ── Emacs keys ── "|" marks the caret, or the two ends of the selection.
@@ -1268,7 +1269,7 @@ Item {
 
         function test_4_surrogates() {
             reset([top.leaf("1", "a😀b")])
-            var l1 = Maps.m.leafRegistry[top.oid("1")]
+            var l1 = view.item.maps.leafRegistry[top.oid("1")]
             var ed = top.editorOf(l1)
             ed.forceActiveFocus()
             ed.insert(1, "😁")

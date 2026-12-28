@@ -13,8 +13,10 @@ it all to nool-host:
   bc04/src/nool_glue.inc     slot declarations (inside the class)
   bc04/src/nool_glue.cpp.inc slot definitions, the view-state setter
                                    table and the event-signal table
+  src/qml/Beside.qml               the same surface in QML, over ask_beside and besideSaid,
+                                   for the other half of a window in two
 
-Usage: gen_rep.py <contract.cddl> <out dir>   (or --check to compare)
+Usage: gen_rep.py <contract.cddl> <out dir> <qml dir>   (or --check to compare)
 """
 import re
 import sys
@@ -79,6 +81,10 @@ def render(cddl):
     rep.append("    // The sharp version of a picture whose original is in storage: { state: none | fetching |")
     rep.append("    // ready, ?data_url }.")
     rep.append("    SLOT(QVariant request_original(QVariantMap args))")
+    rep.append("    // The other half of a window in two has a session of its own. What is above, there: { method,")
+    rep.append("    // args }, and \"open\" for how it stands, { state, rows }; and what it says, { name, payload }.")
+    rep.append("    SLOT(QVariant ask_beside(QVariantMap call))")
+    rep.append("    SIGNAL(besideSaid(QVariantMap event))")
     rep.append("}")
 
     decl = ["// Rendered by bc04/tools/gen_rep.py. Do not edit."]
@@ -86,10 +92,11 @@ def render(cddl):
         decl.append(f"    QVariant {m}(QVariantMap args) override;")
     decl.append("    QVariant upload_image(QVariantMap args) override;")
     decl.append("    QVariant request_original(QVariantMap args) override;")
+    decl.append("    QVariant ask_beside(QVariantMap call) override;")
 
     defs = ["// Rendered by bc04/tools/gen_rep.py. Do not edit.", ""]
     for m in forwarded:
-        defs.append(f'QVariant NoolBackend::{m}(QVariantMap args) {{ return forward("{m}", args); }}')
+        defs.append(f'QVariant NoolBackend::{m}(QVariantMap args) {{ return forward(0, "{m}", args); }}')
     defs.append("")
     defs.append("// A view-state field (snake_case, as the contract names it) onto its PROP.")
     defs.append("void NoolBackend::setStateField(const QString& field, const QVariant& value)")
@@ -113,20 +120,49 @@ def render(cddl):
     defs.append("    return roles;")
     defs.append("}")
 
+    asks = forwarded + ["upload_image", "request_original"]
+    qml = ["// Rendered by bc04/tools/gen_rep.py from contracts/nool_backend.cddl. Do not edit.", "import QtQuick", "",
+           "// The session of the other half of a window in two, as if it were a backend: `first` is the real one,",
+           "// which passes on what is asked and said here.", "QtObject {", "    id: beside", "    property var first",
+           "    property bool hostReady: false", "    property var pageRows: []"]
+    qml += [f"    property var {camel(f)}" for f in state]
+    qml += [f"    signal {camel(e)}(var payload)" for e in events + ["upload_finished", "original_ready", "original_missing"]]
+    qml += ["",
+            "    function camel(s) { return s.replace(/_(.)/g, function(m, c) { return c.toUpperCase() }) }",
+            "    function take(state) { for (var k in state) beside[camel(k)] = state[k] }",
+            "    function ask(method, args) { return first.ask_beside({ method: method, args: args || {} }) }",
+            "    Component.onCompleted: logos.watch(ask(\"open\"), function(r) {",
+            "        if (!r || !r.state) return",
+            "        take(r.state)",
+            "        pageRows = r.rows",
+            "        hostReady = true",
+            "    }, function() {})",
+            "    property Connections hears: Connections {",
+            "        target: beside.first",
+            "        function onBesideSaid(ev) {",
+            "            if (ev.name === \"view_state_changed\") beside.take(ev.payload)",
+            "            else if (ev.name === \"pages\") beside.pageRows = ev.payload.rows",
+            "            else beside[beside.camel(ev.name)](ev.payload)",
+            "        }",
+            "    }", ""]
+    qml += [f'    function {m}(args) {{ return ask("{m}", args) }}' for m in asks]
+    qml.append("}")
+
     return {
         "nool.rep": "\n".join(rep) + "\n",
         "nool_glue.inc": "\n".join(decl) + "\n",
         "nool_glue.cpp.inc": "\n".join(defs) + "\n",
+        "Beside.qml": "\n".join(qml) + "\n",
     }
 
 
 def main():
     args = [a for a in sys.argv[1:] if a != "--check"]
     check = "--check" in sys.argv
-    out = Path(args[1])
+    out, view = Path(args[1]), Path(args[2])
     stale = []
     for name, body in render(args[0]).items():
-        p = out / name
+        p = (view if name.endswith(".qml") else out) / name
         if check:
             if not p.exists() or p.read_text() != body:
                 stale.append(name)

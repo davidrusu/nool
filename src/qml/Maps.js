@@ -1,4 +1,4 @@
-// Lookup tables NoolView fills key by key. They live here, in a library module, not in
+// Lookup tables Side.qml fills key by key. They live here, in a library module, not in
 // `property var`s: Qt 6.9's incremental garbage collector can free an object held only by a
 // QML var property while keys are still being added to it, and the next write crashes
 // (QV4::Object::insertMember on a freed object, seen as a SIGSEGV when many pages change at
@@ -7,7 +7,11 @@
 // `undefined` instead (readers treat it as absent), or use a Map (pageRowRegistry).
 .pragma library
 
-var m = {
+// By seat (Side.qml): each side of the window fills its own.
+var all = []
+function fresh(seat) { return all[seat] = make() }
+
+function make() { return {
     lastEditSeq: {},
     tookRev: {},
     imagePending: {},
@@ -22,7 +26,6 @@ var m = {
     knownPages: {},
     replyDrafts: {},
     leafRegistry: {},
-    seenPeers: {},
     leafPool: {},
     mathPending: {}
-}
+} }

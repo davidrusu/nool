@@ -12,7 +12,7 @@ Item {
     // The pictures' dots for a point.
     readonly property real dots: 0.85 * Screen.devicePixelRatio
     readonly property string ink: String(view.th.text)
-    // By page: { set, ink, height, parts: [{ url, x, y, w, h }] }, in points.
+    // By page: { set, ink, font, height, parts: [{ url, x, y, w, h }] }, in points.
     property var of: ({})
     property var wanted: []  // { page, set, ink }, the last first
     property var at: null
@@ -21,7 +21,8 @@ Item {
     readonly property int patience: 20000
 
     readonly property string space: view.joinedSpace
-    onSpaceChanged: {
+    onSpaceChanged: letGo()
+    function letGo() {
         for (var page in of) drop(of[page])
         of = ({})
         wanted = []
@@ -77,7 +78,7 @@ Item {
             y += b.height / 100
         })
         var now = without(it.page), was = of[it.page]
-        now[it.page] = { set: it.set, ink: it.ink, height: y, parts: parts }
+        now[it.page] = { set: it.set, ink: it.ink, height: y, parts: parts, font: r.font || "" }
         of = now
         if (was) drop(was)
         done()

@@ -296,7 +296,7 @@ Item {
         if (Emacs.isModifier(event.key)) return false
         var em = page.emacsKeys ? Emacs.command(event.key, event.modifiers, page.emacsPrefix) : "", m = motion(event)
         page.emacsPrefix = em === "prefix"
-        if (em === "prefix") return true
+        if (em === "prefix" || page.whole.command(em)) return true
         if (em === "search" || em === "searchBack") { page.seeker.ask(em === "search" ? 1 : -1); return true }
         if (event.matches(StandardKey.Undo) || em === "undo") { collapseToHead(); page.undo(false); return true }
         if (event.matches(StandardKey.Redo) || em === "redo") { collapseToHead(); page.undo(true); return true }

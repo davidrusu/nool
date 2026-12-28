@@ -1,7 +1,6 @@
 import QtQuick
 import "said.js" as Said
 import QtTest
-import "../../src/qml/Maps.js" as Maps
 
 // The view, the backend, the hub and the Typst engine, all real: run.sh in this folder.
 // Each step leaves a picture of the window in the hub's folder.
@@ -11,7 +10,8 @@ Item {
     property QtObject logos: Bridge { at: "http://127.0.0.1:47110/" }
     property string folder: ""
     Loader { id: loader; anchors.fill: parent; active: top.logos.backend !== null; source: "../../src/qml/NoolView.qml" }
-    readonly property var view: loader.item
+    readonly property var win: loader.item
+    readonly property var view: win ? win.side : null
     function here(name) { return String(Qt.resolvedUrl(name)).replace("file://", "") }
     function read(url) { var x = new XMLHttpRequest(); x.open("GET", url, false); x.send(); return x.responseText }
 
@@ -37,7 +37,10 @@ Item {
                 wait(12)
             }
         }
-        function init() { Maps.m.lastEditSeq = {} }
+        function init() {
+            if (top.win && top.win.two) { top.win.command("closeOther"); tryVerify(function() { return top.win.canSplit }, 5000) }
+            top.view.maps.lastEditSeq = {}
+        }
         function initTestCase() {
             top.logos.ask("where").then(function(w) { top.folder = w })
             tryVerify(function() { return top.folder !== "" })
@@ -153,11 +156,11 @@ Item {
             settled()
             top.view.hub.addComment(l.object, 2, 8)
             snap("comment")
-            top.view.light = false
+            top.win.light = false
             snap("dark")
-            top.view.light = true
+            top.win.light = true
             top.view.zoomOutToCanvas()
-            var cv = findChild(top.view, "canvasView")
+            var cv = findChild(top.win, "canvasView")
             wait(1000)
             var card = cv.cardItems.filter(function(c) { return c.key === cv.focusKey })[0], x = card.wx * cv.zoom + cv.tx
             verify(card.title !== "Formatting" && x > 100 && x < top.width / 2, "on its card, at " + x)
@@ -249,7 +252,7 @@ Item {
         function formatting() { return Array.prototype.filter.call(top.logos.backend.pageRows, function(p) { return p.title === "Formatting" })[0].obj }
         // A picture of all of the page.
         function whole(name) {
-            var was = top.height, host = findChild(top.view, "blocksHost")
+            var was = top.height, host = findChild(top.win, "blocksHost")
             top.height = Math.max(was, Math.min(8000, host.height + 260))
             wait(200)
             snap(name)
@@ -259,7 +262,7 @@ Item {
         // All is set, and drawn: until then the blocks still move.
         function allSet() { tryVerify(function() { return leaves().length > 0 && leaves().every(function(l) { return l.made && l.made.known && !l.made.waits && (!l.made.picture || !l.faceOnly || l.ground.picture) }) }, 60000) }
         function test_l_lab() {
-            top.view.light = true
+            top.win.light = true
             var first = get("canvas_create_doc", { parent: "", typst: true }).node
             tryVerify(function() { return top.logos.backend.pageRows.length > 1 })
             pages = { "Formatting": formatting() }
@@ -292,7 +295,7 @@ Item {
             get("canvas_tidy", { board: "" })
             top.view.zoomOutToCanvas()
             wait(1000)
-            var canvas = findChild(top.view, "canvasView"), faces = canvas.faces
+            var canvas = findChild(top.win, "canvasView"), faces = canvas.faces
             canvas.goTo({ k: "board", id: canvas.rootId })
             wait(1500)
             tryVerify(function() { return faces.at === null && faces.wanted.length === 0 }, 40000)
@@ -303,7 +306,7 @@ Item {
         // A long page scrolls to its end and back, whatever the pointer is over.
         function test_l_scrolling() {
             go(pages["Random walks"]); allSet()
-            var area = findChild(top.view, "docScroll"), page = area.contentItem, end = page.contentHeight - page.height, was = page.contentY
+            var area = findChild(top.win, "docScroll"), page = area.contentItem, end = page.contentHeight - page.height, was = page.contentY
             verify(end > 200)
             function roll(dy, to) {
                 for (var i = 0; i < 80 && Math.abs(page.contentY - to) > 1; i++) {
@@ -389,7 +392,7 @@ Item {
             snap("in a theorem")
             keys(t)
             top.view.leaveWriting()
-            top.view.light = false
+            top.win.light = false
             wait(1500)
             allSet()
             whole("dark theorem")
@@ -404,12 +407,12 @@ Item {
             allSet()
             whole("dark epidemic")
             top.view.zoomOutToCanvas()
-            var faces = findChild(top.view, "canvasView").faces
+            var faces = findChild(top.win, "canvasView").faces
             wait(1500)
             tryVerify(function() { return faces.at === null && faces.wanted.length === 0 }, 40000)
             wait(300)
             snap("dark lab")
-            top.view.light = true
+            top.win.light = true
         }
         // What there is now, against how it is to be (said.js): the blocks, the caret, the mistakes.
         property string at: ""
@@ -454,7 +457,7 @@ Item {
             fresh()
             type("Above\n/tab"); keyClick(Qt.Key_Return); say("table")
             keyClick(Qt.Key_Down); say("down in table"); keyClick(Qt.Key_Down); say("down"); keyClick(Qt.Key_Down); say("down out of table")
-            var tail = findChild(top.view, "pageTail"); mouseClick(tail, 100, 60); say("click below"); type("Below"); say("typed below"); snap("typed below")
+            var tail = findChild(top.win, "pageTail"); mouseClick(tail, 100, 60); say("click below"); type("Below"); say("typed below"); snap("typed below")
             var up = null
             top.logos.ask("upload_image", { object: leaf(-1).object, path: top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png") }).then(function(r) { up = r })
             tryVerify(function() { return up !== null }, 5000); say("picture")
@@ -663,7 +666,7 @@ Item {
                 verify(l.opened && !l.faceOnly && l.paired && l.written, srcs[i - 1])
                 compare(l.plainText(), srcs[i - 1])
                 wait(200); snap("code " + i)
-                if (i === 5) { top.view.light = false; wait(400); snap("code dark"); top.view.light = true; wait(300) }
+                if (i === 5) { top.win.light = false; wait(400); snap("code dark"); top.win.light = true; wait(300) }
                 press(button(i))
                 verify(!l.opened && l.faceOnly && l.editorFocused, "put away, and still written in")
                 top.view.leaveWriting(); mouseMove(top, 5, 5); wait(300)
@@ -684,7 +687,7 @@ Item {
             verify(d.hidden)
             mouseMove(top, m.x, m.y); wait(250)
             snap("offered in the margin")
-            top.view.light = false; wait(400); snap("offered dark"); top.view.light = true; wait(300)
+            top.win.light = false; wait(400); snap("offered dark"); top.win.light = true; wait(300)
             press(findChild(d, "defsCode"))
             verify(d.opened && !d.hidden)
             wait(200); snap("code of definitions")
@@ -724,7 +727,7 @@ Item {
             verify(l.opened && !l.faceOnly && l.plainText() === code)
             verify(findChild(l, "pair").visible)
             snap("table code")
-            top.view.light = false; wait(400); settled(); snap("table code dark"); top.view.light = true; wait(300)
+            top.win.light = false; wait(400); settled(); snap("table code dark"); top.win.light = true; wait(300)
             mouseClick(leaf(0).ground, 10, 8)
             settled()
             verify(!bar.visible)
@@ -854,7 +857,7 @@ Item {
             function cursor(said) { at = /cursor (\w+)/.exec(said)[1]; return said }
             var at = "", id = cursor(agent("create_page", { title: "Tides", blocks: ["= A first look", "#let heights = (1.2, 2.4, 3.1)", "The highest is #calc.max(..heights) m.", "Written by both"] })).split(" ")[1]
             tryVerify(function() { return panel.agents.length === 1 }, 4000); wait(200); snap("agents on")
-            top.view.light = false; wait(200); snap("agents dark"); top.view.light = true
+            top.win.light = false; wait(200); snap("agents dark"); top.win.light = true
             panel.close(); wait(200)
             var page = ""
             tryVerify(function() { var p = logos.backend.pageRows.filter(function(p) { return p.title === "Tides" })[0]; page = p ? p.obj || p.object || p.page : ""; return page.indexOf(id) === 0 }, 5000)
@@ -906,14 +909,14 @@ Item {
             fresh()
             var live = top.view.joinedSpace
             top.view.hub.leaveSpace(); tryVerify(function() { return top.view.joinedSpace === "" }, 5000); wait(900)
-            var field = findChild(top.view, "spaceField"), join = findChild(top.view, "joinButton")
+            var field = findChild(top.win, "spaceField"), join = findChild(top.win, "joinButton")
             snap("landing")
             field.text = "lab"; snap("landing new")
             mouseClick(join)
             tryVerify(function() { return /^lab~[0-9a-f]{16}$/.test(top.view.joinedSpace) }, 5000)
             var space = top.view.joinedSpace
             fresh(); type("only for us"); settled()
-            var panel = findChild(top.view, "peoplePanel"); panel.ask(); tryVerify(function() { return panel.known }, 3000); snap("people private")
+            var panel = findChild(top.win, "peoplePanel"); panel.ask(); tryVerify(function() { return panel.known }, 3000); snap("people private")
             var link = panel.invite; verify(/^nool:lab~[0-9a-f]{64}$/.test(link))
             panel.close(); top.view.hub.leaveSpace(); tryVerify(function() { return top.view.joinedSpace === "" }, 5000); wait(600)
             field.text = link; snap("landing link"); verify(join.enabled); mouseClick(join)
@@ -961,6 +964,258 @@ Item {
             snap("comments in a line")
         }
         // Emacs keys go by what the page says, not by its source.
+        // A page's title is in the font of its text, and so is its card's.
+        function test_x_title_font() {
+            var v = top.view, f = v.titleField.font
+            fresh(); allSet()
+            compare(v.typst.font, "Libertinus Serif"); compare(f.family, "Libertinus Serif")
+            var page = v.currentPage
+            leaf(0).edit({ pos: 0, removed: 0, inserted: "#set text(font: \"New Computer Modern\")\nSome words" })
+            settled(); allSet()
+            tryCompare(v.typst, "font", "New Computer Modern"); compare(v.titleField.font.family, v.typst.face("New Computer Modern"))
+            verify(v.typst.face("New Computer Modern") !== v.typst.face("Libertinus Serif"))
+            v.hub.renamePage(page, "A page of its own"); settled(); snap("title font")
+            v.zoomOutToCanvas()
+            var faces = findChild(v, "canvasView").faces
+            tryVerify(function() { return faces.of[page] && faces.of[page].font === "New Computer Modern" }, 20000)
+            snap("title font on a card")
+        }
+        // `=` is text until there is a space after it.
+        function test_x_a_mark_begins() {
+            fresh()
+            leaf(0).edit({ pos: 0, removed: 0, inserted: "#set heading(numbering: \"1.\")" }); settled()
+            top.view.openBlocks(leaf(0).object, ["x"]); settled(); allSet()
+            var l = leaf(1), high = l.made.height
+            l.focusAt(1); keyClick(Qt.Key_Backspace); settled()
+            type("="); say(); compare(l.plainText(), "="); compare(l.made.height, high, "no heading yet")
+            type("S"); say(); compare(l.made.height, high)
+            keyClick(Qt.Key_Backspace); type(" "); say(); type("S"); say(); compare(l.plainText(), "= S"); verify(l.made.height > high, "a heading")
+            snap("a heading begins")
+        }
+        // Two sides of the window: each a whole Nool, of one space and one person.
+        function test_x_two_sides() {
+            var w = top.win, one = w.side
+            fresh(); one.hub.renamePage(one.currentPage, "Shared"); type("= Together\nwords"); settled(); allSet()
+            var page = one.currentPage
+            verify(!findChild(w, "sidePath").visible)
+            type(" here"); keyClick(Qt.Key_X, Qt.MetaModifier); keyClick(Qt.Key_3)
+            verify(w.two, "C-x 3"); compare(w.side, one, "the keys stay")
+            tryVerify(function() { return w.other && w.other.currentPage === page && w.other.leaves().length === 2 }, 8000)
+            var two = w.other
+            verify(two !== one && two.maps !== one.maps)
+            tryVerify(function() { return two.typst.made[two.leaves()[1].object] }, 8000)
+            compare(one.leaves()[1].plainText(), "words here"); compare(two.leaves()[1].plainText(), "words here")
+            verify(two.x === 0 && Math.abs(two.width - w.width / 2) < 2 && Math.abs(one.width - two.width) < 2)
+            snap("two sides")
+            // What is written on one shows on the other, set there too.
+            type(", now"); settled()
+            tryVerify(function() { return two.leaves()[1].plainText() === "words here, now" }, 5000)
+            compare(texts()[1], "words here, now")
+            // Across, and undone there: it is the page's, not the side's.
+            keyClick(Qt.Key_X, Qt.MetaModifier); keyClick(Qt.Key_O)
+            compare(w.side, two); compare(one.leaves()[1].written, false)
+            var l = two.leaves()[1]; l.focusAt(1e9); wait(1100); type("!"); settled()
+            tryVerify(function() { return one.leaves()[1].plainText() === "words here, now!" }, 5000)
+            two.undo(false); settled();
+            tryVerify(function() { return one.leaves()[1].plainText() === "words here, now" }, 5000)
+            // Others are none: the two are one person.
+            wait(1500)
+            compare(one.presence.length, 0); compare(two.presence.length, 0)
+            // Another page there, and the boards; here the page stays.
+            var second = get("canvas_create_doc", { parent: "", typst: true }).node
+            two.hub.openPage(second)
+            tryVerify(function() { return two.currentPage === second }, 5000); compare(one.currentPage, page)
+            two.zoomOutToCanvas(); tryVerify(function() { return two.canvasOpen }); verify(!one.canvasOpen)
+            wait(600); snap("two sides, a canvas")
+            // A click goes over to the other.
+            mouseClick(one.leaves()[1].ground, 30, 8); compare(w.side, one)
+            type("x"); settled(); verify(/x/.test(one.leaves()[1].plainText()))
+            // Closed: the other has the window, and all of it is kept.
+            keyClick(Qt.Key_X, Qt.MetaModifier); keyClick(Qt.Key_0)
+            verify(!w.two); compare(w.side, two)
+            tryVerify(function() { return w.canSplit }, 5000, "the first seat is free")
+            compare(two.width, w.width); verify(two.canvasOpen); compare(two.joinedSpace.indexOf("live~"), 0)
+            // Its place is there again, with what was on it when it comes back.
+            two.readPage(page); tryVerify(function() { return two.leaves().length === 2 }, 5000)
+            verify(/x/.test(two.leaves()[1].plainText()))
+            w.split(); tryVerify(function() { return w.other && w.other.currentPage === page && w.other.leaves().length === 2 }, 8000)
+            w.command("closeSide"); tryVerify(function() { return w.canSplit }, 5000)
+            tryVerify(function() { return top.view.currentPage === page }, 5000)
+        }
+        // A page is set again when what all pages start with changes on the other side.
+        function test_x_formatting_beside() {
+            var w = top.win, one = w.side
+            fresh(); type("words"); settled(); allSet()
+            var page = one.currentPage
+            w.split(); tryVerify(function() { return w.other && w.other.leaves().length === 1 }, 8000)
+            var other = w.other
+            tryVerify(function() { return other.typst.font === "Libertinus Serif" }, 8000)
+            other.hub.openPage(formatting())
+            tryVerify(function() { return other.currentPage === formatting() && other.leaves().length > 0 }, 5000)
+            var l = other.leaves()[0], was = l.plainText()
+            l.edit({ pos: was.length, removed: 0, inserted: "\n#set text(font: \"New Computer Modern\")" })
+            tryVerify(function() { return one.typst.font === "New Computer Modern" }, 8000, "the page beside is set again")
+            snap("formatting beside")
+            l.edit({ pos: 0, removed: l.plainText().length, inserted: was })
+            tryVerify(function() { return one.typst.font === "Libertinus Serif" }, 8000)
+            w.command("closeOther"); tryVerify(function() { return w.canSplit }, 5000)
+        }
+        // Files dropped on the page go where the line shows, in their order.
+        function test_x_dropped_files() {
+            fresh(); type("one\ntwo"); settled(); allSet()
+            var area = findChild(top.win, "fileDrop"), url = "file://" + top.here("lab/boats.csv")
+            function at(l, low) { var p = l.mapToItem(area, 40, low ? l.height - 2 : 2); return area.place(p.x, p.y) }
+            compare(at(leaf(0), false).edge, "bottom"); compare(at(leaf(0), true).object, leaf(0).object)
+            compare(at(leaf(1), false).object, leaf(0).object); compare(at(leaf(1), false).edge, "top"); compare(at(leaf(1), true).object, leaf(1).object)
+            var p = leaf(1).mapToItem(area, 40, 2); area.over(p.x, p.y); wait(50); snap("where a file goes"); top.view.hoverDrop = null
+            var other = "file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")
+            area.put(leaf(0).object, [url, other])
+            // The host of the test does not say when it is done.
+            tryCompare(leaves(), "length", 2); tryVerify(function() { return leaves().length === 3 }, 4000); top.view.inserted(undefined)
+            tryVerify(function() { return leaves().length === 4 }, 4000); top.view.inserted(undefined); settled(); allSet()
+            compare(top.view.uploading, false); verify(/^#let boats = csv/.test(texts()[1]), texts()[1]); verify(/diamond/.test(texts()[2]), texts()[2]); snap("dropped")
+        }
+        // With Shift a link, a card, or what was found is on the other side.
+        function test_x_the_other_side() {
+            var w = top.win, one = w.side
+            fresh(); one.hub.renamePage(one.currentPage, "Goal"); type("there"); settled()
+            var goal = one.currentPage
+            fresh(); leaf(0).edit({ pos: 0, removed: 0, inserted: "See #link(\"nool:" + goal + "\")[goal] now" }); settled(); one.titleField.forceActiveFocus(); allSet(); tryVerify(function() { return leaf(0).ground.picture && leaf(0).faceOnly })
+            var page = one.currentPage, l = leaf(0), r = l.ground.positionToRectangle(l.plainText().indexOf("goal]") + 2), p = l.ground.mapToItem(top, r.x, r.y + 8)
+            mouseClick(top, p.x, p.y, Qt.LeftButton, Qt.ShiftModifier)
+            tryVerify(function() { return w.two && w.side !== one && w.side.currentPage === goal }, 8000); compare(one.currentPage, page)
+            var two = w.side
+            tryVerify(function() { return two.leaves().length === 1 && two.typst.made[two.leaves()[0].object] }, 5000)
+            two.leaves()[0].focusAt(2); w.across(); compare(w.side, one); wait(100)
+            // The caret there stands still.
+            var caret = findChild(two.leaves()[0], "faceCaret"); verify(caret.visible && Qt.colorEqual(caret.color, two.th.faint)); snap("a caret at rest")
+            // Found.
+            one.finder.ask(null); keyClick(Qt.Key_F); keyClick(Qt.Key_O); keyClick(Qt.Key_R); keyClick(Qt.Key_M); wait(200)
+            keyClick(Qt.Key_Return, Qt.ShiftModifier)
+            tryVerify(function() { return w.side === two && two.currentPage === formatting() }, 5000)
+            // Its card.
+            w.across(); one.canvasView && one.zoomOutToCanvas(); wait(700)
+            one.canvasView.openBeside({ obj: goal }); tryVerify(function() { return w.side === two && two.currentPage === goal && !two.canvasOpen }, 5000)
+            // From Formatting to where it shows.
+            w.command("closeSide"); tryVerify(function() { return w.canSplit }, 5000); compare(w.side, one)
+            one.readPage(page); tryVerify(function() { return one.currentPage === page }, 5000)
+            one.readPage(formatting()); tryVerify(function() { return one.currentPage === formatting() }, 5000)
+            var see = findChild(one, "seeOnPage"); tryVerify(function() { return see.visible }); mouseClick(see)
+            tryVerify(function() { return w.other && w.other.currentPage === page }, 8000); compare(w.side, one); wait(400); snap("see it on a page")
+        }
+        // What is beside something is as wide as its place, and goes back by its handle.
+        function test_x_beside_and_back() {
+            var v = top.view, file = "file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")
+            fresh(); type("one\ntwo " + "words ".repeat(30) + "\nthree"); settled(); allSet()
+            findChild(top.win, "fileDrop").put(leaf(1).object, [file]); tryVerify(function() { return leaves().length === 4 }, 4000); v.inserted(undefined); settled()
+            var pic = leaf(2).object, two = leaf(1).object; allSet()
+            leaf(2).edit({ pos: leaf(2).plainText().length - 2, removed: 0, inserted: ", width: 60%" }); settled(); allSet()
+            function inIt(o, what) {
+                tryVerify(function() {
+                    var l = v.leafOf(o), f = l.ground, p = f.picture
+                    return p && l.made.known && f.things.concat(f.lines.map(function(n) { return { x: n.stops[0].x, w: n.stops[n.stops.length - 1].x - n.stops[0].x } }))
+                        .every(function(t) { return t.x >= -1 && t.x + t.w <= l.width + 2 }) && Math.abs(p.w - 32 - l.width) < 3
+                }, 5000, what + ": " + v.leafOf(o).width + " " + JSON.stringify(v.leafOf(o).ground.things))
+            }
+            v.hub.dropBlock(v.leafOf(pic).origin, v.leafOf(two).origin, "right"); settled(); allSet()
+            verify(v.leafOf(pic).width < 400); inIt(pic, "a picture"); inIt(two, "text")
+            var t = v.leafOf(pic).ground.things[0]; verify(Math.abs(t.x + t.w / 2 - v.leafOf(pic).width / 2) < 3 && Math.abs(t.w - 0.6 * v.leafOf(pic).width) < 3)
+            snap("side by side")
+            // By its handle, which nothing covers.
+            var l = v.leafOf(pic), q = l.mapToItem(top, 60, 30); mouseMove(top, q.x, q.y); wait(200)
+            var h = findChild(l, "handle"); tryCompare(h, "opacity", 1); q = h.mapToItem(top, 8, 10)
+            var to = leaf(-1).mapToItem(top, 200, leaf(-1).height - 3)
+            mousePress(top, q.x, q.y); mouseMove(top, q.x + 20, q.y + 20); mouseMove(top, to.x, to.y - 4); mouseMove(top, to.x, to.y); wait(50); mouseRelease(top, to.x, to.y); settled(); allSet()
+            compare(v.leafIndex(pic), 3); compare(v.leafOf(pic).width, v.leafOf(two).width); inIt(pic, "back"); inIt(two, "text again"); snap("and back")
+        }
+        // A new picture is in the middle; a click takes it with what puts it there, so that it can be sized.
+        function test_x_a_picture_in_the_middle() {
+            fresh(); type("one"); settled(); allSet()
+            findChild(top.win, "fileDrop").put(leaf(0).object, ["file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")])
+            tryVerify(function() { return leaves().length === 2 }, 4000); top.view.inserted(undefined); settled(); allSet()
+            var pic = leaf(1), g = pic.ground
+            verify(/^#align\(center, image\("[^"]+"\)\)$/.test(pic.plainText()), pic.plainText())
+            mouseClick(g, g.width / 2, 40); settled()
+            verify(pic.chosenPicture, "taken: " + pic.plainText().substring(pic.caretPos()) + JSON.stringify(g.things))
+            pic.shapePicture("35%"); settled(); allSet()
+            verify(/^#align\(center, image\("[^"]+", width: 35%\)\)$/.test(pic.plainText()), pic.plainText())
+            verify(pic.chosenPicture && pic.chosenPicture.width === "35%")
+            var t = g.things[0]; verify(Math.abs(t.x + t.w / 2 - g.width / 2) < 3, "in the middle: " + t.x + " " + t.w + " " + g.width); snap("picture in the middle")
+            pic.shapePicture("60%"); settled(); allSet(); compare(pic.chosenPicture.width, "60%")
+            // Its code open, the words in the margin are beside the frame.
+            pic.open(0, 0); settled(); wait(300)
+            var b = findChild(pic, "sideButtons"), pair = findChild(pic, "pair")
+            verify(pair.visible)
+            verify(b.x >= pair.x + pair.width || b.x + b.width <= pair.x + pair.width, "beside the frame"); snap("words beside the frame")
+        }
+        // An address is copied: Basecamp opens none.
+        function test_x_an_address() {
+            fresh(); type("See https://logos.co now"); settled(); allSet()
+            var l = leaf(0), r = l.ground.positionToRectangle(12), p = l.ground.mapToItem(top, r.x, r.y + 8)
+            mouseClick(top, p.x, p.y, Qt.LeftButton, Qt.ControlModifier); wait(300)
+            compare(top.view.fromClipboard(), "https://logos.co"); verify(findChild(top.win, "toast").visible); snap("an address")
+        }
+        // Words that are in no dictionary are marked, on the page and in its source.
+        function test_x_spelling() {
+            fresh(); type("We recieve $xzy$ and nooly wlak "); settled(); allSet()
+            var l = leaf(0), menu = findChild(top.win, "spellingMenu"), alt = function(k) { keyClick(k, Qt.AltModifier) }
+            function wrong() { return l.misspelt.map(function(w) { return l.plainText().substring(w.from, w.to) }).join(" ") }
+            tryVerify(function() { return wrong() === "recieve nooly wlak" })
+            compare(l.misspeltRects.length, 3); snap("misspelt")
+            // A right click offers what was meant.
+            var r = l.ground.positionToRectangle(6), p = l.ground.mapToItem(top, r.x, r.y + 8)
+            mouseClick(top, p.x, p.y, Qt.RightButton); tryVerify(function() { return menu.opened })
+            compare(top.view.spelling.offers[0], "receive"); snap("what it may be")
+            keyClick(Qt.Key_Return); settled(); allSet()
+            compare(l.plainText(), "We receive $xzy$ and nooly wlak "); tryVerify(function() { return wrong() === "nooly wlak" })
+            // It is written on where it was put.
+            verify(l.editorFocused); compare(l.caretPos(), 10)
+            // One of one's own, from the keys; and out again.
+            keyClick(Qt.Key_End); alt(Qt.Key_B); alt(Qt.Key_B); keyClick(Qt.Key_Dollar, Qt.AltModifier); tryVerify(function() { return menu.opened })
+            compare(top.view.spelling.word.text, "nooly"); mouseClick(findChild(menu.contentItem, "keepWord")); tryVerify(function() { return wrong() === "wlak" })
+            keyClick(Qt.Key_Dollar, Qt.AltModifier); tryVerify(function() { return menu.opened }); compare(top.view.spelling.own, true)
+            mouseClick(findChild(menu.contentItem, "keepWord")); tryVerify(function() { return wrong() === "nooly wlak" })
+            // In the source as well, and nowhere when it is turned off.
+            l.open(); wait(300); compare(l.misspeltRects.length, 1); snap("misspelt in the source")
+            top.win.checksSpelling = false; tryVerify(function() { return l.misspelt.length === 0 }); top.win.checksSpelling = true
+        }
+        // After a heading the caret is where the letter then is.
+        function test_x_enter_after_a_heading() {
+            fresh(); type("= Venezuela"); settled(); allSet()
+            keyClick(Qt.Key_Return); settled(); allSet()
+            function at() { var g = leaf(1).ground, r = g.positionToRectangle(0), p = g.mapToItem(top, r.x, r.y); return Math.round(p.x) + "," + Math.round(p.y) + " " + Math.round(r.height) }
+            compare(top.view.caretBlock().object, leaf(1).object); compare(leaf(1).plainText(), "")
+            var empty = at(), high = leaf(1).height; snap("after a heading")
+            type("A"); settled(); allSet()
+            compare(leaf(1).plainText(), "A"); compare(at(), empty); compare(leaf(1).height, high); snap("its first letter")
+            keyClick(Qt.Key_Backspace); settled(); allSet(); compare(at(), empty)
+            // One more goes on below, and Backspace comes back.
+            keyClick(Qt.Key_Return); settled(); allSet(); compare(leaves().length, 3); keyClick(Qt.Key_Backspace); settled(); compare(leaves().length, 2)
+        }
+        // The keys of the page, in every field.
+        function test_x_emacs_in_fields() {
+            var v = top.view, ctl = function(k) { keyClick(k, Qt.MetaModifier) }, alt = function(k) { keyClick(k, Qt.AltModifier) }
+            function works(f, what, edited) {
+                f.forceActiveFocus(); tryVerify(function() { return f.activeFocus }, 1000, what)
+                f.selectAll(); keyClick(Qt.Key_Backspace); type("one two three")
+                compare(f.text, "one two three", what)
+                ctl(Qt.Key_A); compare(f.cursorPosition, 0, what + " C-a"); alt(Qt.Key_F); compare(f.cursorPosition, 3, what + " M-f")
+                ctl(Qt.Key_F); ctl(Qt.Key_Space); alt(Qt.Key_F); compare(f.selectedText, "two", what + " the region")
+                ctl(Qt.Key_W); compare(f.text, "one  three", what + " C-w"); ctl(Qt.Key_E); ctl(Qt.Key_Y); compare(f.text, "one  threetwo", what + " C-y")
+                /* M-backspace is "undo" where there is no Mac */ alt(Qt.Key_B); alt(Qt.Key_D); compare(f.text, "one  ", what + " M-d")
+                ctl(Qt.Key_Y); alt(Qt.Key_Y); compare(f.text, "one  two", what + " M-y")
+                ctl(Qt.Key_A); ctl(Qt.Key_D); compare(f.text, "ne  two", what + " C-d"); ctl(Qt.Key_K); compare(f.text, "", what + " C-k")
+                type("ab"); ctl(Qt.Key_T); compare(f.text, "ba", what + " C-t"); ctl(Qt.Key_X); keyClick(Qt.Key_H); compare(f.selectedText, "ba", what + " C-x h")
+                ctl(Qt.Key_G); compare(f.selectedText, "", what + " C-g"); ctl(Qt.Key_Space); ctl(Qt.Key_B); type("c"); alt(Qt.Key_B); compare(f.selectedText, "", what + " typing ends the region")
+            }
+            fresh()
+            works(v.titleField, "the title"); settled()
+            ctl(Qt.Key_N); compare(v.caretBlock().object, leaf(0).object)
+            v.finder.ask(); var find = null; tryVerify(function() { find = findChild(v.finder, "findField") || findChild(v.finder.contentItem, "findField"); return find && find.activeFocus })
+            works(find, "Find"); v.finder.close()
+            var cv = findChild(v, "canvasView")
+            verify(v.fields === cv.fields)
+        }
         function test_x_emacs() {
             fresh()
             leaf(0).edit({ pos: 0, removed: 0, inserted: "= The first part" })
@@ -1251,7 +1506,7 @@ Item {
         }
         function test_c_patience() { top.view.typst.patience = 1200 }
         function test_q_an_old_document_as_typst() {
-            top.view.light = true
+            top.win.light = true
             var old = get("canvas_create_doc", { parent: "", x: 600, y: 600 }).node
             go(old)
             mouseClick(leaf(0), 60, 10)

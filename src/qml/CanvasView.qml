@@ -28,10 +28,12 @@ Item {
     // ── in ────────────────────────────────────────────────────────────────
     property bool light: true
     property string proseFont: Qt.application.font.family
+    property var fields: null  // FieldKeys
     // NoolView's backend helper: call(method, args, onOk, onErr) queued, direct(...) for reads.
     property var hub: null
     property bool ready: false
     property bool active: false
+    property bool bare: false  // the path is in the bar above (SideBar.qml)
     property string space: ""
     // The root board is the space itself, so it goes by the space's name.
     readonly property string rootName: space !== "" ? space.split("~")[0] : "Root"
@@ -49,6 +51,7 @@ Item {
     // ── out ───────────────────────────────────────────────────────────────
     // A document card is being opened: open the page now (the lens covers the swap).
     signal enterDoc(string obj)
+    signal openBeside(var row)  // with Shift: on the other side of the window
     // The lens has filled the view: show the editor.
     signal editorReached()
     signal leaving()  // for another place on it
@@ -1881,6 +1884,7 @@ Item {
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         enabled: !boardDel.b.root || boardDel.isCur
                         onTapped: {
+                            if (point.modifiers & Qt.ShiftModifier && !boardDel.b.root) { cv.openBeside({ obj: boardDel.b.obj, parents: true }); return }
                             cv.forceActiveFocus()
                             if (!boardDel.isCur && !boardDel.b.root) cv.goTo({ k: "board", id: boardDel.b.obj })
                         }
@@ -2247,6 +2251,7 @@ Item {
                         acceptedButtons: Qt.LeftButton
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: {
+                            if (point.modifiers & Qt.ShiftModifier) { cv.openBeside({ obj: card.p.obj }); return }
                             cv.forceActiveFocus()
                             if (card.px >= 0.7 * cv.closeK) cv.enterEditor(card.p)
                             else cv.goTo({ k: "card", key: card.p.key })
@@ -2414,13 +2419,18 @@ Item {
     }
 
     // ── chrome ────────────────────────────────────────────────────────────
+    function goCrumb(c) {
+        if (c.key) goTo({ k: "card", key: c.key })
+        else if (c.id === rootId) goTo({ k: "root" })
+        else goTo({ k: "board", id: c.id })
+    }
     // The path along the top, as plain text; each segment goes there.
     Item {
         id: pathBar
         x: 18; y: 12
         height: 32
         width: Math.min(cv.width - toolBar.width - 48, crumbRow.implicitWidth)
-        visible: cv.crumbs.length > 0
+        visible: cv.crumbs.length > 0 && !cv.bare
         clip: true
         MouseArea { anchors.fill: parent }
         Row {
@@ -2454,12 +2464,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler {
-                            onTapped: {
-                                var c = crumb.modelData
-                                if (c.key) cv.goTo({ k: "card", key: c.key })
-                                else if (c.id === cv.rootId) cv.goTo({ k: "root" })
-                                else cv.goTo({ k: "board", id: c.id })
-                            }
+                            onTapped: cv.goCrumb(crumb.modelData)
                         }
                     }
                 }
@@ -2937,6 +2942,7 @@ Item {
                 background: Rectangle { color: cv.bg; radius: 7; border.color: nameField.activeFocus ? cv.accent : cv.line2 }
                 onAccepted: renamer.commit()
                 Keys.onEscapePressed: renamer.close()
+                Keys.onPressed: function(event) { event.accepted = cv.fields.press(nameField, event) }
             }
         }
         function commit() {
@@ -3204,12 +3210,13 @@ Item {
     component FaceTitle: Text {
         id: faceTitle
         property var c: null
+        property string family: cv.proseFont
         textFormat: Text.PlainText
         x: cv.faceX; y: cv.faceY
         width: cv.cardW - 2 * cv.faceX
         text: c.lod === "dot" ? "" : c.p.title
         color: cv.fg
-        font.family: cv.proseFont; font.weight: 650
+        font.family: family; font.weight: 650
         // From afar as large as the title's room takes.
         font.pixelSize: c.lod === "near" ? 28 : c.lod === "mid" ? 38 : 46
         fontSizeMode: c.lod === "far" ? Text.Fit : Text.FixedSize
@@ -3232,10 +3239,13 @@ Item {
         readonly property int halved: !c.seen ? 4 : Math.max(0, Math.min(4, Math.floor(Math.log2(cv.faces.dots / (sheet.by * c.px * Screen.devicePixelRatio)))))
         property real title: 0
         readonly property string named: c.p.title
+        // The title's, as on the page.
+        readonly property string family: c.page ? cv.faces.view.typst.face(c.page.font) : cv.proseFont
         onNamedChanged: measure()
+        onFamilyChanged: measure()
         Component.onCompleted: measure()
-        function measure() { title = cv.heightOf(named, cv.cardW - 2 * cv.faceX, 38, 650, 2, 1, cv.proseFont) }
-        FaceTitle { c: setPage.c; height: setPage.title }
+        function measure() { title = cv.heightOf(named, cv.cardW - 2 * cv.faceX, 38, 650, 2, 1, family) }
+        FaceTitle { c: setPage.c; family: setPage.family; height: setPage.title }
         Item {
             id: sheet
             // Some of a picture may be left of its column.

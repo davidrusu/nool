@@ -19,6 +19,7 @@
 #include "util.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -330,7 +331,7 @@ ui::Hub_status status_of(hw::Network_state s, const std::optional<std::string>& 
 
 class Backend final : public ::logos::module::NoolBackendBase {
 public:
-    explicit Backend(const ::logos::sdk::ModuleInit& init) : svc_(init.services), sid_(random_hex(6)) {
+    explicit Backend(const ::logos::sdk::ModuleInit& init) : svc_(init.services) {
         view_.hub_status = ui::Hub_status::Initialising;
         view_.status_message = "Starting...";
         HubLink::Sink sink;
@@ -449,18 +450,18 @@ public:
                 if (!made) return false;
                 space = made->space;
             }
-            return go_locked(*c, space, e);
+            return go_locked(*c, space, e, r.page ? parse_id(*r.page) : std::nullopt);
         });
     }
 
-    Result<ui::Leave_space_response> leave_space(Invocation&, const ui::Leave_space_request&) override {
+    Result<ui::Leave_space_response> leave_space(Invocation&, const ui::Leave_space_request& r) override {
         return run<ui::Leave_space_response>([&](Err& e) {
             if (space_.empty()) return true;
             auto c = hub_locked(e);
             if (!c) return false;
             hw::Leave_space_request q;
             q.space = space_;
-            if (!ok_of(c->leave_space(q), e)) return false;
+            if (!r.here.value_or(false) && !ok_of(c->leave_space(q), e)) return false;
             close_page_locked();
             set_space_locked("");
             hub_pages_.clear();
@@ -1532,6 +1533,43 @@ public:
         });
     }
 
+    Result<ui::Misspelt_response> misspelt(Invocation&, const ui::Misspelt_request& r) override {
+        return answer<ui::Misspelt_response>([&](Err& e, auto& out) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_misspelt_request q;
+            q.texts = r.texts;
+            q.typst = r.typst;
+            auto ok = ok_of(c->kb_misspelt(q), e);
+            if (!ok) return false;
+            for (const auto& words : ok->words) {
+                auto& to = out.words.emplace_back();
+                for (const auto& w : words) {
+                    auto& it = to.emplace_back();
+                    it.start = w.start;
+                    it.end = w.end;
+                }
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Spelling_response> spelling(Invocation&, const ui::Spelling_request& r) override {
+        return answer<ui::Spelling_response>([&](Err& e, auto& out) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_spelling_request q;
+            q.word = r.word;
+            q.own = r.own;
+            auto ok = ok_of(c->kb_spelling(q), e);
+            if (!ok) return false;
+            out.known = ok->known;
+            out.own = ok->own;
+            out.offers = ok->offers;
+            return true;
+        });
+    }
+
     Result<ui::Look_response> look(Invocation&, const ui::Look_request& r) override {
         Err e;
         hw::Kb_look_request q;
@@ -1773,6 +1811,7 @@ public:
         q.ink = r.ink;
         q.since = r.since;
         q.face = r.face;
+        q.side = r.side;
         for (const auto& o : r.open) {
             const auto block = parse_id(o.object);
             if (!block) continue;
@@ -1808,6 +1847,7 @@ public:
         arm.page = hex(q.page);
         arm.formatting = mistakes(ok->formatting);
         arm.laying = ok->laying;
+        arm.font = ok->font;
         arm.said = ok->said;
         for (const auto& b : ok->gone) arm.gone.push_back(hex(b));
         for (const auto& b : ok->blocks) {
@@ -2043,7 +2083,7 @@ public:
             // The name is the user's chosen handle, never an OS identity: presence is
             // broadcast to the whole space.
             handle_ = clip(std::string(trim(r.handle)), 64);
-            if (last_presence_.empty() || space_.empty()) return true;
+            if (last_presence_.empty() || space_.empty() || announcer_ != this) return true;
             last_presence_ = presence_state();  // a heartbeat replays it verbatim
             auto c = hub_locked(e);
             return c && announce_locked(*c, e);
@@ -2317,7 +2357,7 @@ private:
         return std::nullopt;
     }
 
-    bool go_locked(HubClient& c, const std::string& space, Err& e) {
+    bool go_locked(HubClient& c, const std::string& space, Err& e, const std::optional<Id>& page = std::nullopt) {
         if (space == space_) return true;  // already here: keep the open page
         hw::Join_space_request q;
         q.space = space;
@@ -2329,7 +2369,7 @@ private:
         read_space_locked(c);
         refresh_spaces_locked(c);
         rebuild_pages_locked(c);
-        open_first_page_locked(c);
+        if (!page || !open_page_locked(c, *page)) open_first_page_locked(c);
         return true;
     }
 
@@ -2555,6 +2595,7 @@ private:
         auto ok = ok_of(c.kb_page_tree(q), e);
         if (!ok) return unread("the page list", e);
         hub_pages_ = std::move(ok->pages);
+        set(view_.formatting, patch_.formatting, ok->formatting);
         std::vector<ui::Page_row> rows;
         rows.reserve(hub_pages_.size());
         for (const auto& p : hub_pages_) {
@@ -2762,6 +2803,7 @@ private:
         hw::Announce_presence_request q;
         q.space = space_;
         q.state = last_presence_;
+        announcer_ = this;
         return ok_of(c.announce_presence(q), e).has_value();
     }
 
@@ -2797,7 +2839,7 @@ private:
             return;
         }
         Err e;
-        if (!last_presence_.empty()) announce_locked(c, e);  // outlive the hub's presence TTL
+        if (!last_presence_.empty() && announcer_ == this) announce_locked(c, e);  // outlive the hub's presence TTL
         read_status_locked(c, false);
         read_space_locked(c);
         if (review_due_) {
@@ -2985,7 +3027,10 @@ private:
     };
     std::map<std::string, Chain> chain_;
     std::map<std::string, Upload> uploads_;
-    std::string sid_;
+    // A window in two halves has a session for each, and is one person: the one who is where the
+    // last of them said.
+    inline static const std::string sid_ = random_hex(6);
+    inline static std::atomic<const Backend*> announcer_{nullptr};
     std::string handle_;
     std::string last_presence_;
     std::string page_seen_;

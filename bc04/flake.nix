@@ -70,7 +70,7 @@
           cp -R --no-preserve=mode,ownership ${nool}/src/qml/. $out/src/qml/
           cp -R --no-preserve=mode,ownership ${nool}/src/icons/. $out/src/icons/
           python3=${(pkgsFor system).python3}/bin/python3
-          $python3 ${./tools/gen_rep.py} ${nool}/contracts/nool_backend.cddl $out/src --check
+          $python3 ${./tools/gen_rep.py} ${nool}/contracts/nool_backend.cddl $out/src ${nool}/src/qml --check
         '';
 
       moduleFor =

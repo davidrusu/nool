@@ -36,7 +36,7 @@ fn get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     m.iter().find(|(k, _)| text(k).as_deref() == Some(key)).map(|(_, v)| v)
 }
 
-unsafe extern "C" fn view_event(who: *mut c_void, name: *const c_char, data: *const u8, len: usize) {
+unsafe extern "C" fn view_event(who: *mut c_void, _: c_int, name: *const c_char, data: *const u8, len: usize) {
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     if name.contains("error") {
         println!("{}: {name}: {:?}", who as usize, unsafe { std::slice::from_raw_parts(data, len) }.escape_ascii().to_string());

@@ -1,6 +1,5 @@
 import QtQuick
 import "KbText.js" as KbText
-import "Maps.js" as Maps
 import "Markup.js" as Markup
 
 // What came of a block of Typst, as the page has it, and written on as if it were text: the letters
@@ -27,11 +26,13 @@ Item {
     property string text: ""      // as the editor has it now
     property bool live: false     // it is written on
     property bool active: false   // and has the caret
+    property bool rests: false    // has it, on the side of the window that is not written on
     property int cursor: 0
     property int from: 0          // of what is chosen
     property int to: 0
     property var formula: null    // the one that is written, { from, to }
     property var noted: []        // what there are comments on, [{ from, to }]
+    property var misspelt: []     // the words that are in no dictionary, [{ x, y, w, h }]
     property var found: []        // what a search has found, [{ x, y, w, h, on }]; `on`: the one it is at
     readonly property int length: text.length
     readonly property real lineHeight: 21
@@ -243,6 +244,10 @@ Item {
         model: face.live ? face.found : []
         Found { th: face.view.th }
     }
+    Repeater {
+        model: face.live ? face.misspelt : []
+        Misspelt { light: face.view.light }
+    }
     Image {
         id: image
         objectName: "facePicture"
@@ -263,7 +268,7 @@ Item {
             readonly property string artifact: modelData.to.substring(8)
             x: modelData.x; y: modelData.y; width: modelData.w; height: modelData.h
             opacity: face.old ? 0.35 : 1
-            source: (face.view.imageCacheRev, Maps.m.originals[artifact] === "shown" ? Maps.m.imageCache[artifact] : "")
+            source: (face.view.imageCacheRev, view.maps.originals[artifact] === "shown" ? view.maps.imageCache[artifact] : "")
             fillMode: Image.PreserveAspectCrop
             mipmap: true
             asynchronous: true
@@ -275,18 +280,18 @@ Item {
     Rectangle {
         id: caret
         objectName: "faceCaret"
-        visible: face.live && face.active && face.from === face.to
+        visible: face.live && (face.active || face.rests) && face.from === face.to
         x: face.cursorRectangle.x - 0.5; y: face.cursorRectangle.y - 1
         width: 1.5; height: face.cursorRectangle.height + 4
-        color: face.view.th.text
-        opacity: blink.on ? 1 : 0
+        color: face.rests ? face.view.th.faint : face.view.th.text
+        opacity: blink.on || face.rests ? 1 : 0
         onXChanged: blink.again()
         onYChanged: blink.again()
         onVisibleChanged: blink.again()
         Timer {
             id: blink
             property bool on: true
-            function again() { on = true; if (caret.visible) restart(); else stop() }
+            function again() { on = true; if (caret.visible && !face.rests) restart(); else stop() }
             interval: Qt.styleHints.cursorFlashTime / 2
             repeat: true
             onTriggered: on = !on

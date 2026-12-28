@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Window
-import "Maps.js" as Maps
 
 // The open page as a Typst document: what the hub makes of its blocks (nool_module kb_typeset),
 // asked for again whenever the page or its look changes, and while some of it is still running. One request at a time, so a document
@@ -27,6 +26,17 @@ Item {
     // picture and defs are from before the mistakes, which are often another block's, half written.
     property var made: ({})
     property int said: 0  // the answer it is from
+    // The font the page's text begins in: its title is in the same.
+    property string font: ""
+    // The fonts Typst has of its own, bold, as they are for titles.
+    readonly property var bold: ({ "Libertinus Serif": libertinus, "New Computer Modern": computerModern, "New Computer Modern Math": computerModern, "DejaVu Sans Mono": dejaVu })
+    FontLoader { id: libertinus; source: "fonts/LibertinusSerif-Bold.otf" }
+    FontLoader { id: computerModern; source: "fonts/NewCM10-Bold.otf" }
+    FontLoader { id: dejaVu; source: "fonts/DejaVuSansMono-Bold.ttf" }
+    function face(family) {
+        var f = bold[family] || libertinus
+        return f.status === FontLoader.Ready ? f.name : view.proseFont
+    }
     // What is being done: the block that runs, else how long the page is being laid out (or -1).
     property var at: null
     property real laying: -1
@@ -44,10 +54,10 @@ Item {
     // in the margin beside them, in order, each below the last; or, where there is no room for
     // one, behind a thread. `code` brings every block back.
     readonly property bool roomy: margin >= 120
-    property var withCode: []  // pages
+    readonly property var withCode: view.whole.pagesWithCode === "" ? [] : view.whole.pagesWithCode.split(" ")  // pages
     readonly property bool code: withCode.indexOf(page) >= 0
     function toggleCode() {
-        withCode = code ? withCode.filter(function(p) { return p !== page }) : withCode.concat([page]).slice(-200)
+        view.whole.pagesWithCode = (code ? withCode.filter(function(p) { return p !== page }) : withCode.concat([page]).slice(-200)).join(" ")
     }
     property real reach: 0     // how far down the margin goes
     property var run: []       // the blocks a thread was opened to
@@ -161,7 +171,7 @@ Item {
         if (next !== "" || column <= 0 || object === page || pages.some(function(p) { return p.page === object && p.look === look })) return
         var of = look, l = of.split(" ")
         next = object
-        view.hub.direct("typeset", { width: Number(l[0]), scale: Number(l[1]), ink: l[2], open: [], card: object }, function(r) {
+        view.hub.direct("typeset", { width: Number(l[0]), scale: Number(l[1]), ink: l[2], open: [], card: object, side: view.seat }, function(r) {
             typst.next = ""
             var made = {}, urls = {}, blocks = view.plainList(r.blocks)
             if (object === typst.page || of !== look || blocks.some(function(b) { return b.waits })) return
@@ -197,6 +207,8 @@ Item {
         ignoreUnknownSignals: true
         function onBlockUpdated() { typst.ask() }
         function onLayoutChanged() { typst.ask() }
+        // What it starts with has changed, on another page.
+        function onFormattingChanged() { typst.ask() }
     }
     // Not by a timer: those wait for the next frame.
     function ask() {
@@ -209,7 +221,7 @@ Item {
         asked = true
         asLook = look
         stale = false
-        var what = { width: Number(l[0]), scale: Number(l[1]), ink: l[2], open: opened }
+        var what = { width: Number(l[0]), scale: Number(l[1]), ink: l[2], open: opened, side: view.seat }
         if (said > 0) what.since = said
         if (writing) what.writing = writing
         view.hub.direct("typeset", what,
@@ -227,6 +239,7 @@ Item {
         if (said > 0 && r.said === said + 1)
             for (var o in were) if (gone.indexOf(o) < 0) now[o] = were[o]
         said = r.said
+        if (r.font) font = r.font
         shownLook = asLook
         var place = {}, runs = -1
         view.flatLeaves.forEach(function(n, i) { place[n.obj] = i })
@@ -253,7 +266,7 @@ Item {
     }
     // Only the block itself hears of it: on a long page all others are as they were.
     function tell(object) {
-        var l = Maps.m.leafRegistry[object]
+        var l = view.maps.leafRegistry[object]
         if (l) l.made = made[object]
     }
     // What is shown of a block now. `ran`: it is known what it defines. `urls`: the pictures its
@@ -289,8 +302,8 @@ Item {
         var u = px / 100
         return {
             name: p.name, url: view.pictures.take(p.data_url), text: p.text || "",
-            // Drawn with as much around it on the left as on the right.
-            x: (column - p.width * u) / 2, y: p.top * u, w: p.width * u, h: p.height * u,
+            // Drawn with as much around it on the left as above.
+            x: p.top * u, y: p.top * u, w: p.width * u, h: p.height * u,
             lines: view.plainList(p.lines).map(function(l) {
                 var stops = []
                 for (var i = 0; i < l.x.length; i++) stops.push({ x: l.x[i] * u, at: l.at[i] })
@@ -305,6 +318,11 @@ Item {
     // Of these pictures, those that are not still `shown`.
     function release(urls, shown) {
         for (var name in urls) if (!shown[name]) view.pictures.drop(urls[name].url)
+    }
+    function letGo() {
+        forget(function() { return true })
+        release(urls, {})
+        urls = ({})
     }
     function forgetOne() { var last = pages[pages.length - 1]; return forget(function(p) { return p === last }) }
 }

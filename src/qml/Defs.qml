@@ -176,7 +176,7 @@ Column {
             if (up || event.key === Qt.Key_Down) step((up ? 1 : -1) * (event.modifiers & Qt.ShiftModifier ? 10 : 1))
             else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) { if (take()) leave() }
             else if (event.key === Qt.Key_Escape) { text = defs.turning.text; leave() }
-            else return
+            else if (!defs.view.fields.press(field, event)) return
             event.accepted = true
         }
         onActiveFocusChanged: {
@@ -356,6 +356,7 @@ Column {
                 onAccepted: time.leave()
                 onActiveFocusChanged: if (!activeFocus) { time.set(Number(text)); defs.aside = false; defs.leaf.settle() }
                 Keys.onEscapePressed: { text = defs.made.limit; time.leave() }
+                Keys.onPressed: function(event) { event.accepted = defs.view.fields.press(seconds, event) }
                 Rectangle { visible: time.writing; width: parent.width; height: 1; y: parent.height; color: defs.view.th.dimmer }
             }
             Label { text: " s"; color: seconds.color; font: seconds.font }

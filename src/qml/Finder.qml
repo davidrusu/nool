@@ -69,7 +69,7 @@ Popup {
         active = Math.max(0, Math.min(found.length - 1, active + by))
         foundList.positionViewAtIndex(active, ListView.Contain)
     }
-    function choose(i, onCanvas) {
+    function choose(i, onCanvas, beside) {
         var hit = found[i]
         if (!hit || !view.session.ready) return
         chose = true
@@ -78,6 +78,7 @@ Popup {
         var leaf = to ? view.leafOf(to.object) : null
         if (leaf && leaf.typeset) leaf.linkTo(to.pos, hit.row.obj + (hit.row.block ? "/" + hit.row.block : ""), hit.row.title, to.end)
         else if (to) view.hub.insertPageLink(to, hit.row.obj)
+        else if (beside) view.whole.onOther({ found: hit.row, onCanvas: onCanvas })
         else view.showFound(hit.row, onCanvas)
     }
     // Left without choosing: back to where the keys went before.
@@ -111,11 +112,13 @@ Popup {
                 var ctl = view.emacsKeys && event.modifiers === Qt.MetaModifier
                 if (event.key === Qt.Key_Down || (ctl && (event.key === Qt.Key_N || event.key === Qt.Key_S))) finder.step(1)
                 else if (event.key === Qt.Key_Up || (ctl && (event.key === Qt.Key_P || event.key === Qt.Key_R))) finder.step(-1)
-                else if (ctl && event.key === Qt.Key_G) finder.close()
                 else if (event.key === Qt.Key_PageDown) finder.step(8)
                 else if (event.key === Qt.Key_PageUp) finder.step(-8)
-                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) finder.choose(finder.active, cmd)
+                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) finder.choose(finder.active, cmd, (event.modifiers & Qt.ShiftModifier) !== 0)
                 else if (event.key === Qt.Key_Escape || (cmd && event.key === Qt.Key_K)) finder.close()
+                else if (view.fields.press(findField, event)) {}
+                // With nothing chosen.
+                else if (ctl && event.key === Qt.Key_G) finder.close()
                 else return
                 event.accepted = true
             }
@@ -185,7 +188,7 @@ Popup {
                     cursorShape: Qt.PointingHandCursor
                     // Not on entering: the list moving under a still pointer is no choice.
                     onPositionChanged: finder.active = foundRow.index
-                    onClicked: function(m) { finder.choose(foundRow.index, (m.modifiers & Qt.ControlModifier) !== 0) }
+                    onClicked: function(m) { finder.choose(foundRow.index, (m.modifiers & Qt.ControlModifier) !== 0, (m.modifiers & Qt.ShiftModifier) !== 0) }
                 }
             }
         }

@@ -176,6 +176,9 @@ nool_view.get_view_state_response = {
   ; space one may only read, a document opens on its committed version.
   shown_version: nool_view.ref,
   trashed: nool_view.trashed,
+  ; What Typst documents start with, as the hub's kb_page_tree names it: a document is to be set
+  ; again when it changes.
+  formatting: tstr,
 }
 
 nool_view.view_state_changed_event = {
@@ -198,6 +201,7 @@ nool_view.view_state_changed_event = {
   ? review: nool_view.review,
   ? shown_version: nool_view.ref,
   ? trashed: nool_view.trashed,
+  ? formatting: tstr,
 }
 
 ; -- the page list (sidebar) --
@@ -247,17 +251,19 @@ nool_view.start_response = {} / { failure: nool_view.failure }
 
 ; `space`: one that was open here before, by its id (`<name>~<id>`); or a name, for a new one, or
 ; with the `secret` of a link for the one that leads to; or with the `origin` and the `channel` of an
-; invite for one that goes by a list on the chain.
+; invite for one that goes by a list on the chain. `page` opens then, not the first there is.
 nool_view.join_space_request = {
   space: tstr .size (1..64),
   ? secret: nool_view.hex,
   ? origin: tstr .size (16),
   ? channel: nool_view.hex,
+  ? page: nool_view.hex,
 }
 nool_view.join_space_response = {} / { failure: nool_view.failure }
 
 ; Leave the open space (the hub persists it and stops syncing) and return to the landing page.
-nool_view.leave_space_request = {}
+; With `here` only this session goes, and the hub stays in it for the other one.
+nool_view.leave_space_request = { ? here: bool }
 nool_view.leave_space_response = {} / { failure: nool_view.failure }
 
 nool_view.set_offline_request = { offline: bool }
@@ -721,9 +727,9 @@ nool_view.open_def = { object: nool_view.hex, path: tstr }
 nool_view.set_block = { object: nool_view.hex, height: int32, ? picture: nool_view.picture, defs: [* nool_view.def], mistakes: [* nool_view.mistake], limit: uint32, took: uint32, waits: bool, ? doing: tstr }
 ; `writing`: the formula the caret is in, by where it begins.
 nool_view.writing = { object: nool_view.hex, at: uint32 }
-nool_view.typeset_request = { width: int32, scale: int32, ink: tstr .size (7..7), ? since: uint32, open: [* nool_view.open_def], ? writing: nool_view.writing, ? card: nool_view.hex, ? face: int32 }
+nool_view.typeset_request = { width: int32, scale: int32, ink: tstr .size (7..7), ? since: uint32, open: [* nool_view.open_def], ? writing: nool_view.writing, ? card: nool_view.hex, ? face: int32, ? side: uint32 }
 nool_view.typeset_response =
-  { page: nool_view.hex, said: uint32, blocks: [* nool_view.set_block], gone: [* nool_view.hex], formatting: [* nool_view.mistake], ? laying: uint32 } /
+  { page: nool_view.hex, said: uint32, blocks: [* nool_view.set_block], gone: [* nool_view.hex], formatting: [* nool_view.mistake], ? laying: uint32, font: tstr } /
   { failure: nool_view.failure }
 
 ; -- the op DAG (the visualizer) --
@@ -907,6 +913,13 @@ nool_view.paste_markdown_response = {} / { failure: nool_view.failure }
 nool_view.as_typst_request = { text: tstr .size (1..1048576), formula: bool }
 nool_view.as_typst_response = { blocks: [* tstr] } / { failure: nool_view.failure }
 
+; The words in each of `texts` that are in no dictionary; and what one of them may be meant to be, or with
+; `own` whether it is in the user's own: the hub's kb_misspelt and kb_spelling.
+nool_view.misspelt_request = { texts: [* tstr .size (0..1048576)], typst: bool }
+nool_view.misspelt_response = { words: [* [* { start: uint32, end: uint32 }]] } / { failure: nool_view.failure }
+nool_view.spelling_request = { word: tstr .size (1..100), ? own: bool }
+nool_view.spelling_response = { known: bool, own: bool, offers: [* tstr] } / { failure: nool_view.failure }
+
 ; What can be written at a place in a block of the open Typst document, or (`is`) what is there, as
 ; the hub's kb_look.
 nool_view.offer = { label: tstr, put: tstr, kind: tstr, says: tstr }
@@ -919,7 +932,8 @@ nool_view.look_response =
 
 ; -- presence --
 
-; Announce this editor's position; the backend repeats it as the heartbeat.
+; Announce this editor's position; the backend repeats it as the heartbeat. Two sessions are one
+; person, who is where the last of them said.
 nool_view.announce_presence_request = {
   page: nool_view.ref,
   block: nool_view.ref,

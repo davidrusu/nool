@@ -685,8 +685,10 @@ function newLabel(it, taken) {
 
 // ── pictures ──
 // `raw`, code, if it is a picture, or a figure of one: { width, caption }.
+// It may be in an `align`, as a new one is.
+var PICTURE = /^(#align\([\w.+\s]+(?:,\s*|\)\s*\[\s*#)|#)(image|figure\(\s*image)\(/
 function picture(raw) {
-    if (!/^#(image|figure\(\s*image)\(/.test(raw)) return null
+    if (!PICTURE.test(raw)) return null
     var w = /image\([^)]*?width:\s*([^,)]+)/.exec(raw)
     return { width: w ? w[1].trim() : "", caption: /caption:/.test(raw) }
 }
@@ -694,9 +696,15 @@ function setWidth(raw, width) {
     if (picture(raw).width !== "") return raw.replace(/(image\([^)]*?width:\s*)[^,)]+/, "$1" + width)
     return raw.replace(/(image\(\s*"[^"]*")/, "$1, width: " + width)
 }
-// As a figure, whose caption is to be written.
+// As a figure, whose caption is to be written. That is in the middle of itself.
 var CAPTION = "What it shows"
-function captioned(raw) { return "#figure(\n  " + raw.replace(/^#|;$/g, "") + ",\n  caption: [" + CAPTION + "],\n)" }
+function captioned(raw) {
+    var around = PICTURE.exec(raw)[1], end = around === "#" ? "" : around.slice(-1) === "#" ? "]" : ")"
+    var image = raw.slice(around.length).replace(/\s*;?$/, "")
+    if (end !== "") image = image.slice(0, image.lastIndexOf(end)).trim()
+    if (/^#align\(\s*center\b/.test(around)) { around = "#"; end = "" }
+    return around + "figure(\n  " + image + ",\n  caption: [" + CAPTION + "],\n)" + end
+}
 
 // Where a text that is pasted parts into blocks: at the empty lines that are in nothing.
 function parts(t) {

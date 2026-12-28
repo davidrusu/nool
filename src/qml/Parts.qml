@@ -79,6 +79,7 @@ QtObject {
     component NoolField: TextField {
         id: nf
         property var view
+        Keys.onPressed: function(event) { event.accepted = view.fields.press(nf, event) }
         // A disabled field must look it: a click there goes nowhere.
         opacity: enabled ? 1 : 0.5
         implicitHeight: 36

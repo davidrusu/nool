@@ -107,6 +107,11 @@ void NoolBackend::openPictures(const QString& stateDir)
 
 QVariant NoolBackend::upload_image(QVariantMap args)
 {
+    return uploadImage(0, args);
+}
+
+QVariant NoolBackend::uploadImage(int side, const QVariantMap& args)
+{
     const QString object = args.value(QStringLiteral("object")).toString();
     const QUrl url(args.value(QStringLiteral("url")).toString());
     const QString path = url.isLocalFile() ? url.toLocalFile() : args.value(QStringLiteral("url")).toString();
@@ -122,20 +127,20 @@ QVariant NoolBackend::upload_image(QVariantMap args)
         return failed(QStringLiteral("too-large"), QStringLiteral("files other than pictures are limited to 120 KB"));
 
     // The session holds the place in the document while the original is stored.
-    const QVariantMap init = forward("upload_init", {{QStringLiteral("filename"), info.fileName()},
+    const QVariantMap init = forward(side, "upload_init", {{QStringLiteral("filename"), info.fileName()},
                                                      {QStringLiteral("object"), object}}).toMap();
     if (isFailure(init)) return init;
     const QString session = init.value(QStringLiteral("session")).toString();
 
     if (!picture) {
-        const QVariantMap r = insertPicture(session, readAll(path));
-        if (!isFailure(r)) finishUpload(object, r);
+        const QVariantMap r = insertPicture(side, session, readAll(path));
+        if (!isFailure(r)) finishUpload(side, object, r);
         return r;
     }
-    readyPicture(path, [this, object, session](const QByteArray& bytes, const QString& error) {
-        if (error.isEmpty()) return finishUpload(object, insertPicture(session, bytes));
-        call("upload_cancel", {{QStringLiteral("session"), session}});
-        finishUpload(object, failed(QStringLiteral("failed"), error));
+    readyPicture(path, [this, side, object, session](const QByteArray& bytes, const QString& error) {
+        if (error.isEmpty()) return finishUpload(side, object, insertPicture(side, session, bytes));
+        call(side, "upload_cancel", {{QStringLiteral("session"), session}});
+        finishUpload(side, object, failed(QStringLiteral("failed"), error));
     });
     return QVariantMap{};
 }
@@ -203,35 +208,41 @@ void NoolBackend::agentPicture(const QVariantMap& ev)
         QVariantMap made{{QStringLiteral("id"), id}};
         if (error.isEmpty()) made.insert(QStringLiteral("data"), bytes);
         else made.insert(QStringLiteral("failure"), error);
-        forward("agents_picture", made);
+        forward(0, "agents_picture", made);
     });
 }
 
-QVariantMap NoolBackend::insertPicture(const QString& session, const QByteArray& bytes)
+QVariantMap NoolBackend::insertPicture(int side, const QString& session, const QByteArray& bytes)
 {
     constexpr qsizetype kChunk = 1024 * 1024;
     for (qsizetype off = 0; off < bytes.size(); off += kChunk) {
-        const QVariantMap r = forward("upload_chunk", {{QStringLiteral("session"), session},
+        const QVariantMap r = forward(side, "upload_chunk", {{QStringLiteral("session"), session},
                                                        {QStringLiteral("data"), bytes.mid(off, kChunk)}}).toMap();
         if (isFailure(r)) return r;
     }
-    return forward("upload_finalize", {{QStringLiteral("session"), session}}).toMap();
+    return forward(side, "upload_finalize", {{QStringLiteral("session"), session}}).toMap();
 }
 
-void NoolBackend::finishUpload(const QString& object, const QVariantMap& result)
+void NoolBackend::finishUpload(int side, const QString& object, const QVariantMap& result)
 {
     QVariantMap ev{{QStringLiteral("object"), object}};
     if (isFailure(result)) ev.insert(QStringLiteral("failure"), result.value(QStringLiteral("failure")));
-    Q_EMIT uploadFinished(ev);
+    if (side > 0) sayBeside(QStringLiteral("upload_finished"), ev);
+    else Q_EMIT uploadFinished(ev);
 }
 
 // -- showing --------------------------------------------------------------------------------------
 
 QVariant NoolBackend::request_original(QVariantMap args)
 {
+    return original(0, args);
+}
+
+QVariant NoolBackend::original(int side, const QVariantMap& args)
+{
     const QVariantMap none{{QStringLiteral("state"), QStringLiteral("none")}};
     const QString artifact = args.value(QStringLiteral("artifact")).toString();
-    const QVariantMap r = forward("request_image", {{QStringLiteral("artifact"), artifact}}).toMap();
+    const QVariantMap r = forward(side, "request_image", {{QStringLiteral("artifact"), artifact}}).toMap();
     const QString url = r.value(QStringLiteral("data_url")).toString();
     const QLatin1String jpeg("data:image/jpeg;base64,");
     if (!url.startsWith(jpeg)) return none;
@@ -322,9 +333,11 @@ void NoolBackend::endFetch(const Fetch& f, const QString& error)
         QVariantMap ev{{QStringLiteral("artifact"), a}};
         if (bytes.isEmpty()) {
             Q_EMIT originalMissing(ev);
+            sayBeside(QStringLiteral("original_missing"), ev);
         } else {
             ev.insert(QStringLiteral("data_url"), dataUrl(bytes));
             Q_EMIT originalReady(ev);
+            sayBeside(QStringLiteral("original_ready"), ev);
         }
     }
     nextFetch();
