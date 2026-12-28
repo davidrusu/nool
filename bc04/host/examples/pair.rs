@@ -99,6 +99,9 @@ fn main() {
         std::fs::create_dir_all(d.join("state")).unwrap();
         std::fs::copy(&args[1], d.join("hub.dylib")).unwrap();
         std::fs::copy(&args[2], d.join("ui.dylib")).unwrap();
+        // What sets a Typst page is looked for beside the hub.
+        let typeset = std::path::Path::new(&args[1]).with_file_name("nool-typeset");
+        std::fs::copy(typeset, d.join("nool-typeset")).unwrap();
         let hooks = Hooks { user_data: who as *mut c_void, view_event: Some(view_event), delivery: Some(delivery), log: Some(log) };
         let host = Host::start(&d.join("hub.dylib"), &d.join("ui.dylib"), &d.join("state"), hooks).expect("start");
         hosts.push(Box::into_raw(Box::new(host)) as usize);
@@ -353,6 +356,85 @@ fn main() {
     assert!(undo(1, false, true));
     becomes(false);
     println!("the trash: ok");
+
+    // A Typst page they both write in: each ends with the same blocks, and the same page as set.
+    let doc = get(&call(host(1), "canvas_create_doc", &[("parent", Value::text("")), ("typst", Value::Bool(true))]), "node").unwrap().clone();
+    let read = |who: usize| -> Vec<(String, String, u64)> {
+        let state = call(host(who), "get_view_state", &[]);
+        let Some(Value::Array(nodes)) = get(&state, "layout").and_then(|l| get(l, "nodes")) else { panic!("no layout") };
+        nodes.iter().map(|n| {
+            let obj = get(n, "obj").and_then(text).unwrap();
+            let rev = if let Some(Value::Uint(r)) = get(n, "rev") { *r } else { 0 };
+            let now = TEXTS.lock().unwrap().get_or_insert_default().get(&(who, obj.clone())).cloned();
+            let (t, r) = now.filter(|(_, r)| *r >= rev).unwrap_or_else(|| (get(n, "text").and_then(text).unwrap(), rev));
+            (obj, t, r)
+        }).collect()
+    };
+    let texts = |who: usize| read(who).into_iter().map(|(_, t, _)| t).collect::<Vec<_>>();
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < deadline, "{what}: {:?} and {:?}", texts(1), texts(2));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // The page as it is drawn: a picture and the mistakes of each block, once all are made.
+    let drawn = |who: usize| -> Vec<(Option<String>, usize)> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let r = call(host(who), "typeset", &[("width", Value::Uint(48000)), ("scale", Value::Uint(200)), ("ink", Value::text("#2b2622")),
+                                                 ("open", Value::Array(vec![]))]);
+            let Some(Value::Array(blocks)) = get(&r, "blocks") else { panic!("{r:?}") };
+            if !blocks.iter().any(|b| get(b, "waits") == Some(&Value::Bool(true))) {
+                return blocks.iter().map(|b| (get(b, "picture").and_then(|p| get(p, "data_url")).and_then(text),
+                                              if let Some(Value::Array(m)) = get(b, "mistakes") { m.len() } else { 0 })).collect();
+            }
+            assert!(Instant::now() < deadline, "{who}'s page is never set");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    call(host(1), "open_page", &[("page", doc.clone())]);
+    std::thread::sleep(Duration::from_secs(2));
+    call(host(2), "open_page", &[("page", doc.clone())]);
+    let mut seq = 100_000;
+    let mut write = |who: usize, block: usize, pos: usize, removed: usize, inserted: &str| {
+        let (obj, _, base) = read(who)[block].clone();
+        seq += 1;
+        call(host(who), "apply_block_edit", &[("object", Value::text(&obj)), ("base", Value::Uint(base)), ("pos", Value::Uint(pos as u64)),
+                                              ("removed", Value::Uint(removed as u64)), ("inserted", Value::text(inserted)), ("seq", Value::Uint(seq))]);
+    };
+    write(1, 0, 0, 0, "#let n = 3");
+    wait("the first block", &|| texts(1) == ["#let n = 3"]);
+    let (first, _, base) = read(1)[0].clone();
+    gesture("split_block", 200_000, &[("object", Value::text(&first)), ("base", Value::Uint(base)), ("caret", Value::Uint(10)),
+                                      ("origin", Value::text(&"09".repeat(32)))]);
+    wait("a second block", &|| texts(1).len() == 2);
+    write(1, 1, 0, 0, "Twice that is #(2 * n).");
+    wait("both blocks with 2", &|| texts(2) == ["#let n = 3", "Twice that is #(2 * n)."]);
+    let before = drawn(1);
+    assert!(before == drawn(2) && before[1].0.is_some() && before.iter().all(|b| b.1 == 0), "set alike");
+    // 2 changes the number while 1 writes where it is used.
+    write(2, 0, 9, 1, "7");
+    write(1, 1, 23, 0, " And more.");
+    let want = ["#let n = 7", "Twice that is #(2 * n). And more."];
+    wait("both changes", &|| (1..=2).all(|who| texts(who) == want));
+    let after = drawn(1);
+    assert!(after == drawn(2) && after[1].0 != before[1].0 && after.iter().all(|b| b.1 == 0), "set alike after it");
+    println!("a Typst page, a value and its use changed at once: ok");
+    // At random, neither waiting for the other.
+    let mut x = 12345u64;
+    let mut next = move |n: usize| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as usize % n };
+    let some = ["a", " ", "*", "$", "x", "#", "n", "\n", "= ", "é"];
+    for _ in 0..200 {
+        let who = 1 + next(2);
+        let block = next(2);
+        let long = read(who)[block].1.encode_utf16().count();
+        let pos = next(long + 1);
+        if next(3) == 0 && pos < long { write(who, block, pos, 1, "") } else { write(who, block, pos, 0, some[next(some.len())]) }
+    }
+    wait("random writing", &|| texts(1) == texts(2) && { std::thread::sleep(Duration::from_millis(1500)); texts(1) == texts(2) });
+    assert!(drawn(1) == drawn(2), "set alike after random writing: {:?}", texts(1));
+    println!("a Typst page, 200 edits by both at once: ok");
 
     for h in hosts {
         unsafe { drop(Box::from_raw(h as *mut Host)) };

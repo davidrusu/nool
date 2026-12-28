@@ -300,6 +300,61 @@ Item {
             verify(boards["Reports"].concat(boards["Notes"], ["Start here"]).every(function(t) { return faces.of[pages[t]].parts.length > 0 }))
             snap("lab")
         }
+        // A long page scrolls to its end and back, whatever the pointer is over.
+        function test_l_scrolling() {
+            go(pages["Random walks"]); allSet()
+            var area = findChild(top.view, "docScroll"), page = area.contentItem, end = page.contentHeight - page.height, was = page.contentY
+            verify(end > 200)
+            function roll(dy, to) {
+                for (var i = 0; i < 80 && Math.abs(page.contentY - to) > 1; i++) {
+                    mouseWheel(area, area.width / 2, area.height / 2, 0, dy)
+                    tryVerify(function() { return page.contentY !== was || Math.abs(page.contentY - to) <= 1 }, 1000, "it stands at " + was + " of " + to)
+                    wait(60); was = page.contentY
+                }
+                fuzzyCompare(page.contentY, to, 1)
+            }
+            roll(-240, end); snap("the end of the page")
+            roll(240, 0)
+        }
+        // The pictures of cards are kept no larger than they show, nor smaller.
+        function test_l_small_pictures() {
+            var v = top.view, cv = findChild(v, "canvasView"), faces = cv.faces
+            v.zoomOutToCanvas()
+            function sizes(what) {
+                wait(900)
+                tryVerify(function() { return faces.at === null && faces.wanted.length === 0 }, 40000)
+                var seen = 0, held = 0
+                ;(function look(item) {
+                    for (var i = 0; i < item.children.length; i++) {
+                        var c = item.children[i]
+                        if (c.objectName !== "setPage") { look(c); continue }
+                        ;(function each(at) {
+                            for (var j = 0; j < at.children.length; j++) {
+                                var p = at.children[j]
+                                if (p.sourceSize === undefined) { each(p); continue }
+                                tryVerify(function() { return p.status === Image.Ready }, 5000)
+                                held += p.implicitWidth * p.implicitHeight * 4 / 1e6
+                                if (!c.c.seen || !c.c.visible) { if (!c.c.seen) verify(c.halved === 4); continue }
+                                var shown = p.width * c.c.px * Screen.devicePixelRatio, full = p.modelData.w * faces.dots
+                                tryVerify(function() { return p.implicitWidth >= Math.min(shown, full) - 2 && p.implicitWidth <= Math.max(2 * shown, full / 16) + 2 }, 5000,
+                                          what + ": " + p.implicitWidth + " for " + shown + " of " + full)
+                                seen++
+                            }
+                        })(c)
+                    }
+                })(cv)
+                verify(seen > 0, what)
+                console.log("QA", what, seen, "pictures,", held.toFixed(1), "MB")
+                return held
+            }
+            cv.goTo({ k: "root" })
+            var far = sizes("the whole space")
+            snap("small pictures")
+            cv.goTo({ k: "card", key: Object.keys(cv.cardOf).filter(function(k) { return faces.of[cv.cardOf[k].obj] })[0] })
+            sizes("one card")
+            cv.goTo({ k: "root" })
+            fuzzyCompare(sizes("the whole space again"), far, 0.5)
+        }
         function test_l_writing() {
             // In a page that computes for a while, letters are as quick as elsewhere.
             go(pages["Random walks"])

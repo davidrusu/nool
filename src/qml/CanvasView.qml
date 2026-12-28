@@ -3227,6 +3227,9 @@ Item {
         id: setPage
         objectName: "setPage"
         property var c: null
+        // How often its pictures are halved: far off, and out of view, they are kept no larger than
+        // they show. A large space has hundreds, of 3 MB each, and as much again to draw them.
+        readonly property int halved: !c.seen ? 4 : Math.max(0, Math.min(4, Math.floor(Math.log2(cv.faces.dots / (sheet.by * c.px * Screen.devicePixelRatio)))))
         property real title: 0
         readonly property string named: c.p.title
         onNamedChanged: measure()
@@ -3248,6 +3251,8 @@ Item {
                     x: 12 + modelData.x * sheet.by; y: 6 + modelData.y * sheet.by
                     width: modelData.w * sheet.by; height: modelData.h * sheet.by
                     source: modelData.url
+                    sourceSize: setPage.halved > 0 ? Qt.size(Math.ceil(modelData.w * cv.faces.dots / (1 << setPage.halved)), 0) : Qt.size(0, 0)
+                    retainWhileLoading: true
                     asynchronous: true
                     smooth: true
                     mipmap: true

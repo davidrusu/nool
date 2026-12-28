@@ -9,6 +9,8 @@ Item {
     // The width they are set to and how far down a card shows them, in points.
     readonly property real column: 480
     readonly property real enough: 520
+    // The pictures' dots for a point.
+    readonly property real dots: 0.85 * Screen.devicePixelRatio
     readonly property string ink: String(view.th.text)
     // By page: { set, ink, height, parts: [{ url, x, y, w, h }] }, in points.
     property var of: ({})
@@ -57,7 +59,7 @@ Item {
     }
     function ask() {
         var it = at
-        view.hub.direct("typeset", { width: Math.round(column * 100), scale: Math.round(85 * Screen.devicePixelRatio), ink: it.ink, open: [], card: it.page, face: Math.round(enough * 100) },
+        view.hub.direct("typeset", { width: Math.round(column * 100), scale: Math.round(100 * dots), ink: it.ink, open: [], card: it.page, face: Math.round(enough * 100) },
                         function(r) { if (faces.at === it) faces.show(it, r) },
                         function() { if (faces.at === it) faces.done() })
     }
