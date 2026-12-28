@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
+import "Markup.js" as Markup
 import "Blocks.js" as Blocks
 import "Emacs.js" as Emacs
 import "KbText.js" as KbText
@@ -40,7 +41,7 @@ Item {
             var n = leaf.plainText().length
             var from = k === i ? Math.min(a.pos, n) : 0, to = k === j ? Math.min(b.pos, n) : n
             out.push({ obj: obj, leaf: leaf, from: from, to: to,
-                       whole: leaf.isFigure || (leaf.isCodePanel && from === 0 && to === n) })
+                       whole: leaf.isFigure || (leaf.isCodePanel && from <= leaf.edgeOf(false) && to >= leaf.edgeOf(true)) })
         }
         return out
     }
@@ -56,6 +57,13 @@ Item {
         head = h
         paint()
         if (!keys.activeFocus) keys.forceActiveFocus()
+    }
+    // As `set`, with the keys staying where they are.
+    function show(a, h) {
+        anchor = a
+        head = h
+        carry = true
+        paint()
     }
     function all() {
         var l = page.flatLeaves
@@ -103,29 +111,34 @@ Item {
     function step(p, cmd) {
         var leaf = page.leafOf(p.obj), i = at(p), ls = page.flatLeaves
         if (!leaf || i < 0) return p
-        var t = leaf.plainText(), n = t.length, fig = leaf.isFigure, q
-        function next() { return i + 1 < ls.length ? { obj: ls[i + 1].obj, pos: 0 } : { obj: p.obj, pos: n } }
-        function prev() { return i > 0 ? { obj: ls[i - 1].obj, pos: end(ls[i - 1].obj) } : { obj: p.obj, pos: 0 } }
+        var n = leaf.plainText().length, fig = leaf.isFigure, q, l
+        // Blocks out of the document are passed over.
+        function shown(k, dir) {
+            for (k += dir; k >= 0 && k < ls.length; k += dir) { var l = page.leafOf(ls[k].obj); if (l && !l.passed) return l }
+            return null
+        }
+        function next() { var l = shown(i, 1); return l ? { obj: l.object, pos: l.edgeOf(false) } : { obj: p.obj, pos: p.pos } }
+        function prev() { var l = shown(i, -1); return l ? { obj: l.object, pos: l.edgeOf(true) } : { obj: p.obj, pos: p.pos } }
         function to(q) { return { obj: p.obj, pos: q } }
         if (cmd !== "up" && cmd !== "down") column = -1
         switch (cmd) {
-        case "right": return fig || p.pos >= n ? next() : to(Emacs.right(t, p.pos))
-        case "left": return fig || p.pos <= 0 ? prev() : to(Emacs.left(t, p.pos))
-        case "wordRight": q = Emacs.wordRight(t, p.pos); return fig || q === p.pos ? next() : to(q)
-        case "wordLeft": q = Emacs.wordLeft(t, p.pos); return fig || q === p.pos ? prev() : to(q)
+        case "right": q = fig ? -1 : leaf.beside(p.pos, 1); return q < 0 ? next() : to(q)
+        case "left": q = fig ? -1 : leaf.beside(p.pos, -1); return q < 0 ? prev() : to(q)
+        case "wordRight": q = fig ? -1 : leaf.wordBeside(p.pos, 1); return q < 0 ? next() : to(q)
+        case "wordLeft": q = fig ? -1 : leaf.wordBeside(p.pos, -1); return q < 0 ? prev() : to(q)
         case "lineStart": case "indentStart": return to(fig ? 0 : leaf.lineEdge(p.pos, false))
         case "lineEnd": return to(fig ? n : leaf.lineEdge(p.pos, true))
-        case "blockDown": return p.pos < n && !fig ? to(n) : i + 1 < ls.length ? { obj: ls[i + 1].obj, pos: end(ls[i + 1].obj) } : to(n)
-        case "blockUp": return p.pos > 0 && !fig ? to(0) : i > 0 ? { obj: ls[i - 1].obj, pos: 0 } : to(0)
-        case "docStart": return { obj: ls[0].obj, pos: 0 }
-        case "docEnd": return { obj: ls[ls.length - 1].obj, pos: end(ls[ls.length - 1].obj) }
+        case "blockDown": q = leaf.edgeOf(true); if (p.pos < q && !fig) return to(q); l = shown(i, 1); return l ? { obj: l.object, pos: l.edgeOf(true) } : to(q)
+        case "blockUp": q = leaf.edgeOf(false); if (p.pos > q && !fig) return to(q); l = shown(i, -1); return l ? { obj: l.object, pos: l.edgeOf(false) } : to(q)
+        case "docStart": l = shown(-1, 1); return l ? { obj: l.object, pos: l.edgeOf(false) } : p
+        case "docEnd": l = shown(ls.length, -1); return l ? { obj: l.object, pos: l.edgeOf(true) } : p
         case "down": case "up":
             var dn = cmd === "down"
             if (column < 0) column = fig ? 0 : leaf.columnOf(p.pos)
             if (!fig && !leaf.onEdgeLine(p.pos, dn)) return to(leaf.lineBeside(p.pos, column, dn))
-            var beside = ls[i + (dn ? 1 : -1)], l = beside ? page.leafOf(beside.obj) : null
-            if (!l) return to(dn ? n : 0)
-            return { obj: beside.obj, pos: l.isFigure ? 0 : l.lineAt(column, !dn) }
+            l = shown(i, dn ? 1 : -1)
+            if (!l) return to(leaf.edgeOf(dn))
+            return { obj: l.object, pos: l.isFigure ? 0 : l.lineAt(column, !dn) }
         }
         return null
     }
@@ -136,6 +149,7 @@ Item {
         ["lineStart", StandardKey.SelectStartOfLine, StandardKey.MoveToStartOfLine], ["lineEnd", StandardKey.SelectEndOfLine, StandardKey.MoveToEndOfLine],
         ["docStart", StandardKey.SelectStartOfDocument, StandardKey.MoveToStartOfDocument], ["docEnd", StandardKey.SelectEndOfDocument, StandardKey.MoveToEndOfDocument],
         ["blockUp", StandardKey.SelectStartOfBlock, StandardKey.MoveToStartOfBlock], ["blockDown", StandardKey.SelectEndOfBlock, StandardKey.MoveToEndOfBlock]]
+    function moves(cmd) { return cmd !== "" && motions.some(function(m) { return m[0] === cmd }) }
     // { cmd, extend } for a key that moves the caret; null for any other.
     function motion(event) {
         for (var i = 0; i < motions.length; i++) {
@@ -161,6 +175,8 @@ Item {
 
     // ── what is done to it ────────────────────────────────────────────────
     function markdown() {
+        var some = parts()
+        if (some.length > 0 && some[0].leaf.typeset) return some.map(function(p) { return p.leaf.plainText().substring(p.from, p.to) }).join("\n\n")
         return Blocks.markdown(parts().map(function(p) {
             var n = page.flatLeaves[page.leafIndex(p.obj)], all = p.leaf.content()
             return { kind: n.kind || "", num: n.num || 0, code: p.leaf.isCode, eq: p.leaf.isEquation,
@@ -177,7 +193,8 @@ Item {
         if (ps.length === 0) return null
         var a = ps[0], b = ps[ps.length - 1], caret = null
         page.together(function() {
-            var gone = ps.filter(function(p, i) { return p.whole || (i > 0 && i < ps.length - 1) })
+            // What is not on the page to be seen is not taken either.
+            var gone = ps.filter(function(p, i) { return !p.leaf.hidden && (p.whole || (i > 0 && i < ps.length - 1)) })
                          .map(function(p) { return p.obj })
             // A page keeps a block.
             if (gone.length === page.flatLeaves.length) caret = { obj: page.openBlock(b.obj), pos: 0 }
@@ -189,10 +206,10 @@ Item {
             }
             // First of all, so that nothing the page does looks for a caret meanwhile.
             page.focusBlockAt(caret.obj, caret.pos)
-            if (!a.whole && a.from < a.to) a.leaf.edit({ pos: a.from, removed: a.to - a.from, inserted: "" })
-            if (b !== a && !b.whole && b.to > 0) b.leaf.edit({ pos: 0, removed: b.to, inserted: "" })
+            if (!a.whole && a.from < a.to) a.leaf.take(a.from, a.to)
+            if (b !== a && !b.whole && b.to > 0) b.leaf.take(0, b.to)
             if (gone.length > 0) page.deleteBlocks(gone)
-            if (a !== b && !a.whole && !b.whole && !a.leaf.isCodePanel && !b.leaf.isCodePanel) page.joinInto(b.obj, a.obj)
+            if (a !== b && !a.whole && !b.whole && a.leaf.isText && b.leaf.isText) page.joinInto(b.obj, a.obj)
             page.focusBlockAt(caret.obj, caret.pos)
         })
         return caret
@@ -204,21 +221,44 @@ Item {
             if (!leaf) return
             if (leaf.isFigure) { c = { obj: page.openBlock(c.obj), pos: 0 }; leaf = page.leafOf(c.obj) }
             var pos = Math.min(c.pos, leaf.plainText().length)
-            if (t.indexOf("\n") >= 0 && !leaf.isCodePanel) page.pasteAt(c.obj, pos, t)
+            if (leaf.typeset) { page.focusBlockAt(c.obj, pos); leaf.paste(t) }
+            else if (t.indexOf("\n") >= 0 && !leaf.isCodePanel) page.pasteAt(c.obj, pos, t)
             else { leaf.edit({ pos: pos, removed: 0, inserted: t }); page.focusBlockAt(c.obj, pos + t.length) }
         })
     }
-    function texts() { return parts().filter(function(p) { return !p.leaf.isFigure && !p.leaf.isCodePanel }) }
+    function texts() { return parts().filter(function(p) { return p.leaf.isText }) }
     // On all of it, or, when all of it has the mark, off.
     function format(kind) {
         if (!page.mayEdit()) return
         var ps = texts().filter(function(p) { return p.from < p.to })
+        if (ps.length > 0 && ps[0].leaf.typeset) {
+            var all = ps.every(function(p) { return p.leaf.hasFormat(p.from, p.to, kind) })
+            page.together(function() { ps.forEach(function(p) { if (p.leaf.hasFormat(p.from, p.to, kind) === all) p.leaf.formatPart(p.from, p.to, kind, !all) }) })
+            return
+        }
         var on = !ps.every(function(p) { return p.leaf.rangeHasMark(p.from, p.to, kind) })
         page.markRanges(ps.map(function(p) { return { obj: p.obj, start: p.from, end: p.to } }), kind, on ? "on" : "")
+    }
+    // In a Typst document: each line in it as `change` answers it, told whether all are items of
+    // `mark`. False in another.
+    function lines(change, mark) {
+        var ps = texts()
+        if (ps.length === 0 || !ps[0].leaf.typeset) return false
+        var all = true
+        if (mark) ps.forEach(function(p) { Markup.eachLine(p.leaf.plainText(), p.from, p.to, function(line) { if (!Markup.isItem(line, mark)) all = false; return line }) })
+        page.together(function() {
+            ps.forEach(function(p) {
+                var e = Markup.eachLine(p.leaf.plainText(), p.from, p.to, function(line) { return change(line, all) })
+                if (e.removed > 0 || e.inserted !== "") p.leaf.edit(e)
+            })
+        })
+        return true
     }
     // Its blocks as a list, or, when they all are one of that kind, plain.
     function list(kind) {
         if (!page.mayEdit()) return
+        var mark
+        if (lines(function(line, all) { return Markup.asItem(line, all ? "" : mark) }, mark = kind === "number" ? "+" : "-")) return
         var ps = texts(), all = ps.every(function(p) { return p.leaf.listItem && p.leaf.listItem[1] === kind }), to = {}
         ps.forEach(function(p) {
             to[p.obj] = all ? "" : kind + (p.leaf.listItem && p.leaf.listLevel > 0 ? ":" + p.leaf.listLevel : "")
@@ -227,6 +267,7 @@ Item {
     }
     function indent(by) {
         if (!page.mayEdit()) return
+        if (lines(function(line) { return !Markup.isItem(line, "-") && !Markup.isItem(line, "+") ? line : by > 0 ? "  " + line : line.replace(/^ {1,2}/, "") })) return
         var to = {}
         texts().forEach(function(p) {
             var level = Math.max(0, Math.min(7, p.leaf.listLevel + by))
@@ -256,6 +297,7 @@ Item {
         var em = page.emacsKeys ? Emacs.command(event.key, event.modifiers, page.emacsPrefix) : "", m = motion(event)
         page.emacsPrefix = em === "prefix"
         if (em === "prefix") return true
+        if (em === "search" || em === "searchBack") { page.seeker.ask(em === "search" ? 1 : -1); return true }
         if (event.matches(StandardKey.Undo) || em === "undo") { collapseToHead(); page.undo(false); return true }
         if (event.matches(StandardKey.Redo) || em === "redo") { collapseToHead(); page.undo(true); return true }
         if (event.matches(StandardKey.SelectAll)) { all(); return true }
@@ -323,7 +365,7 @@ Item {
     Rectangle {
         id: bar
         objectName: "pageSelBar"
-        visible: sel.active && sel.pressed === null && sel.page && !sel.page.pageReadOnly
+        visible: sel.active && !sel.page.seeker.visible && sel.pressed === null && sel.page && !sel.page.pageReadOnly
         z: 10
         radius: 8
         implicitWidth: row.implicitWidth + 8

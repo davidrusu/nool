@@ -19,17 +19,30 @@ Item {
                                   || view.hubStatus === "offline"
                                   || (wakeTimer.slow && view.session.ready
                                       && view.hubStatus === "initialising")
-    // An invite (People page) is a name and the channel its editor list is in.
-    readonly property var invite: /^nool:([A-Za-z0-9._-]{1,64})#([0-9a-f]{64})$/.exec(spaceField.text.trim())
-    readonly property string spaceText: invite ? invite[1] : spaceField.text.trim()
-    readonly property bool spaceValid: /^[A-Za-z0-9._-]{1,64}$/.test(spaceText)
-    function join(space, channel) {
+    // A link (People page) is a name with a private space's secret, the channel of its editor list,
+    // or both.
+    readonly property var link: {
+        var m = /^nool:([A-Za-z0-9._-]{1,64})(?:~([0-9a-f]{64}))?(?:#([0-9a-f]{64}))?$/.exec(spaceField.text.trim())
+        return m && (m[2] || m[3]) ? { name: m[1], secret: m[2] || "", channel: m[3] || "" } : null
+    }
+    readonly property string spaceText: link ? link.name : spaceField.text.trim()
+    readonly property bool making: !link && priv.on
+    readonly property bool spaceValid: /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(spaceText)
+                                       && (spaceText.length <= 47 || !making && !(link && link.secret))
+    function join(space, by) {
         if (!view.session.ready) return
         view.justJoined = true
-        view.hub.joinSpace(space, channel)
+        view.hub.joinSpace(space, by || {})
+    }
+    function go() {
+        var by = {}
+        if (making) by.private = true
+        if (link && link.secret) by.secret = link.secret
+        if (link && link.channel) by.channel = link.channel
+        join(spaceText, by)
     }
     // The logo pops out of its knot each time the landing appears.
-    onVisibleChanged: if (visible) landingWord.open()
+    onVisibleChanged: if (visible) landingWord.open(); else { spaceField.text = ""; priv.on = false }
 
     ColumnLayout {
         id: landing
@@ -67,7 +80,7 @@ Item {
             objectName: "spaceField"
             Layout.fillWidth: true
             Layout.topMargin: 6
-            placeholderText: "garden, book-club, anything"
+            placeholderText: "a name, or a link you were given"
             enabled: landingPage.ready
             onAccepted: if (joinButton.enabled) joinButton.clicked()
         }
@@ -76,14 +89,46 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 6
             text: landingPage.spaceText !== "" && !landingPage.spaceValid
-                  ? "letters, numbers, dots and dashes only"
-                  : landingPage.invite ? "an invite to " + landingPage.spaceText + ", whose admins choose who can edit."
-                  : "anyone who joins the same name shares these notes."
+                  ? (landingPage.spaceText.indexOf("nool:") === 0 ? "this link is not whole. copy it again."
+                     : spaceField.text.length > 47 ? "a shorter name, please" : "letters, numbers, dots and dashes only")
+                  : landingPage.link ? "a link to " + landingPage.spaceText
+                      + (landingPage.link.channel ? ", whose admins choose who can edit." : ", a private space.")
+                  : priv.on ? "a new space. only people you give its link to can read it."
+                  : "anyone who knows the name can read and write here."
             color: landingPage.spaceText !== "" && !landingPage.spaceValid
                    ? view.th.amber : view.th.dim
             wrapMode: Text.Wrap
             font.family: view.proseFont
             font.pixelSize: 12
+        }
+
+        // Who it is for. A link says so itself.
+        Row {
+            id: priv
+            property bool on: false
+            Layout.topMargin: 10
+            visible: !landingPage.link
+            spacing: 4
+            Repeater {
+                model: [["public", false], ["private", true]]
+                Rectangle {
+                    id: kind
+                    required property var modelData
+                    readonly property bool chosen: priv.on === modelData[1]
+                    objectName: "space " + modelData[0]
+                    width: kindLabel.implicitWidth + 20; height: 26; radius: 7
+                    color: chosen ? view.th.hover : "transparent"
+                    Label {
+                        id: kindLabel
+                        anchors.centerIn: parent
+                        text: kind.modelData[0]
+                        color: kind.chosen ? view.th.text : view.th.dim
+                        font.family: view.proseFont; font.pixelSize: 12
+                        font.weight: kind.chosen ? Font.Medium : Font.Normal
+                    }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: priv.on = kind.modelData[1] }
+                }
+            }
         }
 
         Label {
@@ -160,9 +205,9 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 24
             implicitHeight: 36
-            text: landingPage.recentSpaces.indexOf(landingPage.spaceText) >= 0 ? "open" : "join"
+            text: landingPage.making ? "make it" : landingPage.link || landingPage.recentSpaces.indexOf(landingPage.spaceText) >= 0 ? "open" : "join"
             enabled: landingPage.ready && landingPage.spaceValid
-            onClicked: landingPage.join(landingPage.spaceText, landingPage.invite ? landingPage.invite[2] : "")
+            onClicked: landingPage.go()
             font.family: view.proseFont
             font.pixelSize: 14
             font.weight: Font.DemiBold
@@ -230,7 +275,8 @@ Item {
                         id: chipLabel
                         x: 24
                         anchors.verticalCenter: parent.verticalCenter
-                        text: spaceChip.modelData
+                        text: landingPage.view.spaceName(spaceChip.modelData, landingPage.recentSpaces)
+                              + (landingPage.view.isPrivate(spaceChip.modelData) ? "  private" : "")
                         color: chipArea.containsMouse ? view.th.accent : view.th.textMid
                         font.family: view.proseFont
                         font.pixelSize: 12

@@ -21,7 +21,11 @@ Panel {
     property var chain: null
     property var requests: []     // who asks to edit, for an admin: { key, chain, name, asked_ms }
     property real requestedAt: 0  // when one asked oneself; 0: not
-    readonly property string invite: chain && chain.settled ? "nool:" + space + "#" + chain.channel : ""
+    property string secret: ""    // a private space's
+    readonly property string name: view.spaceName(space)
+    // Its link has the secret, and the channel once the list is there for good.
+    readonly property string invite: secret === "" && !(chain && chain.settled) ? "" : "nool:" + name
+        + (secret !== "" ? "~" + secret : "") + (chain && chain.settled ? "#" + chain.channel : "")
     property bool known: false
     property string problem: ""
     property int asked: 0
@@ -39,6 +43,7 @@ Panel {
         members = []
         requests = []
         requestedAt = 0
+        secret = ""
         problem = ""
         sure = ""
         keyField.text = ""
@@ -54,6 +59,7 @@ Panel {
         hub.direct("people", {}, function(r) {
             if (mine !== pp.asked) return
             pp.me = r.me
+            pp.secret = r.secret || ""
             pp.guarded = r.guarded
             pp.role = r.role
             // The same list again leaves the rows, and what is being asked on one, alone.
@@ -128,15 +134,16 @@ Panel {
                 spacing: 4
                 Text {
                     objectName: "peopleTitle"
-                    text: !pp.known ? "People" : pp.guarded ? "Only the people listed can edit" : "Anyone can edit"
+                    text: !pp.known ? "People" : pp.guarded ? "Only the people listed can edit" : pp.secret !== "" ? "Anyone with the link can edit" : "Anyone can edit"
                     color: pp.th.text
                     font.family: pp.proseFont; font.pixelSize: 17; font.weight: Font.DemiBold
                 }
                 Quiet {
                     width: parent.width
-                    text: !pp.known ? "" : !pp.guarded ? "Whoever joins " + pp.space + " can change it."
+                    text: !pp.known ? "" : !pp.guarded ? (pp.secret !== "" ? pp.name + " is private: only people with its link can find it, read it, and change it. The link cannot be taken back, so choose who gets it."
+                                                                        : pp.name + " is public: anyone who knows its name can read it and change it.")
                         : (pp.admin ? "You are an admin." : pp.role === "editor" ? "You are an editor." : "You can read, not change it.")
-                          + " Anyone who knows the space's name can still read it."
+                          + (pp.secret !== "" ? " Anyone with the link can still read it." : " Anyone who knows the space's name can still read it.")
                 }
             }
 
@@ -371,7 +378,7 @@ Panel {
                     objectName: "copyInvite"
                     visible: pp.invite !== ""
                     strong: true
-                    text: invited.running ? "Copied" : "Copy invite"
+                    text: invited.running ? "Copied" : pp.secret !== "" ? "Copy link" : "Copy invite"
                     onClicked: { pp.copy(pp.invite); invited.restart() }
                     Timer { id: invited; interval: 1600 }
                 }
@@ -385,7 +392,7 @@ Panel {
                 Act {
                     objectName: "guardButton"
                     visible: !pp.chain && pp.sure !== "share"
-                    strong: !pp.guarded || pp.sure === "open"
+                    strong: !pp.guarded && pp.secret === "" || pp.sure === "open"
                     text: !pp.guarded ? "Choose who can edit" : pp.sure === "open" ? "Yes, let anyone edit" : "Let anyone edit"
                     onClicked: !pp.guarded ? pp.act("guard_space", { guarded: true })
                                            : pp.confirm("open", "guard_space", { guarded: false })

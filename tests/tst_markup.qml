@@ -1,0 +1,230 @@
+import QtQuick
+import QtTest
+import "../src/qml/Markup.js" as Markup
+
+// Typst written as if it were text: `|` is the caret, `[` and `]` in `pick` cases what is chosen.
+TestCase {
+    name: "markup"
+
+    function did(t, e) { return e ? t.substring(0, e.pos) + e.inserted + t.substring(e.pos + e.removed) : t }
+    function at(t) { var i = t.indexOf("|"); return { t: t.replace("|", ""), i: i } }
+    function chosen(t) { var a = t.indexOf("«"), b = t.indexOf("»") - 1; return { t: t.replace(/[«»]/g, ""), a: a, b: b } }
+
+    function test_typed_data() {
+        return [
+            { tag: "a letter", t: "ab|c", c: "x", to: "abxc" },
+            { tag: "in bold", t: "a *b|* c", c: "x", to: "a *bx* c" },
+            { tag: "a star after a space begins bold", t: "a |", c: "*", to: "a **" },
+            { tag: "a star in a word is a star", t: "a|b", c: "*", to: "a\\*b" },
+            { tag: "over the end of bold", t: "a *b|*", c: "*", to: "a *b*" },
+            { tag: "a second star changes nothing", t: "a *|*", c: "*", to: "a **" },
+            { tag: "nor one after the end", t: "a *b*|", c: "*", to: "a *b*" },
+            { tag: "a dash and a space begin an item", t: "-|", c: " ", to: "- " },
+        ]
+    }
+    function test_typed(d) {
+        // Nothing: it goes in as it is.
+        var c = at(d.t), e = Markup.typed(c.t, c.i, d.c) || { pos: c.i, removed: 0, inserted: d.c }
+        compare(did(c.t, e), d.to)
+    }
+
+    function test_change_data() {
+        return [
+            { tag: "a letter in bold", t: "a *b«c»* d", put: "", to: "a *b* d" },
+            { tag: "all that is bold", t: "a *«bc»* d", put: "", to: "a  d" },
+            { tag: "from bold into plain", t: "a *b«c* d»e", put: "", to: "a #strong[b]e" },
+            { tag: "a formula whole", t: "x «$y^2$» z", put: "", to: "x  z" },
+            { tag: "written over", t: "x «y» z", put: "ab", to: "x ab z" },
+        ]
+    }
+    function test_change(d) { var c = chosen(d.t); compare(did(c.t, Markup.change(c.t, c.a, c.b, d.put)), d.to) }
+
+    function test_mark_data() {
+        return [
+            { tag: "a word", t: "a «bc» d", s: "b", to: "a *bc* d" },
+            { tag: "off again", t: "a *«bc»* d", s: "b", to: "a bc d" },
+            { tag: "inside a word", t: "a«b»c", s: "b", to: "a#strong[b]c" },
+            { tag: "an address", t: "see «https://a.b/c» d", s: "b", to: "see #strong[https://a.b/c] d" },
+            { tag: "italic in bold", t: "*a «b» c*", s: "i", to: "*a _b_ c*" },
+        ]
+    }
+    function test_mark(d) { var c = chosen(d.t); compare(did(c.t, Markup.mark(c.t, c.a, c.b, d.s)), d.to) }
+
+    function test_enter_data() {
+        return [
+            { tag: "parts a paragraph", t: "ab|cd", to: "abcd", split: 2 },
+            { tag: "parts bold in two", t: "*ab|cd*", to: "*ab**cd*", split: 4 },
+            { tag: "goes on with a list", t: "- a|", to: "- a\n- " },
+            { tag: "and counts", t: "1. a|", to: "1. a\n2. " },
+            { tag: "ends a list", t: "- a\n- |", to: "- a", split: 3 },
+        ]
+    }
+    function test_enter(d) { var c = at(d.t), e = Markup.enter(c.t, c.i); compare(did(c.t, e), d.to); compare(e.split, d.split) }
+
+    function test_lines() {
+        compare(did("ab", Markup.setLine("ab", 1, "=")), "= ab")
+        compare(did("= ab", Markup.setLine("= ab", 3, "=")), "ab")
+        compare(did("- a", Markup.indent("- a", 3, 1)), "  - a")
+        compare(did("a\nb", Markup.eachLine("a\nb", 0, 3, function(l) { return Markup.asItem(l, "-") })), "- a\n- b")
+        verify(Markup.isItem("3. x", "+") && !Markup.isItem("= x", "-"))
+    }
+    function test_beside() {
+        var walk = function(t, dir) {
+            var out = "", p = dir > 0 ? 0 : t.length
+            for (var n = 0; n < 40; n++) { var q = Markup.beside(t, p, dir); if (q < 0) return out; out += q + " "; p = q }
+        }
+        compare(walk("a *b*", 1), "1 2 4 ")
+        compare(walk("a *b*", -1), "3 1 0 ")
+        compare(walk("- a\n- b", 1), "3 6 7 ")
+        compare(walk("- a\n- b", -1), "6 3 2 ")
+        compare(walk("x $y^2$", 1), "1 2 3 4 5 6 7 ")
+        compare(walk("#link(\"a\")[hi]", -1), "12 11 ")
+        compare(walk("a `b", -1), "3 2 1 0 ")
+        compare(walk("  a  b  ", -1), "7 6 5 3 2 ")
+        compare(walk("a `bc` d", -1), "7 6 4 3 1 0 ")
+        var i = table.indexOf("b]"), q = Markup.beside(table, i, -1)
+        compare(table.substring(q - 4, q), "One*")
+    }
+    function test_formulas() {
+        var f = function(t) { var c = at(t), f = Markup.formulaAt(c.t, c.i, c.i); return f ? c.t.substring(f.from, f.to) : "" }
+        compare([f("a $x|$ b"), f("a |$x$"), f("a $x$|"), f("$|$"), f("a $x| b")], ["$x$", "", "", "$$", ""])
+        compare(f("#table(columns: 2, [a], [$x|^2$])"), "$x^2$")
+        compare(f("- *a $x_|1$*"), "$x_1$")
+        // Written in as it is, whatever it would be outside.
+        compare(did("a $x$", Markup.change("a $x$", 4, 4, "*")), "a $x*$")
+        compare(Markup.typed("a $x$", 4, "_"), null)
+        var type = function(t) { var c = at(t), e = Markup.dollar(c.t, c.i); return did(c.t, e).substring(0, e.caret) + "|" + did(c.t, e).substring(e.caret) }
+        compare(type("a |"), "a $|$")
+        compare(type("$|$"), "$ | $")
+        compare(type("$ x| $"), "$ x $|")
+        compare(type("$ x $|"), "$ x $|")
+        compare(type("$x|$ b"), "$x$| b")
+        compare(type("$x|y$"), "$x\\$|y$")
+    }
+    function test_ends_in_code() {
+        verify(Markup.endsInCode("a #x") && Markup.endsInCode("#table([a])") && Markup.endsInCode("#let a = 1"))
+        verify(!Markup.endsInCode("a $x$") && !Markup.endsInCode("#x a") && !Markup.endsInCode("*a*") && !Markup.endsInCode(""))
+    }
+    readonly property string table: "#table(\n  columns: 2,\n  [*One*], [b],\n)"
+    function test_a_table_is_written_in() {
+        var c = chosen(table.replace("One", "«One»")), e = Markup.change(c.t, c.a, c.b, "S")
+        compare(did(c.t, e), table.replace("One", "S"))
+        compare(did(table, Markup.mark(table, table.indexOf("b]"), table.indexOf("b]") + 1, "b")), table.replace("[b]", "[*b*]"))
+        var p = table.indexOf("b]") + 1
+        compare(did(table, Markup.enter(table, p)), table.replace("[b]", "[b \\\n]"))
+        var on = Markup.nextCell(table, table.indexOf("One"), 1)
+        compare(table.substring(on.from, on.to), "b")
+        var row = Markup.nextCell(table, p, 1), t = did(table, row)
+        compare(t, table.replace("[b],", "[b],\n  [~], [~],"))
+        compare(t.substring(row.from, row.to), "~")
+        compare(Markup.nextCell("- a", 2, 1), null)
+    }
+    function test_parts() {
+        var t = "one\n\n#f[\n\n x]\n\n```\n\n```\n\ntwo", at = 0
+        var got = Markup.parts(t).map(function(p) { var s = t.substring(at, p.from); at = p.to; return s }).concat([t.substring(at)])
+        compare(got, ["one", "#f[\n\n x]", "```\n\n```", "two"])
+    }
+    // What Markdown has a sign for, by habit.
+    function test_habits() {
+        var write = function(t, c) { var p = at(t); return did(p.t, Markup.typed(p.t, p.i, c)) }
+        compare(write(">|", " "), "#quote(block: true)[]")
+        compare(write("so [it](https://x.org/a|", ")"), 'so #link("https://x.org/a")[it]')
+        compare(Markup.typed("so (it", 6, ")"), null)
+        compare(write("a ~~no~|", "~"), "a #strike[no]")
+        compare(did("---", Markup.enter("---", 3)), "#line(length: 100%)")
+        compare(write("``|", "`"), "```\n```")
+        // What is only text to its writer.
+        compare(write("for $5 and|$", " "), "for \\$5 and ")
+        compare(write("for $1,000.|$", " "), "for \\$1,000. ")
+        compare(Markup.money("$2 pi$", 5, " "), null)
+        compare(Markup.money("$5$", 2, " "), null)
+        compare(write("takes ~|", "5"), "takes \\~5")
+        compare(write("ana|", "@"), "ana\\@")
+        compare(write("and/|", "/"), "and/\\/")
+        compare(Markup.typed("https:/", 7, "/"), null)
+        compare(Markup.tame("ana@b.org, ~50"), "ana\\@b.org, \\~50")
+    }
+    function test_what_stands_alone() {
+        verify(Markup.endsAlone("#table([a])") && Markup.endsAlone("a\n#figure(x) <b>") && Markup.endsAlone("```\na\n```") && Markup.endsAlone("#quote(block: true)[a]"))
+        verify(!Markup.endsAlone("a") && !Markup.endsAlone("") && !Markup.endsAlone("#link(\"a\")[b]") && !Markup.endsAlone("#table([a]) b") && !Markup.endsAlone("`a`") && !Markup.endsAlone("#f(1)"))
+        verify(Markup.computes("#let a = 1") && Markup.computes("is #f(3)") && !Markup.computes("a #link(\"b\")[c] \\#5"))
+    }
+    function test_what_the_page_says() {
+        var t = "= A\nSome *bold* words, a #link(\"https://table.org\")[link], $x^2$ \\#5 #n // no\n#let a = 1", s = Markup.said(t)
+        compare(s.text, "A\nSome bold words, a link, x^2 #5 \uFFFC  ")
+        compare(s.at.length, s.text.length + 1)
+        ;["bold", "words", "link", "x^2", "5"].forEach(function(w) { compare(t.substr(s.at[s.text.indexOf(w)], w.length), w) })
+        compare(Markup.said("#table(columns: 2, [*One*], [Two])").text, "One\nTwo\n")
+        // Words, and what is done to them, leave the markup alone.
+        var u = "a #link(\"b\")[link x] *y*", l = u.indexOf("link x")
+        compare([Markup.word(u, 1, 1), Markup.word(u, l + 4, 1), Markup.word(u, l + 6, 1), Markup.word(u, u.length, 1)], [l + 4, l + 6, u.indexOf("y") + 1, -1])
+        compare([Markup.word(u, l + 4, -1), Markup.word(u, l, -1), Markup.word(u, 0, -1)], [l, 0, -1])
+        compare(did(u, Markup.recase(u, 1, "upper")), u.replace("[link", "[LINK"))
+        compare(did("*one* two", Markup.recase("*one* two", 0, "capital")), "*One* two")
+        compare(did("ab", Markup.transpose("ab", 1)), "ba")
+        compare(Markup.transpose("a *b*", 3), null)
+    }
+    function test_enter_in_code() {
+        var t = "```py\nif a:\n  b\n```", p = t.indexOf("b") + 1, e = Markup.enter(t, p)
+        compare(did(t, e), "```py\nif a:\n  b\n  \n```")
+        t = "```py\na\n\n```"
+        e = Markup.enter(t, 8)
+        compare(did(t, e), "```py\na\n```")
+        compare(e.split, t.length - 1)
+    }
+    // Enter on an empty line of a quote, and in a caption.
+    function test_out_of_what_a_call_has() {
+        var q = "#quote(block: true)[a\n\n]", e = Markup.enter(q, q.length - 1)
+        compare(did(q, e), "#quote(block: true)[a]")
+        compare(e.split, q.length - 2)
+        var f = '#figure(\n  image("a.png"),\n  caption: [A bird],\n) <a>', c = Markup.enter(f, f.indexOf("bird") + 4)
+        compare([c.removed, c.inserted, f.substring(c.split)], [0, "", " <a>"])
+    }
+    function test_foreign() {
+        ["# A", "a **b** c", "> a", "- [ ] a", "[a](https://b)", "| a | b |\n|---|---|\n| 1 | 2 |", "a\tb\n1\t2", "\\section{a}", "so \\emph{a}", "$\\alpha$", "$$x$$"]
+            .forEach(function(t) { verify(Markup.foreign(t), t) });
+        ["= A", "a *b* c", "- a\n- b", "#let x = 2 ** 3", "#link(\"https://b\")[a]", "a\nb", "$alpha$", "`**a**`", "5 \\\nb", "a[1](b)"]
+            .forEach(function(t) { verify(!Markup.foreign(t), t) })
+        verify(Markup.isLatex("$x_{i}$") && Markup.isLatex("$\\pi$") && !Markup.isLatex("$x_i \\{ a$"))
+    }
+    function test_what_is_referred_to() {
+        var all = Markup.referable(["= One way\ntext", "== Two *b* <two>", "$ a $", "so $b$ $ c $ <c>", '#figure(image("a"), caption: [A bird])'])
+        compare(all.map(function(it) { return [it.kind, it.title, it.label, it.block, it.at].join() }),
+                ["heading,One way,,0,9", "heading,Two b,two,1,10", "equation,a,,2,5", "equation,c,c,3,12", "figure,A bird,,4,38"])
+        compare(Markup.newLabel(all[0], ["one-way"]), "one-way-2")
+        compare(Markup.newLabel(all[2], []), "eq-1")
+        compare(Markup.newLabel(all[2], ["eq-1"]), "eq-2")
+        compare(Markup.newLabel(all[4], []), "a-bird")
+    }
+    function test_a_number_is_found_and_turned() {
+        var of = function(t, n) { var f = Markup.settingOf(t, n); if (f) compare(t.substring(f.from, f.to), f.text); return f && f.raw !== "" ? f.raw + "|" + f.unit : f ? f.text : null }
+        compare(of("#let a = 40", "a"), "40|")
+        compare(of("#let ab = 40\n#let a = -0.5cm // so", "a"), "-0.5|cm")
+        compare(of("#let a = 1; #let a = 2", "a"), "2|")
+        compare(of("#let a = 1\n#let f(x) = {\n  let a = 5\n  a }", "a"), "1|")
+        compare(of("#{\n  let left-over = 3\n}", "left-over"), "3|")
+        ;["#let a = 4 * 2", "#let a = b", "// #let a = 4", "#let a = 4.at(1)", "#let xa = 4", "#let a = (4, 5)", "#let a = truest", "#let a = \"4\" + b"].forEach(function(t) { compare(of(t, "a"), null, t) })
+        compare(of("#let a = \"x \\\" y\" // so", "a"), "\"x \\\" y\"")
+        compare(of("#let a = true", "a"), "true")
+        ;["40", " 4.5cm ", "false", "\"so\""].forEach(function(t) { verify(Markup.setting(t), t) })
+        ;["", "4 cm", "a", "4;", "\"a\" + b", "\"a", "3 +"].forEach(function(t) { verify(!Markup.setting(t), t) })
+        compare(Markup.turned("40", 3), "43")
+        compare(Markup.turned("0.25", -5), "0.20")
+        compare(Markup.turned("3", -9), "-6")
+        compare(Markup.turned("-3", 9), "6")
+        compare(Markup.turned("-0.3", 3), "0.0")
+        compare(Markup.turned("0", -1), "-1")
+        // By a hundredth of it, rounded up.
+        compare([Markup.turned("100", 1), Markup.turned("101", 1), Markup.turned("700", 1), Markup.turned("10000", -2), Markup.turned("2.50", 1)], ["101", "103", "707", "9800", "2.53"])
+    }
+    function test_pictures() {
+        var one = '#image("a.png")', wide = Markup.setWidth(one, "60%")
+        compare(wide, '#image("a.png", width: 60%)')
+        compare(Markup.setWidth(wide, "35%"), '#image("a.png", width: 35%)')
+        var f = Markup.captioned(wide)
+        compare(f, '#figure(\n  image("a.png", width: 60%),\n  caption: [What it shows],\n)')
+        compare(Markup.setWidth(f, "35%"), f.replace("60%", "35%"))
+        compare([Markup.picture(one), Markup.picture(f)], [{ width: "", caption: false }, { width: "60%", caption: true }])
+        compare(Markup.picture("#f(1)"), null)
+    }
+}

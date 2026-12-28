@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// A panel over the space: who may edit it, where a document stands, the trash.
+// A panel over the space: who may edit it, where a document stands, the trash, agents.
 Popup {
     id: panel
     property var view

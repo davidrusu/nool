@@ -35,6 +35,8 @@ QtObject {
             if (onErr) onErr({ kind: "domain", code: "read-only", message: "", detail: "" })
             return
         }
+        // Someone who opens or makes a page is not taken to another.
+        if (/^(open|new|canvas)_/.test(method)) view.restorePage = false
         queue.push({ method: method, args: args, onOk: onOk, onErr: onErr })
         pump()
     }
@@ -63,6 +65,8 @@ QtObject {
         if (inflight !== job)
             return  // already abandoned by the watchdog
         inflight = null
+        // It has the edit: the page can be set with it, before the push that says so.
+        if (edits.test(job.method)) view.typst.ask()
         Qt.callLater(pump)
     }
     // Drops the queue (backend gone, or restarted).
@@ -98,19 +102,23 @@ QtObject {
         return out
     }
     function setHandle(h) { direct("set_handle", { handle: h }) }
-    function announcePresence(page, block, caret) {
-        direct("announce_presence", { page: page, block: block, caret: caret })
+    // `object`: the block's, whose text the caret counts in; none in a title.
+    function announcePresence(page, block, caret, object) {
+        var args = { page: page, block: block, caret: caret }
+        if (object) args.object = object
+        direct("announce_presence", object ? based(args) : args)
     }
-    function joinSpace(space, channel) {
+    // `by`: what a link had beside the name, { secret, channel }, or { private: true } for a new one.
+    function joinSpace(space, by) {
         view.titleField.commit()
-        call("join_space", channel ? { space: space, channel: channel } : { space: space })
+        call("join_space", Object.assign({ space: space }, by))
     }
     function leaveSpace() { view.titleField.commit(); call("leave_space", {}) }
     function setOffline(off) { call("set_offline", { offline: off }) }
     // A title still being typed belongs to the page it was typed on.
-    function openPage(page) { view.titleField.commit(); call("open_page", { page: page }) }
-    function newPage() { view.titleField.commit(); call("new_page", {}) }
-    function newSubpage() { view.titleField.commit(); call("new_subpage", {}) }
+    function openPage(page) { view.trail.leave(); view.titleField.commit(); call("open_page", { page: page }) }
+    function newPage() { view.trail.leave(); view.titleField.commit(); call("new_page", {}) }
+    function newSubpage() { view.trail.leave(); view.titleField.commit(); call("new_subpage", {}) }
     function deletePage() {
         call("delete_page", {}, function() {
             view.deletedAt = view.editSeq

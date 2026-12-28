@@ -21,6 +21,9 @@
     QVariant canvas_tidy(QVariantMap args) override;
     QVariant canvas_delete(QVariantMap args) override;
     QVariant trash(QVariantMap args) override;
+    QVariant agents(QVariantMap args) override;
+    QVariant agents_let(QVariantMap args) override;
+    QVariant agents_set(QVariantMap args) override;
     QVariant put_back(QVariantMap args) override;
     QVariant board_log(QVariantMap args) override;
     QVariant people(QVariantMap args) override;
@@ -38,6 +41,7 @@
     QVariant page_changes(QVariantMap args) override;
     QVariant apply_block_edit(QVariantMap args) override;
     QVariant open_block(QVariantMap args) override;
+    QVariant open_blocks(QVariantMap args) override;
     QVariant split_block(QVariantMap args) override;
     QVariant join_block(QVariantMap args) override;
     QVariant delete_block(QVariantMap args) override;
@@ -52,6 +56,7 @@
     QVariant upload_finalize(QVariantMap args) override;
     QVariant upload_cancel(QVariantMap args) override;
     QVariant request_image(QVariantMap args) override;
+    QVariant typeset(QVariantMap args) override;
     QVariant page_dag(QVariantMap args) override;
     QVariant space_dag(QVariantMap args) override;
     QVariant add_comment(QVariantMap args) override;
@@ -71,6 +76,8 @@
     QVariant make_block_region(QVariantMap args) override;
     QVariant insert_block_after(QVariantMap args) override;
     QVariant paste_markdown(QVariantMap args) override;
+    QVariant as_typst(QVariantMap args) override;
+    QVariant look(QVariantMap args) override;
     QVariant announce_presence(QVariantMap args) override;
     QVariant set_handle(QVariantMap args) override;
     QVariant upload_image(QVariantMap args) override;

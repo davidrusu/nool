@@ -188,6 +188,29 @@ function leaves(nodes, out) {
     return out
 }
 
+// `nodes`, with those of `were` that are no other: a block hears only of a change to itself.
+function kept(nodes, were) {
+    var had = {}
+    ;(function all(list) { list.forEach(function(n) { had[n.origin] = n; if (n.t === "cont") all(n.children) }) })(were)
+    function same(a, b) {
+        for (var k in b) if (k !== "children" && a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false
+        for (k in a) if (!(k in b)) return false
+        return true
+    }
+    return (function walk(list, was) {
+        var out = list.map(function(n) {
+            var o = had[n.origin]
+            if (n.t === "cont") {
+                var kids = walk(n.children, o && o.children || [])
+                if (kids !== n.children) n = copy(n, { children: kids })
+                return o && o.children === kids && same(n, o) ? o : n
+            }
+            return o && same(n, o) ? o : n
+        })
+        return out.length === was.length && out.every(function(n, i) { return n === was[i] }) ? was : out
+    })(nodes, were)
+}
+
 // A leaf for a block made here, as the hub will first tell of it.
 function leaf(origin, kind, c) {
     return { t: "leaf", origin: origin, obj: objectId(origin), atom: "", parent_origin: "", parent_obj: "", depth: 1,
@@ -201,13 +224,13 @@ function leaf(origin, kind, c) {
 function closed(op) { return op.do === "close" ? op.objs || [op.obj] : [] }
 function make(nodes, op) {
     var there = leaves(nodes)
-    var goes = closed(op)
+    var goes = closed(op), made = op.do !== "open" ? [] : op.nodes || [op.node]
     function has(key, id) { return there.some(function(l) { return l[key] === id }) }
     if (op.do === "open") {
-        if (has("origin", op.node.origin)) return nodes
-        if (op.after === "") return tidy([placed(op.node, there[0] && nodes[0])].concat(nodes))
+        if (made.some(function(n) { return has("origin", n.origin) })) return nodes
+        if (op.after === "") return tidy(made.map(function(n) { return placed(n, there[0] && nodes[0]) }).concat(nodes))
         // The block it came out of was deleted by a peer meanwhile: at the end, for now.
-        if (!has("obj", op.after)) return tidy(nodes.concat([op.node]))
+        if (!has("obj", op.after)) return tidy(nodes.concat(made))
     } else if (!goes.concat(Object.keys(op.kinds || {})).some(function(o) { return has("obj", o) })) return nodes
     function walk(list) {
         var out = []
@@ -220,7 +243,7 @@ function make(nodes, op) {
                 else if (kids.length > 0) out.push(kids === n.children ? n : copy(n, { children: kids }))
             } else if (op.do === "open") {
                 out.push(n)
-                if (n.obj === op.after) out.push(placed(op.node, n))
+                if (n.obj === op.after) out = out.concat(made.map(function(m) { return placed(m, n) }))
             } else if (op.do === "kind" && op.kinds[n.obj] !== undefined) out.push(copy(n, { kind: op.kinds[n.obj] || undefined }))
             else if (goes.indexOf(n.obj) < 0) out.push(n)
         }

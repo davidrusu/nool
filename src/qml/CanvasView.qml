@@ -42,6 +42,8 @@ Item {
     property var tintFor: function(name) { return cv.accent }
     // An artifact's displayable URL, "" until it has loaded; `imageRev` says when to ask again.
     property var imageFor: function(artifact) { return "" }
+    // What a Typst document looks like (Faces.qml).
+    property var faces: null
     property int imageRev: 0
 
     // ── out ───────────────────────────────────────────────────────────────
@@ -49,6 +51,7 @@ Item {
     signal enterDoc(string obj)
     // The lens has filled the view: show the editor.
     signal editorReached()
+    signal leaving()  // for another place on it
     signal notify(string message)
 
     // ── look ──────────────────────────────────────────────────────────────
@@ -574,6 +577,7 @@ Item {
                           anc: inner,
                           title: c.notes ? (cn.title || "Untitled") + " notes" : (cn.title || "Untitled"),
                           outline: cn.outline || [], blocks: cn.blocks || 0, comments: cn.comments || 0,
+                          set: c.notes ? "" : cn.set || "",
                           also: (cn.refs || []).length, posConflict: !!cn.pos_conflict,
                           conflicted: !c.ref && !c.notes && !!cn.conflicted,
                           orphan: !c.ref && !c.notes && !!(cn.orphan || cn.looped) }
@@ -972,6 +976,7 @@ Item {
         if (camAnim.running) { camDone = null; camAnim.stop() }
     }
     function goTo(d, done) {
+        cv.leaving()
         if (d.key) focusKey = d.key
         if (d.k === "editor") {
             var p = byKey[d.key]
@@ -1158,10 +1163,29 @@ Item {
             refresh()
             return
         }
+        // Where the cards are by the page list; once more when their places are known.
+        if (!live) arrivePage = page
         focusKey = key
         setCam(resolve({ k: "card", key: key }), { k: "card", key: key })
         updateChrome()
         lens.shrink(key, from)
+        refresh()
+    }
+    // What is in the middle of the view, and how close; or, on its way there, what will be.
+    function looking() {
+        var v = camAnim.running ? camTo : { z: zoom, tx: tx, ty: ty }
+        return { x: (width / 2 - v.tx) / v.z, y: (height / 2 - v.ty) / v.z, z: v.z }
+    }
+    function lookAgain(l, page) {
+        var v = { z: l.z, tx: width / 2 - l.x * l.z, ty: height / 2 - l.y * l.z }
+        restView = null
+        if (page === "") { animateTo(v, 420); forceActiveFocus(); return }
+        // Out of a page, and close to its card: as out of it by hand.
+        var p = byKey[homeKeys[page]]
+        if (p && l.z * p.ws >= 0.7 * closeK && inRect(cardRect(p), l.x, l.y)) { arrive(page); return }
+        forceActiveFocus()
+        setCam(v)
+        updateChrome()
         refresh()
     }
     // From the canvas itself: the camera goes to the board, or to the document's card.
@@ -1249,6 +1273,7 @@ Item {
                 if (r && r.node) cv.pendingName = r.node
             })
         } else {
+            if (kind === "typst") args.typst = true
             gesture("canvas_create_doc", args, function(r) {
                 if (r && r.node) cv.pendingOpen = r.node
             })
@@ -1991,6 +2016,10 @@ Item {
                     readonly property var peers: cv.peersOn(p.obj)
                     readonly property bool hot: cardHover.hovered
                     readonly property bool close: cv.level === 2 && cv.closeKey === p.key
+                    // The document as it is set, when there is a picture of it.
+                    readonly property var page: p.set && cv.faces ? cv.faces.of[p.obj] || null : null
+                    readonly property string wanted: p.set && cv.faces && visible ? p.set + cv.faces.ink : ""
+                    onWantedChanged: if (wanted !== "") cv.faces.want(p.obj, p.set)
                     readonly property bool lifted: held || close
                     readonly property bool flagged: p.conflicted || p.orphan
                     readonly property real corner: cv.cardRadius(px)
@@ -2055,12 +2084,12 @@ Item {
                         }
                         Loader {
                             anchors.fill: parent
-                            active: !!card.p.pictured
-                            sourceComponent: picturedC
+                            active: !!card.page || !!card.p.pictured
+                            sourceComponent: card.page ? setC : picturedC
                         }
                         Loader {
                             anchors.fill: parent
-                            sourceComponent: card.p.pictured ? (card.lod === "near" ? nearFootC : card.lod === "mid" ? midFootC : null)
+                            sourceComponent: card.page || card.p.pictured ? (card.lod === "near" ? nearFootC : card.lod === "mid" ? midFootC : null)
                                            : card.lod === "near" ? nearC : card.lod === "mid" ? midC
                                            : card.lod === "far" ? farC : dotC
                         }
@@ -2112,6 +2141,7 @@ Item {
                         }
                     }
                     Component { id: picturedC; Pictured { c: card } }
+                    Component { id: setC; SetPage { c: card } }
                     Component {
                         id: dotC
                         Item {
@@ -2209,6 +2239,8 @@ Item {
                         }
                     }
                     HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
+                    // It may be opened next.
+                    Timer { interval: 60; running: cardHover.hovered && !!p.set && !!cv.faces; onTriggered: cv.faces.view.typst.ready(p.obj) }
                     // Click: a card on a board comes close; a card close up opens.
                     TapHandler {
                         acceptedButtons: Qt.LeftButton
@@ -2452,6 +2484,12 @@ Item {
             text: "+ Document"
             tip: "A new document on this board (N: where the pointer is)"
             onClicked: cv.newAt("doc", true)
+        }
+        ChromeButton {
+            text: "+ Typst"
+            tip: "A new Typst document on this board"
+            enabled: cv.live
+            onClicked: cv.newAt("typst", true)
         }
     }
 
@@ -2818,6 +2856,13 @@ Item {
             onTriggered: cv.gesture("canvas_tidy", { board: cardMenu.target.obj })
         }
         MenuItem {
+            text: "Copy as Typst"
+            visible: !cardMenu.target.board && cv.live && !cv.readOnly
+            height: visible ? implicitHeight : 0
+            onTriggered: cv.gesture("canvas_create_doc", { parent: cardMenu.target.boardObj || "", typst: true, like: cardMenu.target.obj },
+                                    function(r) { if (r && r.node) cv.pendingOpen = r.node })
+        }
+        MenuItem {
             text: "Take off this board"
             visible: !!cardMenu.target.ref && !cv.readOnly
             height: visible ? implicitHeight : 0
@@ -2850,6 +2895,11 @@ Item {
             text: "New document here"
             enabled: !cv.readOnly
             onTriggered: cv.newOn("doc", groundMenu.target, null)
+        }
+        MenuItem {
+            text: "New Typst document here"
+            enabled: cv.live && !cv.readOnly
+            onTriggered: cv.newOn("typst", groundMenu.target, null)
         }
         MenuItem {
             text: "New board here"
@@ -3147,6 +3197,71 @@ Item {
             mipmap: true
         }
     }
+    // A title that keeps its room at every level.
+    component FaceTitle: Text {
+        id: faceTitle
+        property var c: null
+        textFormat: Text.PlainText
+        x: cv.faceX; y: cv.faceY
+        width: cv.cardW - 2 * cv.faceX
+        text: c.lod === "dot" ? "" : c.p.title
+        color: cv.fg
+        font.family: cv.proseFont; font.weight: 650
+        // From afar as large as the title's room takes.
+        font.pixelSize: c.lod === "near" ? 28 : c.lod === "mid" ? 38 : 46
+        fontSizeMode: c.lod === "far" ? Text.Fit : Text.FixedSize
+        minimumPixelSize: 30
+        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+        renderType: Text.QtRendering
+        Rectangle {
+            visible: faceTitle.c.lod === "dot"
+            y: 6; width: parent.width * 0.5; height: 30; radius: 15
+            color: cv.barH
+        }
+    }
+    // The face of a Typst document's card: the top of the page, at every level.
+    component SetPage: Item {
+        id: setPage
+        objectName: "setPage"
+        property var c: null
+        property real title: 0
+        readonly property string named: c.p.title
+        onNamedChanged: measure()
+        Component.onCompleted: measure()
+        function measure() { title = cv.heightOf(named, cv.cardW - 2 * cv.faceX, 38, 650, 2, 1, cv.proseFont) }
+        FaceTitle { c: setPage.c; height: setPage.title }
+        Item {
+            id: sheet
+            // Some of a picture may be left of its column.
+            x: cv.faceX - 12; y: cv.faceY + setPage.title + 14 - 6
+            width: cv.cardW - 2 * x; height: cv.faceEnd - y
+            clip: true
+            readonly property real by: (cv.cardW - 2 * cv.faceX) / cv.faces.column
+            Repeater {
+                model: setPage.c.page ? setPage.c.page.parts : []
+                Image {
+                    required property var modelData
+                    visible: y < sheet.height
+                    x: 12 + modelData.x * sheet.by; y: 6 + modelData.y * sheet.by
+                    width: modelData.w * sheet.by; height: modelData.h * sheet.by
+                    source: modelData.url
+                    asynchronous: true
+                    smooth: true
+                    mipmap: true
+                }
+            }
+            // It goes on.
+            Rectangle {
+                visible: !!setPage.c.page && setPage.c.page.height * sheet.by > sheet.height
+                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                height: 60
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.rgba(cv.bg.r, cv.bg.g, cv.bg.b, 0) }
+                    GradientStop { position: 1; color: cv.bg }
+                }
+            }
+        }
+    }
     // The face of a card with pictures (faceOf). The pictures last through every level.
     component Pictured: Item {
         id: pd
@@ -3161,29 +3276,7 @@ Item {
             var f = cv.faceOf(c.p)
             if (JSON.stringify(f) !== JSON.stringify(face)) face = f
         }
-        Text {
-            id: pdTitle
-            objectName: "picturedTitle"
-            visible: pd.lod !== "dot"
-            textFormat: Text.PlainText
-            x: cv.faceX; y: cv.faceY
-            width: cv.cardW - 2 * cv.faceX
-            height: pd.face.title
-            text: pd.c.p.title
-            color: cv.fg
-            font.family: cv.proseFont; font.weight: 650
-            // From afar as large as the title's room takes.
-            font.pixelSize: pd.lod === "near" ? 28 : pd.lod === "mid" ? 38 : 46
-            fontSizeMode: pd.lod === "far" ? Text.Fit : Text.FixedSize
-            minimumPixelSize: 30
-            wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-            renderType: Text.QtRendering
-        }
-        Rectangle {
-            visible: pd.lod === "dot"
-            x: cv.faceX; y: cv.faceY + 6; width: (cv.cardW - 2 * cv.faceX) * 0.5; height: 30; radius: 15
-            color: cv.barH
-        }
+        FaceTitle { objectName: "picturedTitle"; c: pd.c; height: pd.face.title }
         Repeater {
             model: pd.face.zones.length
             Item {

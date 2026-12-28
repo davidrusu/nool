@@ -63,7 +63,9 @@ Popup {
         chose = true
         var to = link
         close()
-        if (to) view.hub.insertPageLink(to, hit.row.obj)
+        var leaf = to ? view.leafOf(to.object) : null
+        if (leaf && leaf.typeset) leaf.linkTo(to.pos, hit.row.obj, hit.row.title, to.end)
+        else if (to) view.hub.insertPageLink(to, hit.row.obj)
         else view.showFound(hit.row, onCanvas)
     }
     // Left without choosing: back to where the keys went before.

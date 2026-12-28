@@ -24,7 +24,7 @@ QtObject {
         if (held) return
         var seq = hub ? hub.seq || 0 : 0
         pending = pending.filter(function(op) { return op.seq > seq })
-        nodes = pending.reduce(function(nodes, op) { return Blocks.make(nodes, op) }, Blocks.plain(hub && hub.nodes))
+        nodes = Blocks.kept(pending.reduce(function(nodes, op) { return Blocks.make(nodes, op) }, Blocks.plain(hub && hub.nodes)), nodes)
     }
     function make(op) {
         pending = pending.concat([op])

@@ -125,7 +125,7 @@ function recase(t, p, how) {
 }
 
 // ── code ──
-var TWO = { javascript: true, typescript: true, nim: true, json: true, yaml: true, protobuf: true }
+var TWO = { typst: true, javascript: true, typescript: true, nim: true, json: true, yaml: true, protobuf: true }
 // One level of indent: the smallest the code already uses, else the language's custom.
 function unit(t, lang) {
     if (/^\t/m.test(t)) return "\t"
@@ -201,20 +201,4 @@ function comment(t, a, b, lang) {
     if (a === b) r.caret = Math.max(r.pos, a + r.inserted.length - r.removed)
     else r.select = true
     return r
-}
-
-// ── search ── small letters find either case.
-// The match from `at` {i, pos} on (or before it), through the blocks' texts and round: {i, pos}.
-function find(texts, q, at, dir) {
-    if (q === "" || texts.length === 0) return null
-    var fold = q === q.toLowerCase()
-    for (var n = 0; n <= texts.length; n++) {
-        var i = (((at.i + dir * n) % texts.length) + texts.length) % texts.length
-        var t = fold ? texts[i].toLowerCase() : texts[i]
-        if (t.length !== texts[i].length) t = texts[i]  // a letter whose small form is longer
-        var p = dir > 0 ? t.indexOf(q, n === 0 ? at.pos : 0)
-              : n === 0 ? (at.pos < 0 ? -1 : t.lastIndexOf(q, at.pos)) : t.lastIndexOf(q)
-        if (p >= 0) return { i: i, pos: p }
-    }
-    return null
 }

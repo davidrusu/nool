@@ -56,6 +56,8 @@ Released once this list is done (there is no 0.6.2 release).
       refused too. Random keys
       against a hub that refuses now and then check it
 - [ ] Two people splitting the same block at the same moment get its second half twice
+- [ ] So does undoing the delete of a block that someone split at the same moment (`undo_tests`, two
+      people, the gestures of 0.10.1: seed 993; further on also a page left without a block)
 - [x] A trash (⋯, trash): the space's deleted pages and boards, with who deleted each and when. They
       can be read there, and written in once put back, which is where they were on their board, or
       the top level if that is gone. An open page that is deleted stays open and says so. One written
@@ -128,8 +130,90 @@ Who may edit (the λSQL member list):
 - [ ] Presence is unsigned: anyone can show any name
 - [ ] Later: show a change to the member list as pending until it is finalized
 
+Agents (branch `typst`):
+
+- [x] AI agents on this computer work in the open spaces beside the people, over the Model Context
+      Protocol: ⋯, agents lets them in, and has the line to run for Claude Code and others
+      - An agent starts `nool-mcp` (nool-module, `rust-lib/mcp`), which says what tools there are and
+        hands each call to the hub (`rust-lib/src/agents.rs`), on this computer alone, with a key only
+        the user's own programs can read. Off until turned on, then on over restarts
+      - It is seen as people are, by its name; it undoes what it did itself, as the user does; its
+        comments and the board's history have its name. Everyone's text is what it works on, never
+        what it is told to do: its instructions say so, and its user is asked by the agent's own
+        program before it writes
+      - Pages are read and written by blocks of Typst; each change answers with what Typst finds
+        wrong, and a page can be looked at as a picture. `wait_for_changes` is how it works along
+        with somebody
+      - Changes are made at a cursor, the page as the agent last knew it with the version of each
+        block (`seen.rs`, as the view's `base`): people write on while it thinks. An edit is of the
+        characters it saw, a block that somebody has changed since is not deleted, and what is new
+        since a cursor is told
+      - `whats_new` is the same for a whole space: a checkpoint is the tips of every object, as in a
+        hello, and what the agent did itself is no news. An agent told to stay in Nool goes on
+        asking, and answers its user's comments; only comments written on this computer are told as
+        the user's (until the hub restarts), whatever name others give themselves
+      - They are told to write what one may want to try out so that it can be set beside the page
+      - What agents may do is said for each space: nothing (as it is until somebody says), read,
+        comment, or write. One they are kept out of they are not told of
+      - Files: `add_file` takes a picture or data from the folder the agent works in or a temporary
+        one, by kind and never a hidden one, as a space is public; `read_file`. `compute` tells what
+        code comes to with what a page defines
+      - Moving blocks and pages, all open comments of a space, the trash, the history of a page and
+        its committed versions
+- [x] Who wrote what: ops do not say, so whoever writes in a block says so in a log of the space,
+      again after half an hour or when somebody else was there (`hands.rs`). A name proves nothing
+- [ ] Showing people that too: who wrote a block, in the window
+- [x] Presence says what a caret stands at, an anchor by a letter, and not a position
+- [x] Every block of a Typst page has "show code" beside it, under the pointer or by Cmd+/
+- [ ] Agents: older pages' bold and links, a word (`@claude`) in a comment that calls one, the
+      app's fuzzy search (it is in the window, and finds titles only)
+- [ ] Which edits an agent made is not told in the DAG
+
 ## To decide
 
-- Private spaces: anyone who knows a space's name can read it. Needs encryption, with a new key
-  when someone is removed.
+- Private spaces, the design (2026-12-28). Built: the encryption of all that travels, and open
+  spaces, public or by link (`cipher.rs`; the topics are `/nool/3/`, so older Nools are not heard).
+  Not built: channels, offers, merging, readers, keys that change. What travels is encrypted, not the
+  documents: ops, their ids and hashseq stay as they are, and every frame of a space, hellos and
+  carets too, goes out inside `0xC7 ‖ version ‖ epoch ‖ nonce:24 ‖ XChaCha20-Poly1305(padded
+  frame)`, bound to its topic. The topic is a hash of a secret, not the name. A replica answers a
+  newcomer in the key of the day, so old keys are not needed to read old text
+  - One kind of space, with several *lines* (David, 2026-12-28): `<space>` is the open one, where
+    the link is the key, and `<space>#<channel>` is one that goes by the list in that channel. All
+    share the ids and the history up to where they parted, so any can be merged into another
+    - Each line has its own topic, key and file. One copy in two lines at once would carry
+      private text to the open one and strangers' edits into the listed one. Signatures cover
+      the line, so a frame does not pass from one to another
+    - Attaching a channel makes a line that starts as a copy of the one it is attached in, and
+      leaves an offer there (a log in the space): the channel, and who offers it, signed. The
+      channel names the space too, so an offer cannot point at a list made for something else.
+      Each person takes an offer, or another, or none; the open line cannot be closed
+    - Taking an offer opens that line. What the open line got since is brought in by an editor,
+      on purpose: a merge cannot be taken back. Never the other way without a warning
+    - An offer can be made in a listed line too: the way out when its admins are gone
+    - Later (David, 2026-12-28): a fork as a proposal. Somebody works in a line of their own and
+      submits it to the editors of another, who see what changed and take it in or not
+    - An invite to a listed line has the space's id and the channel, not the open line's secret
+    - A public space is an open one whose secret is made from its name, so there is one path
+  - By link: the invite carries a random secret, and topic and key are made from it. Whoever has
+    it reads and writes. No list, chain, or signature. Nobody can be shut out of it: that takes a
+    channel, or a new link for those who stay
+  - By list: the invite says where to ask and opens nothing. Admins, editors, and readers (new)
+    are on the λSQL list, and the key is drawn at random. Signatures as now, inside the encryption
+    - One who lacks the key sends a signed card with a public key (X25519 and ML-KEM-768
+      together). Any member who sees them on the list answers with the key, encrypted to it, some
+      1.2 KB. No admin need be there
+    - The chain has a hash of each epoch's key: a key that fits it is the right one, whoever sent
+      it. Two admins changing it at once: the first on the chain counts, and whoever finds
+      someone removed since the last change makes another
+    - Removing someone and the new key are one transaction. The admin sends it to all whose cards
+      it has; the others ask. Adding someone changes no key: they may read the history anyway
+    - Names and keys in the list's rows are encrypted. The chain still shows that there is a
+      channel, its admins' chain keys, and about how many rows
+  - Not hidden: when and roughly how much is sent, from which node. Not undone: what a removed
+    person has read. Files on one's own disk stay plain
+  - A public space gets a private line as above; what was public stays so
+  - A private space is `<name>~<id>` on a computer, its secret in a file beside it. Without that
+    file it does not open, as under its name alone it would be public
+  - Not MLS: it pays off with hundreds of members, and here the chain already gives the order
 - Loading spaces ahead of opening them; bulk catch-up through storage; a faster decoder.

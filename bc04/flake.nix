@@ -106,14 +106,16 @@
             fi
             install -m 0644 ${hubLib}/lib/libnool_module${ext} $out/lib/nool_lcn_hub${ext}
             install -m 0644 ${uiLib}/lib/libnool_backend${ext} $out/lib/nool_lcn_ui${ext}
+            # The programs of the hub, beside it: one sets Typst pages, agents start the other.
+            install -m 0755 -t $out/lib ${hubLib}/bin/nool-typeset ${hubLib}/bin/nool-mcp
           ''
           + (
             if pkgs.stdenv.isDarwin then
               # They may name nothing from the Nix store (a portable package has no store).
               ''
-                for f in $out/lib/nool_lcn_{hub,ui}.dylib; do
+                for f in $out/lib/nool_lcn_{hub,ui}.dylib $out/lib/nool-{typeset,mcp}; do
                   chmod u+w "$f"
-                  install_name_tool -id "@rpath/$(basename "$f")" "$f"
+                  case "$f" in *.dylib) install_name_tool -id "@rpath/$(basename "$f")" "$f" ;; esac
                   for dep in $(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep '^/nix/store/' || true); do
                     case "$dep" in
                       */libiconv.2.dylib) install_name_tool -change "$dep" /usr/lib/libiconv.2.dylib "$f" ;;

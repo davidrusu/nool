@@ -2,85 +2,130 @@ import QtQuick
 import QtQuick.Controls
 import "Emacs.js" as Emacs
 import "Maps.js" as Maps
+import "Markup.js" as Markup
 
-// Finds words in the open page.
+// Finds words in the open page. Each key looks on from where it began, and all there are of them
+// are lit. On the page of a Typst document it is what the page says that is looked through, and
+// only when it is not in that, its source.
 Rectangle {
     id: seeker
     property var view
     objectName: "seeker"
-    property var from: null      // {i, pos}: where the caret was
-    property var at: null        // the match shown
-    property var texts: []
+    property var from: null      // { i, pos }: where the caret was, and with C-Space
+    property var mark: null      // { obj, pos }: what is chosen from
+    property var at: null        // the match shown: { i, pos, end, n }, the n-th
+    property var texts: []       // of each block { said: { text, at }, source: the same of all of it }
+    property var all: []         // the matches: { i, pos, end, k }, `k`: where in the text looked through
+    property bool inSource: false
     property string before: ""   // the last search
-    property bool missing: false
+    readonly property bool missing: seekField.text !== "" && !at
     visible: false
     z: 5
     anchors.right: parent.right; anchors.top: parent.top
     anchors.rightMargin: 20; anchors.topMargin: 10
     width: 270; height: 34; radius: 9
     color: view.th.bg; border.color: view.th.border
+
+    function leaf(i) { var n = view.flatLeaves[i]; return n ? Maps.m.leafRegistry[n.obj] || null : null }
     function read() {
         texts = view.flatLeaves.map(function(n) {
             var l = Maps.m.leafRegistry[n.obj], au = Maps.m.blockAuthority[n.obj]
-            return l && l.seeded ? l.plainText() : au ? au.text : n.text || ""
+            var t = l && l.seeded ? l.plainText() : au ? au.text : n.text || ""
+            var typeset = l ? l.typeset && (!l.opened || l === lit) : view.typst.document && !view.typst.code
+            var source = { text: t, at: null }
+            return { said: typeset ? Markup.said(t) : source, source: source }
         })
     }
     function ask(dir) {
         if (visible) { seekField.forceActiveFocus(); seekField.selectAll(); return }
-        from = { i: 0, pos: 0 }
-        for (var i = 0; i < view.flatLeaves.length; i++) {
-            var l = Maps.m.leafRegistry[view.flatLeaves[i].obj]
-            if (l && l.activeFocus) from = { i: i, pos: l.caretPos() }
-        }
+        var p = view.picked, l = view.caretBlock()
+        from = p.active ? { i: view.leafIndex(p.head.obj), pos: p.head.pos } : l ? { i: view.leafIndex(l.object), pos: l.caretPos() } : { i: 0, pos: 0 }
+        mark = p.active && p.carry ? p.anchor : l && l.marking && l.mark >= 0 ? { obj: l.object, pos: l.mark } : null
         read()
-        at = null; missing = false
+        at = null
         visible = true
         seekField.dir = dir
         seekField.text = ""
         seekField.forceActiveFocus()
     }
-    function look(begin, dir) {
-        if (at) unshow()
-        var hit = Emacs.find(texts, seekField.text, begin, dir)
-        missing = seekField.text !== "" && !hit
-        if (!hit) return
-        at = hit
-        var obj = view.flatLeaves[hit.i] ? view.flatLeaves[hit.i].obj : ""
-        if (view.unbuilt && !Maps.m.leafRegistry[obj]) view.build(0)
-        var l = Maps.m.leafRegistry[obj]
-        if (l) l.showMatch(hit.pos, seekField.text.length)
+    function find() {
+        var q = seekField.text, out = []
+        if (q === "") return out
+        var fold = q === q.toLowerCase()
+        texts.forEach(function(t, i) {
+            var s = inSource ? t.source : t.said, low = fold ? s.text.toLowerCase() : s.text
+            if (low.length !== s.text.length) low = s.text  // a letter whose small form is longer
+            for (var k = low.indexOf(q); k >= 0; k = low.indexOf(q, k + q.length))
+                out.push({ i: i, pos: s.at ? s.at[k] : k, end: s.at ? s.at[k + q.length - 1] + 1 : k + q.length })
+        })
+        return out
     }
-    function unshow() {
-        var n = at ? view.flatLeaves[at.i] : null, l = n ? Maps.m.leafRegistry[n.obj] : null
-        if (l) l.showMatch(-1, 0)
+    // The first match from `begin` on, or back.
+    function look(begin, dir) {
+        inSource = false
+        all = find()
+        if (all.length === 0) { inSource = true; all = find() }
+        var n = -1
+        function past(m) { return m.i !== begin.i ? m.i > begin.i : m.pos >= begin.pos }
+        if (dir > 0) n = Math.max(0, all.findIndex(past))
+        else { n = all.length - 1; while (n >= 0 && past(all[n]) && !(all[n].i === begin.i && all[n].pos === begin.pos)) n--; if (n < 0) n = all.length - 1 }
+        go(all.length > 0 ? n : -1)
+    }
+    property var lit: null       // a block whose source is shown for what is in it
+    function go(n) {
+        at = n >= 0 ? Object.assign({ n: n }, all[n]) : null
+        if (at && view.unbuilt && !leaf(at.i)) view.build(0)
+        var l = at ? leaf(at.i) : null
+        var open = l && inSource && l.typeset && (!l.opened || l === lit) ? l : null
+        if (lit && lit !== open) lit.opened = false
+        lit = open
+        if (lit) lit.opened = true
+        light()
+        var p = view.picked
+        if (mark && at) p.show(mark, point())
+        if (l) { l.showFound(at.pos); if (lit) Qt.callLater(function() { if (seeker.at) l.showFound(seeker.at.pos) }) }
+    }
+    function light() {
+        var by = {}
+        if (visible) all.forEach(function(m, n) { (by[m.i] = by[m.i] || []).push({ from: m.pos, to: m.end, on: !!seeker.at && seeker.at.n === n }) })
+        for (var i = 0; i < view.flatLeaves.length; i++) { var l = leaf(i); if (l && (by[i] || l.found.length > 0)) l.found = by[i] || [] }
     }
     function next(dir) {
         if (seekField.text === "") { seekField.dir = dir; seekField.text = before; return }
         seekField.dir = dir
-        read()
-        look(at ? { i: at.i, pos: at.pos + dir } : from, dir)
+        if (at) go((at.n + dir + all.length) % all.length)
+    }
+    // Where the caret goes: over the match, in the direction looked.
+    function point() { return { obj: view.flatLeaves[at.i].obj, pos: seekField.dir > 0 ? at.end : at.pos } }
+    function away() {
+        visible = false
+        light()
+        at = null; all = []; lit = null
     }
     // Leaves the caret at the match, or where it was.
     function done(keep) {
-        var to = keep && at ? { i: at.i, pos: at.pos + (seekField.dir > 0 ? seekField.text.length : 0) } : from
+        var n = view.flatLeaves[from.i], to = keep && at ? point() : n ? { obj: n.obj, pos: from.pos } : null
+        var open = keep ? lit : null, m = mark
         if (seekField.text !== "") before = seekField.text
-        unshow()
-        visible = false
-        at = null
-        var n = view.flatLeaves[to.i]
-        if (n) view.focusBlockAt(n.obj, to.pos); else view.focusEditor()
+        if (lit && !open) lit.opened = false
+        away()
+        if (!to) { view.picked.clear(); view.focusEditor(); return }
+        if (open) open.open()
+        if (m) { view.picked.carry = true; view.picked.set(m, to) }
+        else { if (view.picked.active) view.picked.clear(); view.focusBlockAt(to.obj, to.pos) }
     }
     Connections {
         target: view
-        function onCurrentPageChanged() { seeker.visible = false; seeker.at = null }
-        function onCanvasOpenChanged() { if (view.canvasOpen && seeker.visible) { seeker.unshow(); seeker.visible = false; seeker.at = null } }
+        function onCurrentPageChanged() { seeker.away() }
+        function onCanvasOpenChanged() { if (view.canvasOpen && seeker.visible) seeker.away() }
     }
     TextField {
         id: seekField
         objectName: "seekField"
         property int dir: 1
+        property string was: ""
         anchors.fill: parent
-        leftPadding: 12; rightPadding: 12; topPadding: 0; bottomPadding: 0
+        leftPadding: 12; rightPadding: count.width + 20; topPadding: 0; bottomPadding: 0
         verticalAlignment: TextInput.AlignVCenter
         background: null
         font.family: view.proseFont; font.pixelSize: 14
@@ -88,16 +133,37 @@ Rectangle {
         selectionColor: view.th.sel; selectedTextColor: view.th.text
         placeholderText: "search this page"
         placeholderTextColor: view.th.dimmer
-        onTextChanged: if (seeker.visible) seeker.look(seeker.at || seeker.from, dir)
+        // More letters go on from the match there is; with fewer it starts over.
+        onTextChanged: {
+            var more = was !== "" && text.indexOf(was) === 0
+            was = text
+            if (seeker.visible) seeker.look(more && seeker.at || seeker.from, dir)
+        }
         Keys.onPressed: function(event) {
-            var ctl = view.emacsKeys && event.modifiers === Qt.MetaModifier, shift = event.modifiers & Qt.ShiftModifier
+            var shift = event.modifiers & Qt.ShiftModifier
             var again = event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)
-            if (event.key === Qt.Key_Escape || (ctl && event.key === Qt.Key_G)) seeker.done(false)
+            var cmd = view.emacsKeys && !Emacs.isModifier(event.key) ? Emacs.command(event.key, event.modifiers, false) : ""
+            if (event.key === Qt.Key_Escape || cmd === "cancel") seeker.done(false)
             else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) seeker.done(true)
-            else if (event.key === Qt.Key_Down || (ctl && event.key === Qt.Key_S) || (again && !shift)) seeker.next(1)
-            else if (event.key === Qt.Key_Up || (ctl && event.key === Qt.Key_R) || again) seeker.next(-1)
-            else return
+            else if (event.key === Qt.Key_Down || cmd === "search" || (again && !shift)) seeker.next(1)
+            else if (event.key === Qt.Key_Up || cmd === "searchBack" || again) seeker.next(-1)
+            else if (cmd === "yank") paste()
+            else if (cmd !== "" && cmd !== "killWordBack") {
+                // Any other command is for the page, from there.
+                seeker.done(true)
+                if (view.picked.active) view.picked.key(event)
+                else if (view.caretBlock()) view.caretBlock().press(event)
+            } else return
             event.accepted = true
         }
+    }
+    Text {
+        id: count
+        objectName: "seekCount"
+        anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
+        visible: seekField.text !== ""
+        text: seeker.at ? (seeker.at.n + 1) + " of " + seeker.all.length : "none"
+        font.family: view.proseFont; font.pixelSize: 12
+        color: view.th.dimmer
     }
 }

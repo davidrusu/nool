@@ -271,10 +271,10 @@ void place_of(ui::Node& n, const hw::Kb_block& b) {
     n.conflicted = b.conflicted;
 }
 
-ui::Node to_ui(const hw::Kb_node& n, const Seqs& seqs) {
+ui::Node to_ui(const hw::Kb_node& n, const std::vector<hw::Kb_leaf>& leaves, const Seqs& seqs) {
     ui::Node u;
     if (const auto* l = std::get_if<hw::Kb_node_AR_Map_leaf>(&n.arm)) {
-        const auto& leaf = l->leaf;
+        const auto& leaf = leaves.at(l->leaf);
         place_of(u, leaf.block);
         u.t = ui::Node_T::Leaf;
         if (!leaf.kind.empty()) u.kind = clip(leaf.kind, 256);
@@ -289,26 +289,23 @@ ui::Node to_ui(const hw::Kb_node& n, const Seqs& seqs) {
         u.t = ui::Node_T::Cont;
         std::vector<ui::Node> kids;
         kids.reserve(c.children.size());
-        for (const auto& k : c.children) kids.push_back(to_ui(k, seqs));
+        for (const auto& k : c.children) kids.push_back(to_ui(k, leaves, seqs));
         u.children = std::move(kids);
     }
     return u;
 }
 
-// The layout minus what typing changes: equal structures keep the view's delegates alive, and
-// content then travels by block_updated_event. Atoms go too (a move re-anchors without a
-// visual change).
-std::vector<ui::Node> structure_of(const std::vector<ui::Node>& layout) {
-    std::vector<ui::Node> out = layout;
-    for (auto& n : out) {
-        n.text.reset();
-        n.rev.reset();
-        n.spans.reset();
-        n.embeds.reset();
-        n.atom.clear();
-        if (n.children) n.children = structure_of(*n.children);
-    }
-    return out;
+// Whether two layouts differ in no more than what typing changes: the view's delegates then stay,
+// and content travels by block_updated_event. Nor in atoms (a move re-anchors without a visual
+// change).
+bool same_structure(const std::vector<ui::Node>& a, const std::vector<ui::Node>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const ui::Node& x, const ui::Node& y) {
+        if (x.children.has_value() != y.children.has_value()) return false;
+        if (x.children && !same_structure(*x.children, *y.children)) return false;
+        return x.obj == y.obj && x.origin == y.origin && x.parent_obj == y.parent_obj &&
+               x.parent_origin == y.parent_origin && x.t == y.t && x.kind == y.kind && x.num == y.num &&
+               x.depth == y.depth && x.conflicted == y.conflicted;
+    });
 }
 
 ui::Hub_status status_of(hw::Network_state s, const std::optional<std::string>& detail, std::string& msg) {
@@ -422,11 +419,22 @@ public:
 
     Result<ui::Join_space_response> join_space(Invocation&, const ui::Join_space_request& r) override {
         return run<ui::Join_space_response>([&](Err& e) {
-            const std::string space(trim(r.space));
+            std::string space(trim(r.space));
             if (space.empty()) return fail(e, "invalid-argument", "a space id is required");
-            if (space == space_ && !r.channel) return true;  // already here: keep the open page
             auto c = hub_locked(e);
             if (!c) return false;
+            if (r.secret || r.private_.value_or(false)) {
+                hw::Private_space_request p;
+                p.name = space;
+                if (r.secret) {
+                    p.secret = parse_id(*r.secret);
+                    if (!p.secret) return fail(e, "invalid-argument", "this link is damaged: ask for it again");
+                }
+                auto made = ok_of(c->private_space(p), e);
+                if (!made) return false;
+                space = made->space;
+            }
+            if (space == space_ && !r.channel) return true;  // already here: keep the open page
             hw::Join_space_request q;
             q.space = space;
             if (r.channel) {
@@ -436,12 +444,12 @@ public:
             if (!ok_of(c->join_space(q), e)) return false;
             close_page_locked();
             set_space_locked(space);
-            set(view_.status_message, patch_.status_message, "Joined " + space);
+            set(view_.status_message, patch_.status_message, "Joined " + space.substr(0, space.find('~')));
             set(view_.catching_up, patch_.catching_up, true);  // the hub says hello on a join
             read_space_locked(*c);
             refresh_spaces_locked(*c);
             rebuild_pages_locked(*c);
-            if (!hub_pages_.empty()) open_page_locked(*c, hub_pages_.front().obj);
+            open_first_page_locked(*c);
             return true;
         });
     }
@@ -515,7 +523,7 @@ public:
             if (!ok_of(c->kb_delete_page(q), e)) return false;
             close_page_locked();
             rebuild_pages_locked(*c);
-            if (!hub_pages_.empty()) open_page_locked(*c, hub_pages_.front().obj);
+            open_first_page_locked(*c);
             return true;
         });
     }
@@ -609,6 +617,11 @@ public:
             q.parent = parent;
             q.x = r.x;  // both or neither: the hub refuses one alone
             q.y = r.y;
+            q.typst = r.typst;
+            if (r.like) {
+                q.like = id_arg(*r.like, e);
+                if (!q.like) return false;
+            }
             sign(q);
             auto ok = ok_of(c->kb_create_doc(q), e);
             if (!ok) return false;
@@ -768,6 +781,66 @@ public:
         });
     }
 
+    Result<ui::Agents_response> agents(Invocation&, const ui::Agents_request&) override {
+        return answer<ui::Agents_response>([&](Err& e, auto& out) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            auto ok = c->agents(hw::Agents_request{});
+            if (!ok) {
+                e = Err{"unavailable", "the hub did not answer"};
+                return false;
+            }
+            out.on = ok->on;
+            out.program = ok->program;
+            out.agents.reserve(ok->agents.size());
+            for (const auto& a : ok->agents) {
+                ui::Agent u;
+                u.name = clip(a.name, 64);
+                u.at_ms = a.at_ms;
+                u.did = a.did;
+                out.agents.push_back(std::move(u));
+            }
+            for (const auto& s : ok->spaces) {
+                ui::Agents_space u;
+                u.space = s.space;
+                switch (s.may) {
+                    case hw::Agents_may::Nothing: u.may = ui::Agents_may::Nothing; break;
+                    case hw::Agents_may::Read: u.may = ui::Agents_may::Read; break;
+                    case hw::Agents_may::Comment: u.may = ui::Agents_may::Comment; break;
+                    case hw::Agents_may::Edit: u.may = ui::Agents_may::Edit; break;
+                }
+                out.spaces.push_back(std::move(u));
+            }
+            return true;
+        });
+    }
+
+    Result<ui::Agents_let_response> agents_let(Invocation&, const ui::Agents_let_request& r) override {
+        return run<ui::Agents_let_response>([&](Err& e) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Agents_let_request q;
+            q.space = r.space;
+            switch (r.may) {
+                case ui::Agents_may::Nothing: q.may = hw::Agents_may::Nothing; break;
+                case ui::Agents_may::Read: q.may = hw::Agents_may::Read; break;
+                case ui::Agents_may::Comment: q.may = hw::Agents_may::Comment; break;
+                case ui::Agents_may::Edit: q.may = hw::Agents_may::Edit; break;
+            }
+            return ok_of(c->agents_let(q), e).has_value();
+        });
+    }
+
+    Result<ui::Agents_set_response> agents_set(Invocation&, const ui::Agents_set_request& r) override {
+        return run<ui::Agents_set_response>([&](Err& e) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Agents_set_request q;
+            q.on = r.on;
+            return ok_of(c->agents_set(q), e).has_value();
+        });
+    }
+
     Result<ui::Put_back_response> put_back(Invocation&, const ui::Put_back_request& r) override {
         return run<ui::Put_back_response>([&](Err& e) {
             auto page = id_arg(r.page, e);
@@ -828,6 +901,11 @@ public:
             if (!ok) return false;
             out.me = hex(me.value().key);
             if (me.value().chain) out.my_chain = hex(*me.value().chain);
+            hw::Space_link_request l;
+            l.space = space_;
+            auto link = ok_of(c->space_link(l), e);
+            if (!link) return false;
+            if (link->secret) out.secret = hex(*link->secret);
             if (ok->chain) {
                 ui::Space_chain u;
                 u.channel = hex(ok->chain->channel);
@@ -1070,6 +1148,26 @@ public:
             auto ok = ok_of(c.kb_open_block(q), e);
             if (ok) applied_locked(hex(ok->block), r.seq);
             return ok.has_value();
+        });
+    }
+
+    Result<ui::Open_blocks_response> open_blocks(Invocation&, const ui::Open_blocks_request& r) override {
+        return shown_gesture<ui::Open_blocks_response>(r.seq, {}, [&](HubClient& c, Err& e) {
+            hw::Kb_open_blocks_request q;
+            auto after = id_arg(r.after, e);
+            if (!after) return false;
+            q.space = space_;
+            q.page = *page_;
+            q.after = *after;
+            for (const auto& b : r.blocks) {
+                auto origin = id_arg(b.origin, e);
+                if (!origin) return false;
+                hw::Kb_new_block n;
+                n.origin = *origin;
+                n.text = b.text;
+                q.blocks.push_back(std::move(n));
+            }
+            return ok_of(c.kb_open_blocks(q), e).has_value();
         });
     }
 
@@ -1355,6 +1453,72 @@ public:
         });
     }
 
+    Result<ui::As_typst_response> as_typst(Invocation&, const ui::As_typst_request& r) override {
+        return answer<ui::As_typst_response>([&](Err& e, auto& out) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_as_typst_request q;
+            q.text = r.text;
+            q.formula = r.formula;
+            auto ok = ok_of(c->kb_as_typst(q), e);
+            if (!ok) return false;
+            out.blocks = ok->blocks;
+            return true;
+        });
+    }
+
+    Result<ui::Look_response> look(Invocation&, const ui::Look_request& r) override {
+        Err e;
+        hw::Kb_look_request q;
+        std::optional<HubClient> c;
+        const auto block = parse_id(r.object);
+        if (!block) return ui_fail<ui::Look_response>(e);
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            if (need_page(e)) c = hub_locked(e);
+            if (c) {
+                q.space = space_;
+                q.page = *page_;
+            }
+        }
+        if (!c) return ui_fail<ui::Look_response>(e);
+        q.block = *block;
+        q.text = r.text;
+        q.at = r.at;
+        q.is = r.is;
+        q.asked = r.asked;
+        // Not under the lock, as for typeset.
+        auto ok = ok_of(c->kb_look(q), e);
+        if (!ok) return ui_fail<ui::Look_response>(e);
+        std::variant_alternative_t<kOk<ui::Look_response>, Arms<ui::Look_response>> arm;
+        arm.from = ok->from;
+        for (auto& o : ok->offers) {
+            ui::Offer u;
+            u.label = std::move(o.label);
+            u.put = std::move(o.put);
+            u.kind = std::move(o.kind);
+            u.says = std::move(o.says);
+            arm.offers.push_back(std::move(u));
+        }
+        if (ok->call) {
+            ui::Call u;
+            u.name = std::move(ok->call->name);
+            u.params = std::move(ok->call->params);
+            u.at = ok->call->at;
+            u.says = std::move(ok->call->says);
+            arm.call = std::move(u);
+        }
+        if (ok->about) {
+            ui::About u;
+            u.start = ok->about->start;
+            u.end = ok->about->end;
+            u.name = std::move(ok->about->name);
+            u.says = std::move(ok->about->says);
+            arm.about = std::move(u);
+        }
+        return ui_ok<ui::Look_response>(std::move(arm));
+    }
+
     // The page's last step, or the canvas's. What it changes in a page comes as a peer's changes do;
     // what is typed on meanwhile is placed in it by the version it was typed on.
     Result<ui::Undo_response> undo(Invocation&, const ui::Undo_request& r) override {
@@ -1524,6 +1688,120 @@ public:
         return ui_ok<ui::Space_dag_response>(std::move(arm));
     }
 
+    Result<ui::Typeset_response> typeset(Invocation&, const ui::Typeset_request& r) override {
+        Err e;
+        hw::Kb_typeset_request q;
+        std::optional<HubClient> c;
+        {
+            std::lock_guard<std::mutex> l(op_mu_);
+            const auto card = r.card ? parse_id(*r.card) : std::nullopt;
+            if (card || need_page(e)) c = hub_locked(e);
+            if (c) {
+                q.space = space_;
+                q.page = card ? *card : *page_;
+                if (card) q.card = true;
+            }
+        }
+        if (!c) return ui_fail<ui::Typeset_response>(e);
+        q.width = r.width;
+        q.scale = r.scale;
+        q.ink = r.ink;
+        q.since = r.since;
+        for (const auto& o : r.open) {
+            const auto block = parse_id(o.object);
+            if (!block) continue;
+            hw::Kb_open u;
+            u.block = *block;
+            u.path = o.path;
+            q.open.push_back(std::move(u));
+        }
+        if (r.writing) {
+            if (const auto block = parse_id(r.writing->object)) {
+                hw::Kb_writing u;
+                u.block = *block;
+                u.at = r.writing->at;
+                q.writing = u;
+            }
+        }
+        // Not under the lock: typing goes on while a document is set.
+        auto ok = ok_of(c->kb_typeset(q), e);
+        if (!ok) return ui_fail<ui::Typeset_response>(e);
+        const auto mistakes = [](const std::vector<hw::Kb_mistake>& from) {
+            std::vector<ui::Mistake> out;
+            for (const auto& m : from) {
+                ui::Mistake u;
+                u.start = m.start;
+                u.end = m.end;
+                u.what = m.what;
+                u.hints = m.hints;
+                out.push_back(std::move(u));
+            }
+            return out;
+        };
+        std::variant_alternative_t<kOk<ui::Typeset_response>, Arms<ui::Typeset_response>> arm;
+        arm.page = hex(q.page);
+        arm.formatting = mistakes(ok->formatting);
+        arm.laying = ok->laying;
+        arm.said = ok->said;
+        for (const auto& b : ok->gone) arm.gone.push_back(hex(b));
+        for (const auto& b : ok->blocks) {
+            ui::Set_block u;
+            u.object = hex(b.block);
+            u.height = b.height;
+            u.mistakes = mistakes(b.mistakes);
+            u.limit = b.limit;
+            u.took = b.took;
+            u.waits = b.waits;
+            u.doing = b.doing;
+            for (const auto& d : b.defs) {
+                ui::Def v;
+                v.path = d.path;
+                v.depth = d.depth;
+                v.name = d.name;
+                v.value = d.value;
+                v.count = d.count;
+                v.open = d.open;
+                u.defs.push_back(std::move(v));
+            }
+            if (b.picture) {
+                ui::Picture p;
+                p.name = b.picture->name;
+                p.top = b.picture->top;
+                p.width = b.picture->width;
+                p.height = b.picture->height;
+                if (b.picture->png) p.data_url = "data:image/png;base64," + base64(*b.picture->png);
+                p.text = b.picture->text;
+                for (const auto& l : b.picture->lines) {
+                    auto& to = p.lines.emplace_back();
+                    to.top = l.top;
+                    to.height = l.height;
+                    to.x = l.x;
+                    to.at = l.at;
+                }
+                for (const auto& k : b.picture->links) {
+                    auto& to = p.links.emplace_back();
+                    to.to = k.to;
+                    to.x = k.x;
+                    to.y = k.y;
+                    to.width = k.width;
+                    to.height = k.height;
+                }
+                for (const auto& t : b.picture->things) {
+                    auto& to = p.things.emplace_back();
+                    to.start = t.start;
+                    to.end = t.end;
+                    to.x = t.x;
+                    to.y = t.y;
+                    to.width = t.width;
+                    to.height = t.height;
+                }
+                u.picture = std::move(p);
+            }
+            arm.blocks.push_back(std::move(u));
+        }
+        return ui_ok<ui::Typeset_response>(std::move(arm));
+    }
+
     Result<ui::Request_image_response> request_image(Invocation&, const ui::Request_image_request& r) override {
         Err e;
         std::optional<std::string> url;
@@ -1571,7 +1849,7 @@ public:
                     fail(e, "busy", "too many uploads in flight");
                 } else {
                     session = random_hex(16);
-                    uploads_[session] = Upload{*block, *page_, space_, {}, now};
+                    uploads_[session] = Upload{*block, *page_, space_, r.filename, {}, now};
                 }
             }
         }
@@ -1604,7 +1882,6 @@ public:
             auto node = uploads_.extract(r.session);
             if (node.empty()) return fail(e, "not-found", "no such upload");
             Upload& up = node.mapped();
-            if (sniff_image(up.bytes).empty()) return fail(e, "invalid-argument", "not a PNG, JPEG, GIF or WebP image");
             if (up.space != space_) return fail(e, "not-joined", "the space changed during the upload");
             auto c = hub_locked(e);
             if (!c) return false;
@@ -1613,8 +1890,9 @@ public:
             q.page = up.page;
             q.block = up.object;
             q.bytes = std::move(up.bytes);
+            q.name = std::move(up.filename);
             if (!ok_of(c->kb_insert_image(q), e)) {
-                if (e.code == "too-large") e.detail = "image too large for the network: " + e.detail;
+                if (e.code == "too-large") e.detail = "too large for the network: " + e.detail;
                 return false;
             }
             after_locked(*c, std::nullopt);
@@ -1673,10 +1951,24 @@ public:
             if (space_.empty()) return true;
             page_seen_ = r.page;
             block_seen_ = r.block;
-            caret_seen_ = r.caret;
-            last_presence_ = presence_state();
+            caret_seen_ = std::to_string(r.caret);
             auto c = hub_locked(e);
-            return c && announce_locked(*c, e);
+            if (!c) return false;
+            // In a text it is by a letter, and stays there while others write.
+            if (r.object) {
+                hw::Kb_anchor_request q;
+                q.space = space_;
+                q.origin = *parse_id(r.block);
+                q.base = base_of(*r.object, r.base);
+                q.pos = r.caret;
+                Err gone;  // a block that is gone: on the page, then, and in no block
+                auto ok = ok_of(c->kb_anchor(q), gone);
+                if (!ok) block_seen_.clear();
+                caret_seen_.clear();
+                json_escape_into(caret_seen_, ok ? ok->anchor : std::string());
+            }
+            last_presence_ = presence_state();
+            return announce_locked(*c, e);
         });
     }
 
@@ -1705,6 +1997,7 @@ private:
         Id object;
         Id page;
         std::string space;
+        std::string filename;
         std::vector<std::uint8_t> bytes;
         Clock::time_point at;
     };
@@ -1868,6 +2161,7 @@ private:
         for (const auto& l : n.outline) u.outline.push_back(canvas_line_of(l));
         u.blocks = n.blocks;
         u.comments = n.comments;
+        u.set = n.set;
         return u;
     }
 
@@ -2018,10 +2312,7 @@ private:
     }
 
     // The next read is of another version: every text and the layout go out again.
-    void show_anew() {
-        structure_.clear();
-        shown_anew_ = true;
-    }
+    void show_anew() { shown_anew_ = true; }
 
     void close_page_locked() {
         page_.reset();
@@ -2030,13 +2321,19 @@ private:
         set(view_.review, patch_.review, ui::Review{});
         set(view_.shown_version, patch_.shown_version, std::string());
         set(view_.trashed, patch_.trashed, ui::Trashed{});
-        structure_.clear();
         content_.clear();
         set(view_.current_page, patch_.current_page, std::string());
         set(view_.page_title, patch_.page_title, std::string());
+        set(view_.page_kind, patch_.page_kind, std::string());
         set(view_.title_conflict, patch_.title_conflict, {});
         set(view_.comments, patch_.comments, {});
         set(view_.layout, patch_.layout, ui::Page_layout{{}, layout_seq_});
+    }
+
+    // The first one that is there to be read.
+    void open_first_page_locked(HubClient& c) {
+        const auto first = std::find_if(hub_pages_.begin(), hub_pages_.end(), [](const auto& p) { return p.kind != "formatting"; });
+        if (first != hub_pages_.end()) open_page_locked(c, first->obj);
     }
 
     bool open_page_locked(HubClient& c, const Id& page, Err* err = nullptr) {
@@ -2176,6 +2473,7 @@ private:
             row.depth = p.depth;
             row.orphan = p.orphan;
             row.conflicted = p.conflicted;
+            row.kind = p.kind;
             rows.push_back(std::move(row));
         }
         publish_rows_locked(std::move(rows));
@@ -2268,16 +2566,15 @@ private:
         told_unread_ = false;
         const auto& pg = ok->page;
         set(view_.page_title, patch_.page_title, pg.title);
+        set(view_.page_kind, patch_.page_kind, pg.kind.value_or(""));
         set(view_.title_conflict, patch_.title_conflict, pg.title_conflict);
 
         // The layout replicates only on a structural change; typing rides block_updated_event,
         // so the view's delegates survive it. The snapshot copy stays current for new views.
         std::vector<ui::Node> layout;
         layout.reserve(pg.tree.size());
-        for (const auto& n : pg.tree) layout.push_back(to_ui(n, applied_seq_));
-        auto structure = structure_of(layout);
-        const bool moved = structure != structure_ || view_.layout.seq != layout_seq_;
-        structure_ = std::move(structure);
+        for (const auto& n : pg.tree) layout.push_back(to_ui(n, pg.leaves, applied_seq_));
+        const bool moved = anew || view_.layout.seq != layout_seq_ || !same_structure(layout, view_.layout.nodes);
         view_.layout.nodes = std::move(layout);
         view_.layout.seq = layout_seq_;
         if (moved) {
@@ -2364,7 +2661,7 @@ private:
         json_escape_into(s, page_seen_);
         s += ",\"block\":";
         json_escape_into(s, block_seen_);
-        s += ",\"caret\":" + std::to_string(caret_seen_) + "}";
+        s += ",\"caret\":" + caret_seen_ + "}";
         return s;
     }
 
@@ -2413,13 +2710,19 @@ private:
             read_review_locked(c);
             if (version_ != was) rebuild_blocks_locked(c);
         }
+        read_presence_locked(c);
+    }
+
+    void read_presence_locked(HubClient& c) {
+        if (space_.empty()) return;
+        Err e;
         hw::Presence_request q;
         q.space = space_;
         auto ok = ok_of(c.presence(q), e);
         if (!ok) return;
         std::vector<ui::Peer> peers;
-        for (const auto& state : ok->peers) {
-            auto o = parse_flat_json_object(state);
+        for (const auto& peer : ok->peers) {
+            auto o = parse_flat_json_object(peer.state);
             auto str = [&](const char* k) {
                 auto it = o.find(k);
                 return it != o.end() && it->second.is_string ? it->second.text : std::string();
@@ -2431,8 +2734,17 @@ private:
             p.color = clip(str("color"), 32);
             p.page = parse_id(str("page")) ? str("page") : std::string();
             p.block = parse_id(str("block")) ? str("block") : std::string();
-            if (auto it = o.find("caret"); it != o.end() && !it->second.is_string)
+            p.at = clip(str("caret"), 80);
+            if (peer.caret) p.caret = *peer.caret;
+            else if (auto it = o.find("caret"); it != o.end() && !it->second.is_string)
                 p.caret = static_cast<std::uint32_t>(std::strtoul(it->second.text.c_str(), nullptr, 10));
+            else if (!p.at.empty()) {
+                // By a letter that is still on its way: where it was, until it is here.
+                auto was = std::find_if(view_.presence.begin(), view_.presence.end(),
+                                        [&](const ui::Peer& w) { return w.sid == p.sid && w.block == p.block; });
+                if (was != view_.presence.end()) p.at = was->at, p.caret = was->caret;
+                else p.block.clear();
+            }
             peers.push_back(std::move(p));
         }
         set(view_.presence, patch_.presence, std::move(peers));
@@ -2492,6 +2804,7 @@ private:
                     }
                 }
                 if (tick) presence_tick_locked(*c);
+                else if (dirty) read_presence_locked(*c);  // the carets, in the text as it is now
             }
             flush_locked();
         }
@@ -2563,7 +2876,6 @@ private:
     std::vector<hw::Kb_page> hub_pages_;
     std::vector<ui::Page_row> rows_;
     std::uint64_t rev_ = 0;
-    std::vector<ui::Node> structure_;
     std::map<std::string, Content> content_;  // by block object hex
     // This view's edit seqs per block object: the last processed, the last a push reported.
     // Kept across pages: the view's numbering is per session.
@@ -2583,7 +2895,7 @@ private:
     std::string last_presence_;
     std::string page_seen_;
     std::string block_seen_;
-    std::uint32_t caret_seen_ = 0;
+    std::string caret_seen_ = "0";  // as JSON: a number in a title, what it stands at in a text
 };
 
 }  // namespace

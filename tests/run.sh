@@ -4,6 +4,7 @@
 #   tst_blocks random keys, late answers and a peer: each key as if there were no hub
 #   tst_view   peer edits during drags/typing, re-render cost, surrogates
 #   tst_spacedag  the space's DAG: layout, detail by size, what is read when
+#   tst_markup  Typst written as if it were text
 #   tst_peer   editing text a peer is changing, against a mock hub with versions
 set -euo pipefail
 cd "$(dirname "$0")"

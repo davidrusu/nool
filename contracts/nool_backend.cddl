@@ -116,6 +116,8 @@ nool_view.peer = {
   page: nool_view.ref,
   block: nool_view.ref,
   caret: uint32,
+  ; What the caret stands at in a block's text; "" in a title.
+  at: tstr .size (0..80),
 }
 
 ; A version of a document put up for commit, or committed: who by (a handle), when, and why.
@@ -150,6 +152,8 @@ nool_view.get_view_state_response = {
   offline: bool,
   current_page: nool_view.ref,
   page_title: tstr,
+  ; "typst" and "formatting" as in the hub's kb_page_render; "" for an ordinary page.
+  page_kind: tstr,
   ; Concurrent titles while the title register is conflicted; empty otherwise.
   title_conflict: [* tstr],
   ; The open page's layout, replaced only on a structural change.
@@ -179,6 +183,7 @@ nool_view.view_state_changed_event = {
   ? offline: bool,
   ? current_page: nool_view.ref,
   ? page_title: tstr,
+  ? page_kind: tstr,
   ? title_conflict: [* tstr],
   ? layout: nool_view.page_layout,
   ? comments: [* nool_view.thread],
@@ -202,6 +207,8 @@ nool_view.page_row = {
   depth: uint32,
   orphan: bool,
   conflicted: bool,
+  ; As in the hub's kb_page.
+  kind: tstr,
 }
 
 nool_view.pages_snapshot_request = {
@@ -235,8 +242,14 @@ nool_view.pages_delta_event = {
 nool_view.start_request = {}
 nool_view.start_response = {} / { failure: nool_view.failure }
 
-; `channel`: from an invite, where the space's editor list is on the chain.
-nool_view.join_space_request = { space: tstr .size (1..64), ? channel: nool_view.hex }
+; `channel`: from an invite, where the space's editor list is on the chain. `secret`: from the link
+; to a private space, whose name alone `space` then is. `private`: a new such space of that name.
+nool_view.join_space_request = {
+  space: tstr .size (1..64),
+  ? channel: nool_view.hex,
+  ? secret: nool_view.hex,
+  ? private: bool,
+}
 nool_view.join_space_response = {} / { failure: nool_view.failure }
 
 ; Leave the open space (the hub persists it and stops syncing) and return to the landing page.
@@ -324,6 +337,8 @@ nool_view.canvas_node = {
   outline: [* nool_view.canvas_line],
   blocks: uint32,
   comments: uint32,
+  ; For a Typst document: another one when it, or the formatting, changes.
+  ? set: tstr,
 }
 
 nool_view.canvas = {
@@ -340,7 +355,7 @@ nool_view.read_canvas_response = { canvas: nool_view.canvas } / { failure: nool_
 nool_view.canvas_create_board_request = { parent: nool_view.ref, ? x: int32, ? y: int32 }
 nool_view.canvas_create_board_response = { node: nool_view.hex } / { failure: nool_view.failure }
 
-nool_view.canvas_create_doc_request = { parent: nool_view.ref, ? x: int32, ? y: int32 }
+nool_view.canvas_create_doc_request = { parent: nool_view.ref, ? x: int32, ? y: int32, ? typst: bool, ? like: nool_view.hex }
 nool_view.canvas_create_doc_response = { node: nool_view.hex } / { failure: nool_view.failure }
 
 ; A card dropped on its own board: `child` is a node on `board` or a document referenced there.
@@ -387,6 +402,21 @@ nool_view.deleted_page = {
 
 nool_view.trash_request = {}
 nool_view.trash_response = { pages: [* nool_view.deleted_page] } / { failure: nool_view.failure }
+
+; AI agents on this computer, once let in: nool_module's agents_request.
+nool_view.agent = { name: tstr .size (0..64), at_ms: uint64, did: tstr }
+nool_view.agents_may = "nothing" / "read" / "comment" / "edit"
+nool_view.agents_space = { space: tstr, may: nool_view.agents_may }
+nool_view.agents_request = {}
+nool_view.agents_response =
+  { on: bool, program: tstr, agents: [* nool_view.agent], spaces: [* nool_view.agents_space] } /
+  { failure: nool_view.failure }
+
+nool_view.agents_let_request = { space: tstr .size (1..64), may: nool_view.agents_may }
+nool_view.agents_let_response = {} / { failure: nool_view.failure }
+
+nool_view.agents_set_request = { on: bool }
+nool_view.agents_set_response = {} / { failure: nool_view.failure }
 
 nool_view.put_back_request = { page: nool_view.hex }
 nool_view.put_back_response = {} / { failure: nool_view.failure }
@@ -445,6 +475,8 @@ nool_view.people_response =
   {
     me: nool_view.hex,
     ? my_chain: nool_view.hex,
+    ; What a link to the space has in it, when it is private.
+    ? secret: nool_view.hex,
     guarded: bool,
     role: tstr .size (0..16),
     members: [* nool_view.member],
@@ -545,6 +577,11 @@ nool_view.apply_block_edit_response = {} / { failure: nool_view.failure }
 nool_view.open_block_request = { ? after: nool_view.hex, origin: nool_view.hex, seq: uint64 }
 nool_view.open_block_response = {} / { failure: nool_view.failure }
 
+; Several after it, in this order and with text in them: what is pasted.
+nool_view.new_block = { origin: nool_view.hex, text: tstr }
+nool_view.open_blocks_request = { after: nool_view.hex, blocks: [* nool_view.new_block], seq: uint64 }
+nool_view.open_blocks_response = {} / { failure: nool_view.failure }
+
 ; Enter: the text from `caret` on moves to a new block below, which continues a list. Edits of
 ; the new block have the `base` 0 until the view takes its text from a push.
 nool_view.split_block_request = {
@@ -615,7 +652,8 @@ nool_view.unmark_block_range_response = {} / { failure: nool_view.failure }
 ; opaque token; the backend never sees a path). `upload_init` opens a session for the block that
 ; will hold the image (`filename` is the picker's, `object` the view's initParams); chunks arrive
 ; in order; `upload_finalize` stores the bytes as an artifact and gives it an image block: `object`
-; itself when empty, else a fresh leaf right below it. PNG and JPEG only; bytes past the network's
+; itself when empty, else a fresh leaf right below it. PNG and JPEG only, or in
+; a Typst document any text too; bytes past the network's
 ; frame cap are refused ("too-large").
 nool_view.upload_init_request = {
   filename: tstr .size (1..1024),
@@ -641,6 +679,24 @@ nool_view.upload_cancel_response = {} / { failure: nool_view.failure }
 nool_view.request_image_request = { artifact: nool_view.hex }
 nool_view.request_image_response =
   { artifact: nool_view.hex, data_url: tstr } /
+  { failure: nool_view.failure }
+
+; The open Typst document set for the screen, as the hub's kb_typeset; `data_url` (a PNG) only for
+; pictures not in the answer before (`since`), as are the places for the caret in its `text` (`lines`, `things`). To be asked again
+; while a block `waits`. With `card`, not the open one but this page, only to be looked at.
+nool_view.line = { top: int32, height: int32, x: [* int32], at: [* uint32] }
+nool_view.thing = { start: uint32, end: uint32, x: int32, y: int32, width: int32, height: int32 }
+nool_view.link = { to: tstr, x: int32, y: int32, width: int32, height: int32 }
+nool_view.picture = { name: tstr, top: int32, width: int32, height: int32, ? data_url: tstr, ? text: tstr, lines: [* nool_view.line], things: [* nool_view.thing], links: [* nool_view.link] }
+nool_view.mistake = { start: uint32, end: uint32, what: tstr, hints: [* tstr] }
+nool_view.def = { path: tstr, depth: uint32, name: tstr, value: tstr, count: uint32, open: bool }
+nool_view.open_def = { object: nool_view.hex, path: tstr }
+nool_view.set_block = { object: nool_view.hex, height: int32, ? picture: nool_view.picture, defs: [* nool_view.def], mistakes: [* nool_view.mistake], limit: uint32, took: uint32, waits: bool, ? doing: tstr }
+; `writing`: the formula the caret is in, by where it begins.
+nool_view.writing = { object: nool_view.hex, at: uint32 }
+nool_view.typeset_request = { width: int32, scale: int32, ink: tstr .size (7..7), ? since: uint32, open: [* nool_view.open_def], ? writing: nool_view.writing, ? card: nool_view.hex }
+nool_view.typeset_response =
+  { page: nool_view.hex, said: uint32, blocks: [* nool_view.set_block], gone: [* nool_view.hex], formatting: [* nool_view.mistake], ? laying: uint32 } /
   { failure: nool_view.failure }
 
 ; -- the op DAG (the visualizer) --
@@ -819,11 +875,32 @@ nool_view.insert_block_after_response = {} / { failure: nool_view.failure }
 ; display math, and inline **bold** / *italic* / `code` / $math$ become blocks and marks.
 nool_view.paste_markdown_request = { object: nool_view.hex, ? base: uint64, pos: uint32, md: tstr .size (1..1048576) }
 nool_view.paste_markdown_response = {} / { failure: nool_view.failure }
+; What is Markdown, LaTeX or cells of a sheet as Typst: blocks, or a `formula` between its dollars, or
+; none if it cannot be read.
+nool_view.as_typst_request = { text: tstr .size (1..1048576), formula: bool }
+nool_view.as_typst_response = { blocks: [* tstr] } / { failure: nool_view.failure }
+
+; What can be written at a place in a block of the open Typst document, or (`is`) what is there, as
+; the hub's kb_look.
+nool_view.offer = { label: tstr, put: tstr, kind: tstr, says: tstr }
+nool_view.call = { name: tstr, params: [* tstr], ? at: uint32, says: tstr }
+nool_view.about = { start: uint32, end: uint32, name: tstr, says: tstr }
+nool_view.look_request = { object: nool_view.hex, text: tstr .size (0..1048576), at: uint32, is: bool, asked: bool }
+nool_view.look_response =
+  { from: uint32, offers: [* nool_view.offer], ? call: nool_view.call, ? about: nool_view.about } /
+  { failure: nool_view.failure }
 
 ; -- presence --
 
 ; Announce this editor's position; the backend repeats it as the heartbeat.
-nool_view.announce_presence_request = { page: nool_view.ref, block: nool_view.ref, caret: uint32 }
+nool_view.announce_presence_request = {
+  page: nool_view.ref,
+  block: nool_view.ref,
+  caret: uint32,
+  ; The block's object and the version of its text `caret` counts in; none in a title.
+  ? object: nool_view.hex,
+  ? base: uint64,
+}
 nool_view.announce_presence_response = {} / { failure: nool_view.failure }
 
 ; The alias peers see.

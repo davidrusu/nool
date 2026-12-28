@@ -116,6 +116,11 @@ QVariant NoolBackend::upload_image(QVariantMap args)
     if (info.size() > kOriginalMax)
         return failed(QStringLiteral("too-large"), QStringLiteral("pictures are limited to 100 MB"));
 
+    static const QStringList pictures{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg")};
+    const bool picture = pictures.contains(info.suffix().toLower());
+    if (!picture && info.size() > kInlineMax)
+        return failed(QStringLiteral("too-large"), QStringLiteral("files other than pictures are limited to 120 KB"));
+
     // The session holds the place in the document while the original is stored.
     const QVariantMap init = forward("upload_init", {{QStringLiteral("filename"), info.fileName()},
                                                      {QStringLiteral("object"), object}}).toMap();
@@ -124,6 +129,11 @@ QVariant NoolBackend::upload_image(QVariantMap args)
 
     if (info.size() <= kInlineMax) {
         const QByteArray raw = readAll(path);
+        if (!picture) {
+            const QVariantMap r = insertPicture(session, raw);
+            if (!isFailure(r)) finishUpload(object, r);
+            return r;
+        }
         uint8_t* out = nullptr;
         size_t len = 0;
         char err[512] = {0};

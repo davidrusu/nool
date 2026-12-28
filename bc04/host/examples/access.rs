@@ -16,6 +16,8 @@ use logos_sdk::cbor::{DecodeOptions, Value, decode, encode};
 use nool_host::{Hooks, Host};
 
 type Message = (usize, String, Vec<u8>);
+/// All that went over the network.
+static SENT: Mutex<Vec<Message>> = Mutex::new(Vec::new());
 static RELAY: OnceLock<Mutex<mpsc::Sender<Message>>> = OnceLock::new();
 /// (who, object) -> the text last pushed to that view, with its revision.
 static TEXTS: Mutex<Option<HashMap<(usize, String), (String, u64)>>> = Mutex::new(None);
@@ -60,6 +62,7 @@ unsafe extern "C" fn delivery(
     if unsafe { CStr::from_ptr(op) }.to_bytes() == b"send" {
         let topic = unsafe { CStr::from_ptr(topic) }.to_string_lossy().into_owned();
         let bytes = unsafe { std::slice::from_raw_parts(payload, len) }.to_vec();
+        SENT.lock().unwrap().push((who as usize, topic.clone(), bytes.clone()));
         let _ = RELAY.get().unwrap().lock().unwrap().send((who as usize, topic, bytes));
     }
     0
@@ -177,6 +180,48 @@ fn on_the_chain<'a>(host: &dyn Fn(usize) -> &'a Host) {
     println!("and what it writes arrives: ok, after {:.1?}", t0.elapsed());
     call(host(1), "remove_member", &[("key", Value::text(&of(&p2, "me")))]);
     turns(2, "removed, it may not", true);
+}
+
+/// A private space of the public one's name: the one who only knows the name learns nothing of it,
+/// and with the link reads it all.
+fn in_private<'a>(host: &dyn Fn(usize) -> &'a Host) {
+    const SAID: &str = "only for those with the link";
+    let rows = |who: usize| match get(&call(host(who), "pages_snapshot", &[]), "rows") {
+        Some(Value::Array(rows)) => rows.len(),
+        _ => panic!("no rows"),
+    };
+    call(host(2), "join_space", &[("space", Value::text("diary"))]);
+    call(host(1), "join_space", &[("space", Value::text("diary")), ("private", Value::Bool(true))]);
+    let space = |who: usize| get(&call(host(who), "get_view_state", &[]), "space_id").and_then(text).unwrap();
+    assert!(space(1).starts_with("diary~") && space(2) == "diary");
+    call(host(1), "new_page", &[]);
+    let Some(Value::Array(all)) = get(&call(host(1), "pages_snapshot", &[]), "rows").cloned() else { panic!("no rows") };
+    let page = get(&all[0], "obj").and_then(text).unwrap();
+    call(host(1), "rename_page", &[("title", Value::text(SAID))]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!((rows(1), rows(2)), (1, 0), "the name alone shows nothing");
+    let link = get(&call(host(1), "people", &[]), "secret").and_then(text).expect("a link");
+    call(host(2), "join_space", &[("space", Value::text("diary")), ("secret", Value::text(&link))]);
+    assert_eq!(space(1), space(2));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rows(2) != 1 {
+        assert!(Instant::now() < deadline, "the link does not lead there");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    call(host(2), "open_page", &[("page", Value::text(&page))]);
+    call(host(2), "leave_space", &[]);
+    call(host(2), "join_space", &[("space", Value::text(&space(1)))]);
+    assert_eq!(rows(2), 1, "it opens again without the link");
+
+    let sent = SENT.lock().unwrap();
+    let has = |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+    assert!(sent.len() > 10);
+    for (_, topic, bytes) in sent.iter() {
+        assert!(bytes[0] == 0xC7 && bytes.len() % 256 == 46, "{topic}: not encrypted");
+        assert!(!topic.contains("diary") && !topic.contains("access"), "{topic}");
+        assert!([SAID, "diary", "access", &link].iter().all(|w| !has(bytes, w)), "{topic}: in plain");
+    }
+    println!("private: {} messages, none to be read", sent.len());
 }
 
 fn main() {
@@ -333,6 +378,7 @@ fn main() {
     assert!(matches!(refused, Some(Value::Uint(n)) if n > 0), "refused_frames: {refused:?}");
     println!("a removed editor's edits stay out: ok ({refused:?} refused)");
 
+    in_private(&host);
     if std::env::var_os("NODE").is_some() {
         on_the_chain(&host);
     }

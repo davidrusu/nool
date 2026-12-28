@@ -1,0 +1,72 @@
+import QtQuick
+
+// The way back, and forward again. Whatever is about to go somewhere says so first (`leave`), and
+// where that was is kept: a page and how far down it was read, or how the canvas was looked at.
+QtObject {
+    id: trail
+    property var view
+    property var past: []
+    property var ahead: []
+    readonly property bool back: past.length > 0
+    readonly property bool forward: ahead.length > 0
+    // The page that is on its way.
+    property string heading: ""
+    // How far down a page to go once there is that much of it.
+    property real down: -1
+    property bool going: false
+
+    function forget() { past = []; ahead = []; heading = ""; down = -1 }
+    function here() {
+        if (view.canvasOpen) return { look: view.canvasView.looking() }
+        var page = heading || view.currentPage
+        return page === "" ? null : { page: page, down: down >= 0 ? down : view.docScroll.contentItem.contentY }
+    }
+    function same(a, b) {
+        if (!a || !b || !a.page !== !b.page) return false
+        if (a.page) return a.page === b.page && Math.abs(a.down - b.down) < 40
+        var z = b.look.z, near = function(x, y) { return Math.abs(x - y) * z < 8 }
+        return Math.abs(Math.log(a.look.z / z)) < 0.03 && near(a.look.x, b.look.x) && near(a.look.y, b.look.y)
+    }
+    function leave() {
+        var now = here()
+        if (going || !now) return
+        ahead = []
+        if (!same(now, past[past.length - 1])) past = past.concat([now]).slice(-100)
+    }
+    function goBack() { var to = step(past, ahead); past = to.from; ahead = to.onto }
+    function goForward() { var to = step(ahead, past); ahead = to.from; past = to.onto }
+    function step(from, onto) {
+        var now = here(), to = null
+        from = from.slice()
+        // Not to where one is already.
+        do to = from.pop(); while (to && same(to, now))
+        if (!to) return { from: from, onto: onto }
+        going = true
+        show(to)
+        going = false
+        return { from: from, onto: now ? onto.concat([now]) : onto }
+    }
+    function show(to) {
+        if (to.look) { view.lookAgain(to.look); return }
+        view.readPage(to.page)
+        heading = to.page === view.currentPage ? "" : to.page
+        giveUp.restart()
+        down = to.down
+        reach()
+    }
+    // Called again as the page grows.
+    function reach() {
+        if (down < 0 || heading !== "") return
+        var f = view.docScroll.contentItem, end = Math.max(0, f.contentHeight - f.height)
+        f.contentY = Math.min(down, end)
+        if (down <= end) down = -1
+    }
+    function arrived() { if (heading === view.currentPage) heading = ""; reach() }
+    property Timer giveUp: Timer { interval: 3000; onTriggered: { trail.down = -1; trail.heading = "" } }
+    property Connections growing: Connections {
+        target: trail.view.docScroll.contentItem
+        function onContentHeightChanged() { Qt.callLater(trail.reach) }
+        // Someone scrolls: they know better.
+        function onMovementStarted() { trail.down = -1 }
+    }
+}

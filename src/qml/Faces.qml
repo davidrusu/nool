@@ -1,0 +1,71 @@
+import QtQuick
+import QtQuick.Window
+
+// The tops of Typst documents for their cards on the canvas, set one after the other, when a card
+// is seen and what it is set from is new.
+Item {
+    id: faces
+    property var view
+    // The width they are set to and how far down a card shows them, in points.
+    readonly property real column: 480
+    readonly property real enough: 520
+    readonly property string ink: String(view.th.text)
+    // By page: { set, ink, height, parts: [{ url, x, y, w, h }] }, in points.
+    property var of: ({})
+    property var wanted: []  // { page, set, ink }, the last first
+    property var at: null
+    property real since: 0
+    // So long for one, in ms, while others wait.
+    readonly property int patience: 20000
+
+    readonly property string space: view.joinedSpace
+    onSpaceChanged: {
+        for (var page in of) drop(of[page])
+        of = ({})
+        wanted = []
+        at = null
+    }
+    function drop(face) {
+        if (typeof SandboxImages !== "undefined" && SandboxImages)
+            face.parts.forEach(function(p) { if (p.url) SandboxImages.release(p.url) })
+    }
+    function want(page, set) {
+        var has = of[page]
+        if (has && has.set === set && has.ink === ink) return
+        wanted = [{ page: page, set: set, ink: ink }].concat(wanted.filter(function(w) { return w.page !== page }))
+        next()
+    }
+    function next() {
+        if (at || wanted.length === 0) return
+        at = wanted[0]
+        wanted = wanted.slice(1)
+        since = Date.now()
+        ask()
+    }
+    function ask() {
+        var it = at
+        view.hub.direct("typeset", { width: Math.round(column * 100), scale: Math.round(85 * Screen.devicePixelRatio), ink: it.ink, open: [], card: it.page },
+                        function(r) { if (faces.at === it) faces.show(it, r) },
+                        function() { if (faces.at === it) faces.done() })
+    }
+    function done() { at = null; next() }
+    function show(it, r) {
+        var blocks = view.plainList(r.blocks), y = 0, parts = []
+        // What is not on the card does not matter.
+        var waits = blocks.some(function(b) { var here = y < enough; y += b.height / 100; return here && b.waits })
+        if (waits && (wanted.length === 0 || Date.now() - since < patience)) { again.restart(); return }
+        y = 0
+        blocks.forEach(function(b) {
+            var p = b.picture
+            if (p && y < enough)
+                parts.push({ url: view.sandboxUrl(p.data_url || ""), x: (column - p.width / 100) / 2, y: y + p.top / 100, w: p.width / 100, h: p.height / 100 })
+            y += b.height / 100
+        })
+        var now = Object.assign({}, of), was = of[it.page]
+        now[it.page] = { set: it.set, ink: it.ink, height: y, parts: parts }
+        of = now
+        if (was) drop(was)
+        done()
+    }
+    Timer { id: again; interval: 100; onTriggered: if (faces.at) faces.ask() }
+}

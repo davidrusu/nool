@@ -34,6 +34,47 @@ QtObject {
         }
     }
 
+    // In the margin beside a block, while it is of use: a word, or with little room a sign.
+    component SideButton: Label {
+        id: sb
+        property var view
+        property string words
+        property string sign        // "" for a speech bubble
+        property bool of: true      // the pointer or the caret is in the block
+        property bool brief: false
+        readonly property alias hovered: sbArea.containsMouse
+        signal act()
+        textFormat: Text.PlainText
+        text: !brief ? words : sign !== "" ? sign : "  "
+        color: hovered ? view.th.text : view.th.dim
+        font.family: brief ? "Menlo" : view.proseFont
+        font.pixelSize: brief ? 11 : 12
+        height: 20
+        verticalAlignment: Text.AlignVCenter
+        opacity: of || hovered ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+        ToolTip.visible: brief && hovered
+        ToolTip.delay: 500
+        ToolTip.text: words
+        Bubble { view: sb.view; visible: sb.brief && sb.sign === ""; anchors.centerIn: parent; tint: sb.color }
+        MouseArea {
+            id: sbArea
+            anchors.fill: parent
+            anchors.margins: -4
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: sb.act()
+        }
+    }
+    // Shows the code of a block of Typst, or puts it away.
+    component CodeButton: SideButton {
+        property var leaf
+        words: leaf.opened ? "hide code" : "code"
+        sign: "</>"
+        onAct: leaf.turnCode()
+    }
+
     // Text input: page-coloured with a hairline, accent ring on focus.
     component NoolField: TextField {
         id: nf
@@ -128,6 +169,33 @@ QtObject {
         }
     }
 
+    // Stands for what is hidden here: what that is, when pointed at or when it is wrong.
+    component Strand: Item {
+        id: strand
+        property var view
+        property string text: ""
+        property bool wrong: false
+        signal clicked()
+        width: parent.width; height: 24
+        Squiggle { id: line; view: strand.view; y: 6; thread: strand.wrong ? view.th.amber : view.th.faint }
+        Label {
+            visible: hidden.containsMouse || strand.wrong
+            anchors { left: line.right; leftMargin: 10; right: parent.right; verticalCenter: line.verticalCenter }
+            textFormat: Text.PlainText
+            text: strand.text
+            elide: Text.ElideRight
+            color: strand.wrong ? strand.view.th.amber : strand.view.th.dimmer
+            font.family: "Menlo"; font.pixelSize: 11
+        }
+        MouseArea {
+            id: hidden
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: strand.clicked()
+        }
+    }
+
     // A short thread that waves while `running`, and lies flat and still when not.
     component Wave: Shape {
         id: wave
@@ -164,12 +232,39 @@ QtObject {
         }
     }
 
-    // A live peer's caret in `editor`, with their name popping up as it moves. `rev`
-    // changes whenever the editor's text may have reflowed.
+    // A live peer's caret in `editor`, with their name popping up as they move it. `rev`
+    // changes whenever the editor's text may have reflowed. The hub says where it is in the
+    // text it has; what is typed here moves it at once, as the letter it stands at moves.
     component RemoteCaret: Item {
         id: pc
+        objectName: "remoteCaret"
         property var view
-        required property var modelData
+        property var peer
+        property string text: ""
+        property int at: 0
+        property var was: null  // the text `at` counts in
+        property string standing: ""
+        // Once the text that came with it is here too.
+        onPeerChanged: Qt.callLater(take)
+        function take() {
+            if (!peer) return
+            var stands = (peer.at || peer.caret || 0) + ""
+            // It has not heard of the last letters typed here.
+            if (stands === standing && (view.hub.inflight || view.hub.queue.length > 0)) return
+            at = peer.caret || 0
+            if (stands !== standing) { standing = stands; wake() }
+        }
+        onTextChanged: {
+            var now = text, from = 0
+            if (was !== null) {
+                var old = was.length, end = now.length
+                while (from < old && from < end && was[from] === now[from]) from++
+                while (old > from && end > from && was[old - 1] === now[end - 1]) { old--; end-- }
+                if (at >= old && at > from) at += end - old
+                else if (at > from) at = from
+            }
+            was = now
+        }
         property Item editor
         property int rev: 0
         // Where the editor's own coordinates start in this caret's parent.
@@ -178,17 +273,14 @@ QtObject {
         readonly property var r:
             (pc.rev, pc.editor.width,
              pc.editor.positionToRectangle(
-                 Math.min(modelData.caret || 0,
-                          pc.editor.length)))
-        readonly property string who: modelData.name || "peer"
+                 Math.min(pc.at, pc.editor.length)))
+        readonly property string who: (peer && peer.name) || "peer"
         readonly property color tint: view.peerCaretTint(who)
         x: pc.ox + r.x - 1
         y: pc.oy + r.y
         width: 2; height: r.height
         z: 6
-        onXChanged: wake()
-        onYChanged: wake()
-        Component.onCompleted: wake()
+        Component.onCompleted: take()
         function wake() { tagAnim.restart() }
         Rectangle { width: 2; height: parent.height; radius: 1; color: pc.tint }
         Rectangle {

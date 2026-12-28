@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
+import "Markup.js" as Markup
 import "MathRender.js" as MathJS
 import "FuzzyFind.js" as Fuzzy
 import "KbText.js" as KbText
@@ -31,6 +32,7 @@ Rectangle {
     readonly property alias dagView: dagView
     readonly property alias deleteConfirm: deleteConfirm
     readonly property alias docScroll: docScroll
+    readonly property alias blocksHost: blocksHost
     readonly property alias dragGhost: dragGhost
     readonly property alias errorBar: errorBar
     readonly property alias finder: finder
@@ -43,8 +45,10 @@ Rectangle {
     readonly property alias picked: picked
     readonly property alias reviewPanel: reviewPanel
     readonly property alias trashPanel: trashPanel
+    readonly property alias agentsPanel: agentsPanel
     readonly property alias seeker: seeker
     readonly property alias slashMenu: slashMenu
+    readonly property alias hints: hints
     readonly property alias spaceDagView: spaceDagView
     readonly property alias titleField: titleField
     readonly property alias toast: toast
@@ -75,6 +79,12 @@ Rectangle {
     function focusEditor() {
         if (!canvasOpen) docScroll.forceActiveFocus()
     }
+    // Out of what is written, the page still open. The page alone would give the keys back to it.
+    function leaveWriting() {
+        var it = root.Window.window ? root.Window.window.activeFocusItem : null
+        if (it) it.focus = false
+        focusEditor()
+    }
     // Zooming out of the editor (Esc, Cmd+minus, pinch, Ctrl+scroll) shows the space as
     // boards of cards; zooming into a card clicks back into the editor. The app still opens
     // in the last document. The old page list is a toggle.
@@ -83,6 +93,7 @@ Rectangle {
     function zoomOutToCanvas() {
         if (canvasOpen || joinedSpace === "")
             return
+        trail.leave()
         var at = { inset: leaveFrame.inset, corner: leaveFrame.corner }
         dagOpen = false
         canvasOpen = true
@@ -231,14 +242,17 @@ Rectangle {
         property alias handle: root.handle
         property alias lastSpace: root.lastSpace
         property alias lastPage: root.lastPage
+        property alias pagesWithCode: root.pagesWithCode
     }
     // Where the user was: rejoined on launch, and a joined space opens its
     // last page (or its first) instead of an empty canvas.
     property string lastSpace: ""
     property string lastPage: ""
+    property string pagesWithCode: ""
     property bool restorePage: false
     onJoinedSpaceChanged: {
         if (joinedSpace === "") canvasOpen = false
+        trail.forget()
         Maps.m.seenPeers = ({})
         Maps.m.knownPages = ({})
         joinedAt = Date.now()
@@ -257,7 +271,7 @@ Rectangle {
         if (currentPage !== "") {
             restorePage = false
             for (var j = 0; j < pageProbe.count; j++)
-                if (pageProbe.itemAt(j).modelData.parent === currentPage) { Qt.callLater(zoomOutToCanvas); break }
+                if (pageProbe.itemAt(j).modelData.parent === currentPage) { Qt.callLater(function() { zoomOutToCanvas(); trail.forget() }); break }
             return
         }
         restorePage = false
@@ -268,7 +282,7 @@ Rectangle {
         for (i = 0; i < pageProbe.count; i++) {
             var row = pageProbe.itemAt(i).modelData
             if (row.obj === lastPage && !parents[row.obj]) { pick = lastPage; break }
-            if (pick === "" && !parents[row.obj]) pick = row.obj
+            if (pick === "" && !parents[row.obj] && row.kind !== "formatting") pick = row.obj
         }
         if (pick !== "") hub.openPage(pick)
         else Qt.callLater(zoomOutToCanvas)
@@ -401,6 +415,17 @@ Rectangle {
     // so a fast typist sends a few calls per round trip, not one per key.
     // Queries and presence (order-free) go direct.
     Hub { id: hub; view: root }
+    readonly property alias typst: typst
+    Typst {
+        id: typst
+        view: root
+        column: blocksHost.width
+        margin: docColumn.x - 40
+        beyond: docScroll.width - docColumn.x - docColumn.width
+        withCode: root.pagesWithCode === "" ? [] : root.pagesWithCode.split(" ")
+        onWithCodeChanged: root.pagesWithCode = withCode.join(" ")
+    }
+    Faces { id: faces; view: root }
     property bool uploading: false
     // The hub has answered all that was done here.
     readonly property bool quiet: hub.inflight === null && hub.queue.length === 0
@@ -467,6 +492,7 @@ Rectangle {
                 }
                 item = c.createObject(null)
             }
+            item.anyFile = typst.source
             item.open()
         }
     }
@@ -479,7 +505,7 @@ Rectangle {
                            null,  // under way: uploadFinished ends it
                            function(err) {
                                root.uploading = false
-                               errorBar.show("image upload failed (" + root.errText(err) + ")")
+                               errorBar.show("it was not inserted (" + root.errText(err) + ")")
                            })
             }
     }
@@ -515,7 +541,7 @@ Rectangle {
         function onUploadFinished(ev) {
             root.uploading = false
             if (ev && ev.failure)
-                errorBar.show("image upload failed (" + root.errText(ev.failure) + ")")
+                errorBar.show("it was not inserted (" + root.errText(ev.failure) + ")")
         }
         function onOriginalReady(ev) { root.showOriginal(ev.artifact, ev.data_url) }
         function onOriginalMissing(ev) { Maps.m.originals[ev.artifact] = undefined }
@@ -545,6 +571,13 @@ Rectangle {
 
     readonly property string hubStatus: d.backend ? d.backend.hubStatus : "stopped"
     readonly property string joinedSpace: d.backend ? d.backend.spaceId : ""
+    // A private space is its name and an id, which only matters between two of one name.
+    function isPrivate(space) { return space.indexOf("~") > 0 }
+    function spaceName(space, among) {
+        var name = space.split("~")[0]
+        var twice = (among || []).some(function(s) { return s !== space && isPrivate(s) && s.split("~")[0] === name })
+        return isPrivate(space) && twice ? name + " " + space.substr(name.length + 1, 4) : name
+    }
     readonly property string currentPage: d.backend ? d.backend.currentPage : ""
     readonly property var comments: (d.ready && d.backend && d.backend.comments) || []
 
@@ -676,19 +709,24 @@ Rectangle {
     // documents, and as the caret moves; the hub decides how often the network hears it.
     property string announceBlock: ""
     property int announceCaret: 0
+    property string announceObject: ""
     readonly property string announcePage: canvasOpen ? "" : currentPage
     onAnnouncePageChanged: queueAnnounce("", 0)
-    function queueAnnounce(block, caret) {
+    function queueAnnounce(block, caret, object) {
         announceBlock = block
         announceCaret = caret
-        announceTimer.restart()
+        announceObject = object || ""
+        if (!announceTimer.running) announceTimer.start()
     }
     Timer {
         id: announceTimer
         interval: 400
-        onTriggered: if (root.joinedSpace !== "")
-                         hub.announcePresence(root.announcePage, root.announceBlock,
-                                              root.announceCaret)
+        onTriggered: {
+            if (root.joinedSpace === "") return
+            // The hub has to have the text the caret is in.
+            if (hub.inflight || hub.queue.length > 0) { start(); return }
+            hub.announcePresence(root.announcePage, root.announceBlock, root.announceCaret, root.announceObject)
+        }
     }
     readonly property var titleConflicts: (d.ready && d.backend && d.backend.titleConflict) || []
 
@@ -742,8 +780,21 @@ Rectangle {
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             function at() { return root.mapFromItem(null, point.scenePosition.x, point.scenePosition.y) }
+            // The block that is written in, when the press is beside it. Not in the margin of
+            // definitions, which are read while writing.
+            property Item left: null
+            function beside(leaf) {
+                var p = leaf.mapFromItem(root, at().x, at().y)
+                if (p.x < 0) return !typst.source
+                if (leaf.onButtons) return false
+                return p.x > leaf.width || p.y < 0 || p.y > leaf.height
+            }
             onActiveChanged: {
-                if (active) picked.press(at().x, at().y, (point.modifiers & Qt.ShiftModifier) !== 0)
+                if (active) {
+                    var leaf = root.caretBlock()
+                    left = leaf && beside(leaf) ? leaf : null
+                    picked.press(at().x, at().y, (point.modifiers & Qt.ShiftModifier) !== 0)
+                }
                 else picked.release()
             }
             onPointChanged: if (active && root.dragOrigin === "") picked.drag(at().x, at().y)
@@ -760,6 +811,54 @@ Rectangle {
                 if (by === 0 || to === f.contentY) return
                 f.contentY = to
                 picked.drag(pagePress.at().x, pagePress.at().y)
+            }
+        }
+    }
+    // What a Typst page is at, where the margin does not show it: that line is off the screen, or
+    // there is no margin. A click goes to it.
+    Rectangle {
+        id: working
+        objectName: "working"
+        parent: docScroll
+        readonly property var leaf: typst.at ? Maps.m.leafRegistry[typst.at.object] || null : null
+        readonly property bool seen: {
+            var f = docScroll.contentItem, dep = [f.contentY, f.contentHeight]
+            if (!leaf || !typst.roomy || !leaf.defs.visible) return false
+            var y = leaf.mapToItem(docScroll, 0, leaf.defs.y + leaf.defs.doingY).y
+            return y > 0 && y < docScroll.height - 17
+        }
+        readonly property bool on: typst.document && !root.canvasOpen && typst.status !== "" && !seen
+        onOnChanged: if (on) late.restart(); else { late.stop(); shown = false }
+        property bool shown: false
+        Timer { id: late; interval: 350; onTriggered: working.shown = true }
+        visible: on && shown
+        z: 900
+        x: typst.roomy ? docColumn.x - 28 - Math.min(320, typst.margin) - 6 : docColumn.x - 6
+        y: typst.roomy ? 12 : docScroll.height - height - 12
+        width: said.implicitWidth + 30
+        height: 24
+        radius: 6
+        color: root.th.bg
+        Parts.Wave { view: root; x: 2; y: 8; running: working.visible }
+        Label {
+            id: said
+            x: 18
+            width: Math.min(implicitWidth, 300)
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: typst.status
+            elide: Text.ElideMiddle
+            color: root.th.dim
+            font.family: "Menlo"; font.pixelSize: 11
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: !!working.leaf && typst.roomy
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: {
+                var f = docScroll.contentItem, y = working.leaf.mapToItem(f.contentItem, 0, working.leaf.defs.y + working.leaf.defs.doingY).y
+                f.contentY = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), y - f.height / 3))
             }
         }
     }
@@ -822,15 +921,30 @@ Rectangle {
         focusBlockAt(op.node.obj, 0)
         return op.node.obj
     }
+    // Several, with text in them: what is pasted.
+    function openBlocks(object, texts) {
+        if (texts.length === 0 || !mayEdit()) return
+        var blocks = texts.map(function(t) { return { origin: Blocks.newOrigin(), text: t } })
+        var op = { do: "open", after: object, nodes: blocks.map(function(b) {
+            return Blocks.leaf(b.origin, "", { text: b.text, spans: [{ text: b.text, marks: [] }], embeds: [] })
+        }) }
+        gesture("open_blocks", { after: object, blocks: blocks }, op, op.nodes.map(function(n) { return n.obj }))
+        pageState.make(op)
+    }
     // Backspace at a block's start: a list item turns plain, as do empty code and equations, a picture goes, text goes to the
     // end of the block above.
     function joinBlock(object) {
         var i = leafIndex(object), l = leafOf(object)
         if (!l || !mayEdit()) return
-        if (l.listItem || l.isCodePanel && l.plainText() === "") { setKind(object, ""); return }
+        if (l.listItem || l.isCodePanel && !l.isSource && l.plainText() === "") { setKind(object, ""); return }
         var above = i > 0 ? leafOf(flatLeaves[i - 1].obj) : null, all = l.content()
         var bare = all.text.split(Blocks.OBJ).join("") === ""
-        if (bare && all.embeds.length > 0 || above && above.isFigure && bare) {
+        if (l.typeset) {
+            // Not into what is out of the document, nor what code makes: only to it.
+            for (var j = i - 1; above && above.passed; ) above = --j >= 0 ? leafOf(flatLeaves[j].obj) : null
+            if (above && !bare && (j < i - 1 || !above.isText || above.endsInCode() || Markup.beginsAlone(all.text) && above.plainText() !== "")) { focusBlockAt(above.object, 1e9); return }
+        }
+        if (bare && all.embeds.length > 0 || above && (above.isFigure || l.typeset) && bare) {
             if (flatLeaves.length < 2) return
             var to = above ? above.object : flatLeaves[1].obj
             var gone = { do: "close", obj: object }
@@ -864,6 +978,11 @@ Rectangle {
         if (ranges.length > 0) hub.together(function() { hub.markRanges(ranges, kind, value) }, ranges.length > 1)
     }
     function pasteAt(object, pos, md) { hub.pasteMarkdown(object, pos, md) }
+    // Scrolls so that a place in `item`, `y` down, is near the top.
+    function revealTop(item, y) {
+        var f = docScroll.contentItem, at = item.mapToItem(f.contentItem, 0, y).y
+        f.contentY = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), at - 60))
+    }
     function deleteBlocks(objects) {
         var op = { do: "close", objs: objects }
         gesture("delete_blocks", { objects: objects }, op, [])
@@ -1047,7 +1166,9 @@ Rectangle {
     // at a time, so that the page opens at once and what moves meanwhile keeps moving. An
     // edit's few blocks are all made in the first go.
     property bool unbuilt: false
-    Timer { id: buildTimer; interval: 4; repeat: true; running: root.unbuilt; onTriggered: root.build(6) }
+    onUnbuiltChanged: buildOn()
+    function buildOn() { if (unbuilt) Qt.callLater(buildMore) }
+    function buildMore() { if (unbuilt) { build(6); buildOn() } }
     // For `ms`, or with 0 to the end (for what needs a block that is not made yet).
     function build(ms) {
         unbuilt = !syncKeyed(topSlots, layoutTree, ms > 0 ? Date.now() + ms : 0)
@@ -1074,7 +1195,7 @@ Rectangle {
         // First what left the page, so that none of it stands among the new blocks.
         for (var g = topSlots.count - 1; g >= 0; g--)
             if (!byOrigin[topSlots.get(g).key]) topSlots.remove(g)
-        build(12)
+        build(8)
         var live = {}
         var leaves = Blocks.leaves(layoutTree)  // `flatLeaves` may still be the last ones
         for (var i = 0; i < leaves.length; i++)
@@ -1166,6 +1287,9 @@ Rectangle {
         return out
     }
 
+    readonly property string firstObj: flatLeaves.length > 0 ? flatLeaves[0].obj : ""
+    readonly property bool oneLeaf: flatLeaves.length === 1
+
     // Keep the caret on screen as it moves. The editors sit deep inside the
     // page's ScrollView, so TextEdit's own follow-the-caret (direct Flickable
     // children only) never fires: arrowing or typing past the fold scrolled nothing.
@@ -1214,6 +1338,10 @@ Rectangle {
         if (l) l.landAt(emacsX, last)
         return !!l
     }
+    // The blocks there are, in the order of the page.
+    function leaves() {
+        return flatLeaves.map(function(n) { return Maps.m.leafRegistry[n.obj] }).filter(function(l) { return !!l })
+    }
     function leafIndex(object) {
         for (var i = 0; i < flatLeaves.length; i++) if (flatLeaves[i].obj === object) return i
         return -1
@@ -1245,12 +1373,12 @@ Rectangle {
         return true
     }
     function focusNeighbor(object, delta, caret) {
-        for (var i = 0; i < flatLeaves.length; i++) {
-            if (flatLeaves[i].obj === object) {
-                var t = flatLeaves[i + delta]
-                if (!t) return false
-                return focusBlockAt(t.obj, caret)
-            }
+        var i = leafIndex(object)
+        if (i < 0) return false
+        // Blocks out of the document are passed over.
+        for (var t = flatLeaves[i += delta]; t; t = flatLeaves[i += delta]) {
+            var l = leafOf(t.obj)
+            if (l && !l.passed) return focusBlockAt(t.obj, caret)
         }
         return false
     }
@@ -1349,6 +1477,9 @@ Rectangle {
     property int imageCacheRev: 0
     onCurrentPageChanged: {
         pageOpenedAt = Date.now()
+        Qt.callLater(trail.arrived)
+        // A caret in the page before would pass to a block of this one as its own goes.
+        if (caretBlock()) leaveWriting()
         // Another page starts at its top, not where the last one was read to.
         if (docScroll.contentItem && docScroll.contentItem.contentY !== undefined) docScroll.contentItem.contentY = 0
         if (currentPage !== "") {
@@ -1471,6 +1602,7 @@ Rectangle {
 
     // ── slash menu (kb.js SLASH_ITEMS) ────────────────────────────────────
     SlashMenu { id: slashMenu; view: root }
+    Hints { id: hints; view: root; anchors.fill: parent }
 
     // ── finding a document (Cmd+K), and picking one to link to ────────────
     // Opened lately, newest first: what an empty search offers.
@@ -1495,16 +1627,20 @@ Rectangle {
         }
         return rows
     }
+    function visit(obj) {
+        if (obj !== (trail.heading || currentPage)) hub.openPage(obj)
+        else trail.leave()
+    }
     function leaveCanvasFor(obj, dag) {
+        visit(obj)
         canvasOpen = false
-        if (obj !== currentPage) hub.openPage(obj)
         dagOpen = dag
         if (!dag) Qt.callLater(focusEditor)
     }
     function readPage(obj) {
+        visit(obj)
         dagOpen = false
         canvasOpen = false
-        if (obj !== currentPage) hub.openPage(obj)
         Qt.callLater(focusEditor)
     }
     function titleOf(obj) {
@@ -1520,14 +1656,32 @@ Rectangle {
             spaceDagOpen = false
             canvasView.showDoc(row.obj)
         } else {
+            trail.leave()
             dagOpen = false
             canvasOpen = true
             canvasView.arrive(row.obj)
         }
     }
+    // The canvas as it was looked at (CanvasView.looking).
+    function lookAgain(look) {
+        dagOpen = false
+        spaceDagOpen = false
+        var from = canvasOpen ? "" : currentPage
+        canvasOpen = true
+        canvasView.lookAgain(look, from)
+    }
+    readonly property alias trail: trail
+    Trail { id: trail; view: root }
+    TapHandler { acceptedButtons: Qt.BackButton; onTapped: trail.goBack() }
+    TapHandler { acceptedButtons: Qt.ForwardButton; onTapped: trail.goForward() }
+    // Not the platform's keys for it: Backspace is one, in places.
+    readonly property bool mac: Qt.platform.os === "osx"
+    Shortcut { sequence: root.mac ? "Ctrl+[" : "Alt+Left"; enabled: trail.back; onActivated: trail.goBack() }
+    Shortcut { sequence: root.mac ? "Ctrl+]" : "Alt+Right"; enabled: trail.forward; onActivated: trail.goForward() }
     PeoplePanel { id: peoplePanel; view: root }
     ReviewPanel { id: reviewPanel; view: root }
     TrashPanel { id: trashPanel; view: root }
+    AgentsPanel { id: agentsPanel; view: root }
     Finder { id: finder; view: root }
 
     // Backend events: each handler takes the event's payload map.
@@ -1637,7 +1791,9 @@ Rectangle {
                 }
                 if (event.key !== Qt.Key_K || !(event.modifiers & Qt.ControlModifier)) return
                 event.accepted = true
-                finder.ask(null)
+                // With words of a Typst page chosen: the page they lead to.
+                var leaf = root.canvasOpen ? null : root.caretBlock()
+                finder.ask(leaf && leaf.typeset ? leaf.toLink() : null)
             }
 
             // Search in the page (Cmd+F, C-s): each key looks on from where it began.
@@ -1662,7 +1818,9 @@ Rectangle {
             tintFor: function(name) { return root.peerTint(name) }
             imageFor: function(artifact) { return Maps.m.imageCache[artifact] || "" }
             imageRev: root.imageCacheRev
-            onEnterDoc: function(obj) { if (obj !== root.currentPage) hub.openPage(obj) }
+            faces: faces
+            onEnterDoc: function(obj) { root.visit(obj) }
+            onLeaving: trail.leave()
             onEditorReached: {
                 root.canvasOpen = false
                 Qt.callLater(root.focusEditor)
@@ -1765,6 +1923,12 @@ Rectangle {
                     onActiveChanged: if (!active) root.leaving = 0
                 }
 
+                // A click beside what is written leaves it, unless it went to another block.
+                TapHandler {
+                    parent: docScroll.contentItem
+                    onTapped: if (pagePress.left && root.caretBlock() === pagePress.left) root.leaveWriting()
+                }
+
                 ScrollBar.vertical.policy: ScrollBar.AsNeeded
                 ColumnLayout {
                     id: docColumn
@@ -1831,6 +1995,18 @@ Rectangle {
                             MouseArea { id: standingArea; anchors.fill: parent; hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: { titleField.commit(); reviewPanel.ask() } }
+                        }
+                        Label {
+                            objectName: "showCode"
+                            visible: typst.document
+                            leftPadding: 14
+                            text: typst.code ? "hide code" : "show code"
+                            color: codeArea.containsMouse ? root.th.text : root.th.dim
+                            font.family: root.proseFont
+                            font.pixelSize: 12
+                            MouseArea { id: codeArea; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: typst.toggleCode() }
                         }
                         // The other face of it: the draft, or for a reader the committed version.
                         Label {
@@ -1914,11 +2090,15 @@ Rectangle {
                         onCursorPositionChanged: if (activeFocus)
                             root.queueAnnounce(root.currentPage, cursorPosition)
                         Repeater {
-                            model: root.presence.filter(function(p) {
+                            id: inTitle
+                            readonly property var here: root.presence.filter(function(p) {
                                 return p.block === root.currentPage && p.page === root.currentPage
                             })
+                            model: here.length
                             delegate: Parts.RemoteCaret {
+                                required property int index
                                 view: root
+                                peer: inTitle.here[index] || null
                                 editor: titleField
                                 ox: 0; oy: 0  // inside the title itself
                                 rev: titleField.length
@@ -2065,18 +2245,32 @@ Rectangle {
                         }
                     }
 
+                    Label {
+                        textFormat: Text.PlainText
+                        visible: typst.document && typst.trouble !== ""
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 12
+                        text: typst.trouble
+                        wrapMode: Text.Wrap
+                        color: root.th.amber; font.family: root.proseFont; font.pixelSize: 13
+                    }
+
                     // ── the layout tree, top level (vertical) ─────────────
                     ColumnLayout {
                         id: blocksHost
+                        objectName: "blocksHost"
                         visible: root.currentPage !== ""
                         Layout.fillWidth: true
-                        spacing: 2
+                        spacing: typst.document ? 0 : 2
                         // Keyed by origin (root.syncKeyed): an Enter inserts one
                         // slot instead of rebuilding them all.
                         ListModel { id: topSlots }
                         Repeater {
                             model: topSlots
                             delegate: Loader {
+                                onYChanged: typst.tidy()
+                                // Said outright, as a layout takes 0 for not known.
+                                Layout.preferredHeight: item ? item.implicitHeight : -1
                                 required property string key
                                 readonly property var nodeData: (root.layoutRev, root.nodeByOrigin[key])
                                 Layout.fillWidth: true
@@ -2100,7 +2294,7 @@ Rectangle {
                     // is hit-tested in finishBlockDrag.
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: Math.max(160, docScroll.availableHeight - blocksHost.height - 200)
+                        implicitHeight: Math.max(160, docScroll.availableHeight - blocksHost.height - 200, typst.reach - blocksHost.height + 40)
                         visible: root.currentPage !== ""
                         MouseArea {
                             objectName: "pageTail"
@@ -2167,7 +2361,7 @@ Rectangle {
             property var node
             property Item leaf
             implicitHeight: leaf ? leaf.implicitHeight : 0
-            onNodeChanged: if (node) leaf = root.adoptLeaf(node, slot)
+            onNodeChanged: if (node && !(leaf && leaf.node === node && leaf.parent === slot)) leaf = root.adoptLeaf(node, slot)
             onWidthChanged: if (leaf && leaf.parent === slot) leaf.width = width
             Component.onDestruction: {
                 if (leaf && leaf.parent === slot)
@@ -2193,6 +2387,8 @@ Rectangle {
             Repeater {
                 model: kidSlots
                 delegate: Loader {
+                    onYChanged: typst.tidy()
+                    Layout.preferredHeight: item ? item.implicitHeight : -1
                     required property string key
                     readonly property var nodeData: (root.layoutRev, root.nodeByOrigin[key])
                     Layout.fillWidth: true

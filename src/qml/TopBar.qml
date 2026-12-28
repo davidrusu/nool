@@ -35,6 +35,31 @@ Rectangle {
                         : headerLogo.st === "offline" ? "offline — edits are saved here and sync later"
                         : "connecting…"
         }
+        // Where one was before, and on again.
+        Row {
+            visible: view.joinedSpace !== ""
+            Repeater {
+                model: [{ name: "goBack", text: "‹", tip: "back", mac: " (⌘[)", keys: " (Alt+←)" },
+                        { name: "goForward", text: "›", tip: "forward", mac: " (⌘])", keys: " (Alt+→)" }]
+                Parts.KbTool {
+                    required property var modelData
+                    readonly property bool on: modelData.name === "goBack" ? view.trail.back : view.trail.forward
+                    view: topBar.view
+                    objectName: modelData.name
+                    text: modelData.text
+                    font.pixelSize: 18
+                    implicitWidth: 26
+                    leftPadding: 0; rightPadding: 0
+                    enabled: on
+                    opacity: on ? 1 : 0.35
+                    focusPolicy: Qt.NoFocus
+                    onClicked: view.trail[modelData.name]()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: modelData.tip + (view.mac ? modelData.mac : modelData.keys)
+                }
+            }
+        }
         // The space chip doubles as "switch space".
         Rectangle {
             id: spaceChipHeader
@@ -53,7 +78,7 @@ Rectangle {
                 id: spaceChipLabel
                 x: 22
                 anchors.verticalCenter: parent.verticalCenter
-                text: view.joinedSpace
+                text: view.spaceName(view.joinedSpace)
                 color: view.th.textMid
                 font.family: view.proseFont
                 font.pixelSize: 12
@@ -296,6 +321,12 @@ Rectangle {
                     text: "trash"
                     enabled: view.joinedSpace !== ""
                     onTriggered: view.trashPanel.ask()
+                }
+                Parts.NoolMenuItem {
+                    view: topBar.view
+                    objectName: "agentsItem"
+                    text: "agents"
+                    onTriggered: view.agentsPanel.ask()
                 }
                 Parts.NoolMenuItem {
                     view: topBar.view

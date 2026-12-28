@@ -72,6 +72,8 @@ var KEYWORDS = {
                "import", "is", "constructor", "indexed", "virtual", "override", "true", "false"],
     json: ["true", "false", "null"],
     yaml: ["true", "false", "null", "yes", "no"],
+    typst: ["let", "set", "show", "if", "else", "for", "while", "in", "return", "break", "continue", "context",
+            "import", "include", "and", "or", "not", "none", "auto", "true", "false"],
     diff: []
 }
 KEYWORDS.typescript = KEYWORDS.javascript.concat(KEYWORDS.typescript)
@@ -130,9 +132,21 @@ function lex(text, lang) {
         }
         return out
     }
+    // Typst is prose with code in it: a word after #, the line one starts, and what is indented.
+    var typst = lang === "typst", script = typst && /^\s/.test(text)
     while (i < n) {
         var u = text.charCodeAt(i)
-        if (u === 10) { i++; continue }
+        if (u === 10) { i++; script = /[ \t]/.test(text[i] || ""); continue }
+        if (typst) {
+            if (u === 35) {
+                j = i + 1
+                while (j < n && (isWordCode(text.charCodeAt(j)) || (text.charCodeAt(j) === 46 && isWordCode(text.charCodeAt(j + 1))))) j++
+                script = script || kw[text.substring(i + 1, j)] === true
+                for (; i < j; i++) out[i] = "kw"
+                continue
+            }
+            if (!script && !(u === 47 && text.charCodeAt(i - 1) !== 58)) { i++; continue }
+        }
         if (hash ? u === 35 : slashes && u === 47 && i + 1 < n && text.charCodeAt(i + 1) === 47) {  // # or //
             while (i < n && text.charCodeAt(i) !== 10) out[i++] = "cmt"
             continue

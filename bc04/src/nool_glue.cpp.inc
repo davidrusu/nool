@@ -22,6 +22,9 @@ QVariant NoolBackend::canvas_rename(QVariantMap args) { return forward("canvas_r
 QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward("canvas_tidy", args); }
 QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward("canvas_delete", args); }
 QVariant NoolBackend::trash(QVariantMap args) { return forward("trash", args); }
+QVariant NoolBackend::agents(QVariantMap args) { return forward("agents", args); }
+QVariant NoolBackend::agents_let(QVariantMap args) { return forward("agents_let", args); }
+QVariant NoolBackend::agents_set(QVariantMap args) { return forward("agents_set", args); }
 QVariant NoolBackend::put_back(QVariantMap args) { return forward("put_back", args); }
 QVariant NoolBackend::board_log(QVariantMap args) { return forward("board_log", args); }
 QVariant NoolBackend::people(QVariantMap args) { return forward("people", args); }
@@ -39,6 +42,7 @@ QVariant NoolBackend::page_commits(QVariantMap args) { return forward("page_comm
 QVariant NoolBackend::page_changes(QVariantMap args) { return forward("page_changes", args); }
 QVariant NoolBackend::apply_block_edit(QVariantMap args) { return forward("apply_block_edit", args); }
 QVariant NoolBackend::open_block(QVariantMap args) { return forward("open_block", args); }
+QVariant NoolBackend::open_blocks(QVariantMap args) { return forward("open_blocks", args); }
 QVariant NoolBackend::split_block(QVariantMap args) { return forward("split_block", args); }
 QVariant NoolBackend::join_block(QVariantMap args) { return forward("join_block", args); }
 QVariant NoolBackend::delete_block(QVariantMap args) { return forward("delete_block", args); }
@@ -53,6 +57,7 @@ QVariant NoolBackend::upload_chunk(QVariantMap args) { return forward("upload_ch
 QVariant NoolBackend::upload_finalize(QVariantMap args) { return forward("upload_finalize", args); }
 QVariant NoolBackend::upload_cancel(QVariantMap args) { return forward("upload_cancel", args); }
 QVariant NoolBackend::request_image(QVariantMap args) { return forward("request_image", args); }
+QVariant NoolBackend::typeset(QVariantMap args) { return forward("typeset", args); }
 QVariant NoolBackend::page_dag(QVariantMap args) { return forward("page_dag", args); }
 QVariant NoolBackend::space_dag(QVariantMap args) { return forward("space_dag", args); }
 QVariant NoolBackend::add_comment(QVariantMap args) { return forward("add_comment", args); }
@@ -72,6 +77,8 @@ QVariant NoolBackend::make_heading(QVariantMap args) { return forward("make_head
 QVariant NoolBackend::make_block_region(QVariantMap args) { return forward("make_block_region", args); }
 QVariant NoolBackend::insert_block_after(QVariantMap args) { return forward("insert_block_after", args); }
 QVariant NoolBackend::paste_markdown(QVariantMap args) { return forward("paste_markdown", args); }
+QVariant NoolBackend::as_typst(QVariantMap args) { return forward("as_typst", args); }
+QVariant NoolBackend::look(QVariantMap args) { return forward("look", args); }
 QVariant NoolBackend::announce_presence(QVariantMap args) { return forward("announce_presence", args); }
 QVariant NoolBackend::set_handle(QVariantMap args) { return forward("set_handle", args); }
 
@@ -84,6 +91,7 @@ void NoolBackend::setStateField(const QString& field, const QVariant& value)
     if (field == QLatin1String("offline")) { setOffline(value); return; }
     if (field == QLatin1String("current_page")) { setCurrentPage(value); return; }
     if (field == QLatin1String("page_title")) { setPageTitle(value); return; }
+    if (field == QLatin1String("page_kind")) { setPageKind(value); return; }
     if (field == QLatin1String("title_conflict")) { setTitleConflict(value); return; }
     if (field == QLatin1String("layout")) { setLayout(value); return; }
     if (field == QLatin1String("comments")) { setComments(value); return; }
@@ -110,6 +118,6 @@ bool NoolBackend::emitEvent(const QString& id, const QVariantMap& payload)
 
 const QStringList& NoolBackend::pageRoles()
 {
-    static const QStringList roles{QStringLiteral("obj"), QStringLiteral("origin"), QStringLiteral("title"), QStringLiteral("parent"), QStringLiteral("depth"), QStringLiteral("orphan"), QStringLiteral("conflicted")};
+    static const QStringList roles{QStringLiteral("obj"), QStringLiteral("origin"), QStringLiteral("title"), QStringLiteral("parent"), QStringLiteral("depth"), QStringLiteral("orphan"), QStringLiteral("conflicted"), QStringLiteral("kind")};
     return roles;
 }

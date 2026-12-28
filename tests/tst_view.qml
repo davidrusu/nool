@@ -32,12 +32,74 @@ Item {
         col.depth = 2
         return [cont("8" + s, [col, leaf("99", "beside", 2)])]
     }
+    function leafText(obj) { var l = Maps.m.leafRegistry[obj]; return l ? l.plainText() : textOf(obj) }
+    // As the hub's: letters 6 points wide, lines 20 high, the marks not drawn, `$..$` and `#..` things,
+    // but for the formula at `writing`.
+    function pictureOf(text, writing) {
+        var lines = [], things = [], links = [], line = null, x = 0, y = 0, i = 0
+        function stop(at) { if (!line) lines.push(line = { top: y * 100, height: 1100, x: [], at: [] }); line.x.push(x * 100); line.at.push(at) }
+        while (i < text.length) {
+            var m = /^(- |= )/.exec(text.substring(i))
+            if (m && (i === 0 || text[i - 1] === "\n")) { x = m[0] === "- " ? 12 : 0; i += 2; if (m[0] === "- ") stop(i); continue }
+            if (text[i] === "\n") { line = null; x = 0; y += 20; i++; continue }
+            if (text[i] === "*" || text[i] === "_") { i++; continue }
+            m = /^#link\("([^"]*)"\)\[([^\]]*)\]/.exec(text.substring(i))
+            if (m) {
+                links.push({ to: m[1], x: x * 100, y: y * 100, width: m[2].length * 600, height: 1100 })
+                for (var k = 0, from = i + m[0].length - 1 - m[2].length; k <= m[2].length; k++) { stop(from + k); if (k < m[2].length) x += 6 }
+                i += m[0].length
+                continue
+            }
+            m = /^(\$[^$]*\$|#\w+)/.exec(text.substring(i))
+            if (m && i === writing) { m[0].split("").forEach(function() { stop(i); x += 6; i++; stop(i) }); continue }
+            if (m) { things.push({ start: i, end: i + m[0].length, x: x * 100, y: y * 100, width: 3000, height: 1100 }); x += 30; i += m[0].length; continue }
+            // A space at the end is not drawn.
+            if (text[i] === " " && /^ *$/.test(text.substring(i))) break
+            stop(i); x += 6; i++; stop(i)
+        }
+        return { name: "p" + text + (writing >= 0 ? writing : ""), top: -900, width: 30000, height: 7800, data_url: "data:image/png;base64,x", text: text, lines: lines, things: things, links: links }
+    }
     QtObject {
         id: backend
         property string hubStatus: "online"
         property string spaceId: "demo"
         property string currentPage: "p1"
         property string pageTitle: "Home"
+        property string pageKind: ""
+        property bool broken: false
+        property string slow: ""   // the block that is not done yet when next asked about
+        property bool stuck: false  // nor after that
+        property string doing: "xs"
+        property bool laying: false
+        // The fake hub: a block with "let" in it only defines, one with "bad" is wrong.
+        // It says only what is not as it was in the answer before, `since`.
+        property int said: 0
+        property var lastSaid: ({})
+        function typeset(a) {
+            rec("typeset", a)
+            var all = nodes.map(function(n) {
+                var text = v_text(n.obj), b = { object: n.obj, height: 6000, mistakes: [], defs: [], took: 4, waits: false,
+                                                 limit: Number((n.kind || "typst:3").substring(6)) }
+                if (n.obj === slow) { if (!stuck) slow = ""; b.waits = true; b.took = 1200; b.doing = doing; return b }
+                if (laying) b.waits = true
+                if (text.indexOf("let") >= 0) {
+                    var on = a.open.length > 0
+                    b.defs = [{ path: "xs", depth: 0, name: "xs", value: on ? "" : "(0, 1, \u2026)", count: 100, open: on }]
+                    if (text.indexOf("fns") >= 0)
+                        ["_f0", "f1", "f2", "f3", "f4", "f5"].forEach(function(n) { b.defs.push({ path: n, depth: 0, name: n + "(a, b)", value: "", count: 0, open: false }) })
+                    for (var i = 0; on && i < 30; i++) b.defs.push({ path: "xs/" + i, depth: 1, name: "" + i, value: "" + i, count: 0, open: false })
+                }
+                if (broken || text.indexOf("bad") >= 0) b.mistakes = [{ start: 2, end: 3, what: "unknown variable: bad", hints: [] }]
+                else if (text.indexOf("let") < 0 && !(top.leafText(n.obj) === "")) b.picture = top.pictureOf(top.leafText(n.obj), a.writing && a.writing.object === n.obj ? a.writing.at : -1)
+                return b
+            }), now = {}, had = a.since > 0 && a.since === said ? lastSaid : {}
+            all.forEach(function(b) { now[b.object] = JSON.stringify(b) })
+            if (!a.card) { said++; lastSaid = now }
+            return { result: { page: a.card || currentPage, formatting: [], said: said, laying: laying ? 800 : undefined,
+                               blocks: all.filter(function(b) { return now[b.object] !== had[b.object] }),
+                               gone: Object.keys(had).filter(function(o) { return !now[o] }) } }
+        }
+        function v_text(obj) { return top.textOf(obj) }
         property string statusMessage: "Online"
         property bool offline: false
         property bool readOnly: false
@@ -95,6 +157,7 @@ Item {
         for (var i = 0; i < it.children.length; i++) { var r = findBy(it.children[i], pred); if (r) return r }
         return null
     }
+    function textOf(obj) { var l = view.item.leafOf(obj); return l ? l.plainText() : "" }
     function editorOf(l) { return findBy(l, function(it) { return it.textFormat !== undefined && typeof it.getText === "function" }) }
     function handleOf(l) { return findBy(l, function(it) { return it.text === "⠿" }) }
 
@@ -289,10 +352,28 @@ Item {
             verify(landing.spaceValid)
             compare(landing.spaceText, "book-club")
             top.calls = []
-            landing.join(landing.spaceText, landing.invite[2])
+            landing.go()
             tryVerify(function() { return top.calls.indexOf('join_space {"space":"book-club","channel":"' + channel + '"}') >= 0 })
             field.text = "nool:book-club#12"
             verify(!landing.spaceValid)
+            // A private space's has its secret, and a name alone says who it is for.
+            var secret = "5e".repeat(32), said = function(c) { return function() { return top.calls.indexOf("join_space " + c) >= 0 } }
+            field.text = "nool:lab~" + secret; landing.go()
+            tryVerify(said('{"space":"lab","secret":"' + secret + '"}'))
+            field.text = "nool:lab~" + secret + "#" + channel; landing.go()
+            tryVerify(said('{"space":"lab","secret":"' + secret + '","channel":"' + channel + '"}'))
+            field.text = "nool:lab~" + secret.slice(1); verify(!landing.spaceValid)
+            field.text = "nool:lab"; verify(!landing.spaceValid, "a link cut short is no name")
+            field.text = "lab~1234"; verify(!landing.spaceValid)
+            field.text = "lab"; landing.go()
+            tryVerify(said('{"space":"lab"}'))
+            var priv = top.findBy(landing, function(it) { return it.objectName === "space private" })
+            top.findBy(priv, function(it) { return it.clicked !== undefined }).clicked(null)
+            field.text = "lab"; compare(landing.making, true); landing.go()
+            tryVerify(said('{"space":"lab","private":true}'))
+            compare(view.item.spaceName("lab~0123456789abcdef"), "lab")
+            compare(view.item.spaceName("lab~0123456789abcdef", ["lab~0123456789abcdef", "lab"]), "lab")
+            compare(view.item.spaceName("lab~0123456789abcdef", ["lab~0123456789abcdef", "lab~fedc456789abcdef"]), "lab 0123")
             field.text = ""
             top.calls = []
         }
@@ -526,6 +607,7 @@ Item {
             if (data.caret === "title") backend.focusTitle({})
             else if (data.caret !== "none") v().focusBlockAt(top.oid(at), 2)
             wait(60)
+            tryVerify(function() { return !!Maps.m.leafRegistry[top.oid("60")] })
             var l42 = Maps.m.leafRegistry[top.oid("42")], l45 = Maps.m.leafRegistry[top.oid("45")]
             scroll.contentY = l42.mapToItem(scroll.contentItem, 0, 0).y - 250
             wait(30)
@@ -651,11 +733,11 @@ Item {
             fewer.splice(5, 0, top.leaf("77", "new"))
             backend.nodes = fewer
             tryVerify(function() { return !v().unbuilt }, 5000)
-            var y = -1
-            for (i = 0; i < fewer.length; i++) {
-                var at = Maps.m.leafRegistry[fewer[i].obj].mapToItem(v(), 0, 0).y
-                verify(at > y, "block " + i + " in its place"); y = at
-            }
+            // Laid out by the next frame.
+            tryVerify(function() {
+                var y = -1
+                return fewer.every(function(n) { var was = y; return (y = Maps.m.leafRegistry[n.obj].mapToItem(v(), 0, 0).y) > was })
+            }, 2000, "each block in its place")
             tryVerify(function() { return !Maps.m.leafRegistry[many[0].obj] })
             reset([top.leaf("1", "alpha")])
         }
@@ -701,6 +783,336 @@ Item {
             var t4 = Date.now()
             for (var k = 0; k < 20; k++) backend.blockUpdated({ object: top.oid("100"), text: "k" + k, spans: [{ text: "k" + k, marks: [] }], embeds: [], forced: false })
             console.log("20 block_updated echoes with", n, "blocks:", Date.now() - t4, "ms")
+        }
+
+        function test_typst_is_written_on_its_page() {
+            backend.pageKind = "typst"
+            reset([top.leaf("a1", "Some *bold* words"), top.leaf("a2", "#let hidden = 1"), top.leaf("a3", "x $y^2$ z")])
+            var l = function(o) { return v().leafOf(top.oid(o)) }
+            tryVerify(function() { return l("a1").face && l("a3").face && l("a2").made && l("a2").hidden })
+            var face = top.findBy(l("a1"), function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            var caret = top.findBy(l("a1"), function(it) { return it.objectName === "faceCaret" })
+            var is = function(o, text, at) { compare(l(o).plainText(), text); if (at !== undefined) compare(l(o).caretPos(), at) }
+            // A click puts the caret between the letters, and shows no code.
+            v().docScroll.contentItem.contentY = 0
+            mouseClick(face, 6 * 8 * 4 / 3 + 6 + 6, 8)
+            tryVerify(function() { return caret.visible })
+            verify(l("a1").inPlace && l("a1").faceOnly)
+            is("a1", "Some *bold* words")
+            var b = l("a1").caretPos()
+            verify(b >= 9 && b <= 10, b)
+            // Typed in the bold, it is bold; the star is stepped over.
+            v().focusBlockAt(top.oid("a1"), 10)
+            keyClick("e"); keyClick("r")
+            is("a1", "Some *bolder* words", 12)
+            tryVerify(function() { return l("a1").face.text === "Some *bolder* words" })
+            keyClick(Qt.Key_Right)
+            is("a1", "Some *bolder* words", 14)
+            keyClick(Qt.Key_Left); keyClick(Qt.Key_Backspace)
+            is("a1", "Some *bolde* words")
+            tryVerify(function() { return l("a1").face.text === "Some *bolde* words" })
+            // Chosen across the end of the bold and taken out, the rest stays bold.
+            l("a1").pick(8, 14)
+            verify(!caret.visible)
+            keyClick(Qt.Key_Backspace)
+            is("a1", "Some *bo*ords".replace("*bo*o", "#strong[bo]o"))
+            // Bold on and off.
+            l("a1").setContent({ text: "one two three", spans: [{ text: "one two three", marks: [] }], embeds: [] })
+            v().typst.ask()
+            tryVerify(function() { return l("a1").face.text === "one two three" })
+            l("a1").pick(4, 7)
+            keyClick(Qt.Key_B, Qt.ControlModifier)
+            is("a1", "one *two* three")
+            compare([l("a1").selectionAnchor(), l("a1").caretPos()], [5, 8])
+            keyClick(Qt.Key_B, Qt.ControlModifier)
+            is("a1", "one two three")
+            // Past the definition, which is out of the document, and back.
+            v().focusBlockAt(top.oid("a1"), 1e9)
+            keyClick(Qt.Key_Right)
+            verify(l("a3").editorFocused && l("a2").hidden)
+            keyClick(Qt.Key_Right); keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            is("a3", "x $y^2$ z", 3)
+            // Its source is there as long as the caret is in it.
+            tryVerify(function() { return l("a3").face.things.length === 0 })
+            keyClick(Qt.Key_Left); keyClick(Qt.Key_Left)
+            tryVerify(function() { return l("a3").face.things.length === 1 })
+            // A click on it is to write at its end.
+            var f3 = top.findBy(l("a3"), function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            mouseClick(f3, (12 + 10) * 4 / 3 + 6, 8)
+            verify(l("a3").faceOnly && !l("a3").opened)
+            compare([l("a3").selectionAnchor(), l("a3").caretPos()], [6, 6])
+            tryVerify(function() { return l("a3").face.things.length === 0 })
+            keyClick("+"); keyClick("z")
+            is("a3", "x $y^2+z$ z", 8)
+            keyClick(Qt.Key_Backspace); keyClick(Qt.Key_Backspace)
+            is("a3", "x $y^2$ z", 6)
+            keyClick(Qt.Key_Escape)
+            is("a3", "x $y^2$ z", 7)
+            tryVerify(function() { return l("a3").face.things.length === 1 })
+            verify(l("a3").faceOnly && l("a3").editorFocused)
+            // From behind, Backspace goes into it, and takes only what is there.
+            keyClick(Qt.Key_Backspace)
+            is("a3", "x $y^2$ z", 6)
+            keyClick(Qt.Key_Backspace); keyClick(Qt.Key_Backspace); keyClick(Qt.Key_Backspace)
+            is("a3", "x $$ z", 3)
+            keyClick("$"); keyClick("a"); keyClick("$")
+            is("a3", "x $ a $ z", 7)
+            l("a3").setContent({ text: "x $y^2$ z", spans: [{ text: "x $y^2$ z", marks: [] }], embeds: [] })
+            v().typst.ask()
+            tryVerify(function() { return l("a3").face.text === "x $y^2$ z" })
+            // Enter in the middle parts the block, without code showing up.
+            v().focusBlockAt(top.oid("a1"), 4)
+            keyClick(Qt.Key_Return)
+            is("a1", "one ")
+            var two = v().flatLeaves[1].obj
+            compare(v().leafOf(two).plainText(), "two three")
+            verify(v().leafOf(two).faceOnly && !v().leafOf(two).hidden && v().leafOf(two).editorFocused)
+            keyClick(Qt.Key_Backspace)
+            is("a1", "one two three", 4)
+            // Over two blocks.
+            keyClick(Qt.Key_Down, Qt.ShiftModifier)
+            verify(v().picked.active)
+            keyClick(Qt.Key_Escape)
+            // A new line with nothing on it has a caret, and a list begins and ends.
+            v().focusBlockAt(top.oid("a3"), 1e9)
+            keyClick(Qt.Key_Return)
+            var n = v().leafOf(v().flatLeaves[v().leafIndex(top.oid("a3")) + 1].obj)
+            compare(n.plainText(), "")
+            tryVerify(function() { return n.faceOnly && !n.hidden && n.height > 10 })
+            "- a".split("").forEach(function(c) { keyClick(c) })
+            keyClick(Qt.Key_Return)
+            compare(n.plainText(), "- a\n- ")
+            keyClick("b"); keyClick(Qt.Key_Tab)
+            compare(n.plainText(), "- a\n  - b")
+            // "/" writes Typst: the line a heading, or a table, with its first words to write over.
+            n.setContent({ text: "", spans: [], embeds: [] })
+            keyClick("a"); keyClick("b"); keyClick(" ")
+            "/head".split("").forEach(function(c) { keyClick(c) })
+            tryVerify(function() { return v().slashMenu.visible && v().slashMenu.filtered.length === 1 })
+            keyClick(Qt.Key_Return)
+            compare(n.plainText(), "= ab ")
+            "/table".split("").forEach(function(c) { keyClick(c) })
+            keyClick(Qt.Key_Return)
+            verify(n.plainText().indexOf("= ab \n#table(\n") === 0, n.plainText())
+            compare(n.plainText().substring(n.selectionAnchor(), n.caretPos()), "One")
+            // A link to a page is followed by a click, or by one with Cmd where it is written.
+            // (One that the hub has: it makes the picture.)
+            n = l("a3")
+            n.setContent({ text: "to ", spans: [{ text: "to ", marks: [] }], embeds: [] })
+            n.linkTo(3, top.oid("a9"), "A #1")
+            compare(n.plainText(), 'to #link("nool:' + top.oid("a9") + '")[A \\#1]')
+            v().typst.ask()
+            var fn = top.findBy(n, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            tryVerify(function() { return fn.picture && fn.linkAt(30, 8) !== "" })
+            top.calls = []
+            mouseClick(fn, 30, 8)
+            verify(!top.calls.some(function(c) { return c.indexOf("open_page") === 0 }))
+            mouseClick(fn, 30, 8, Qt.LeftButton, Qt.ControlModifier)
+            tryVerify(function() { return top.calls.some(function(c) { return c.indexOf("open_page") === 0 }) })
+            // An outline leads down the page, by what each block takes of it.
+            v().docScroll.contentItem.contentY = 0
+            v().typst.goDown(1e6)
+            verify(v().docScroll.contentItem.contentY >= 0)
+            // Pasted paragraphs are blocks, and a list is made of the lines of many.
+            n.setContent({ text: "[]", spans: [{ text: "[]", marks: [] }], embeds: [] })
+            v().focusBlockAt(n.object, 2)
+            var count = v().flatLeaves.length, i = v().leafIndex(n.object)
+            n.paste("one\n\n#let f(x) = [\n\n  a]\n\ntwo *b*\n")
+            compare(v().flatLeaves.length, count + 2)
+            var at = function(k) { return v().leafOf(v().flatLeaves[i + k].obj) }
+            compare([0, 1, 2].map(function(k) { return at(k).plainText() }), ["[]one", "#let f(x) = [\n\n  a]", "two *b*"])
+            verify(at(2).editorFocused)
+            compare(at(2).caretPos(), 7)
+            reset([top.leaf("b1", "[]one"), top.leaf("b2", "#let f = 1"), top.leaf("b3", "two *b*")])
+            at = function(k) { return l("b" + (k + 1)) }
+            tryVerify(function() { return at(0).face && at(1).made && at(2).face })
+            v().picked.set({ obj: at(0).object, pos: 0 }, { obj: at(2).object, pos: 7 })
+            v().picked.list("bullet")
+            compare([at(0).plainText(), at(2).plainText()], ["- []one", "- two *b*"])
+            v().picked.indent(1)
+            compare(at(2).plainText(), "  - two *b*")
+            v().picked.indent(-1)
+            v().picked.list("bullet")
+            compare([at(0).plainText(), at(2).plainText()], ["[]one", "two *b*"])
+            verify(v().picked.markdown().indexOf("[]one\n\n") === 0)
+            v().picked.clear()
+            backend.pageKind = ""
+        }
+
+        function test_a_typst_page_shows_what_its_blocks_make() {
+            backend.pageKind = "typst"
+            reset([top.leaf("c1", "= Title"), top.leaf("c2", "#let x = 1"), top.leaf("c3", "x\nbad")])
+            var l = function(s) { return Maps.m.leafRegistry[top.oid(s)] }
+            var says = function(leaf, t) { return top.findBy(leaf, function(it) { return it.text === t && it.visible }) }
+            v().typst.margin = 120
+            v().titleField.forceActiveFocus()
+            tryVerify(function() { return l("c1").made && l("c1").faceOnly })
+            verify(l("c2").hidden && l("c2").height === 0, "what makes nothing is not in the document")
+            verify(!l("c3").hidden && !l("c3").faceOnly, "what never was made shows its source")
+            verify(says(l("c3"), "line 2: unknown variable: bad"))
+            tryCompare(l("c1"), "implicitHeight", 80)  // 60 points, and nothing else
+            // What a block defines is in its margin, and opens there. The document stays as it is.
+            var xs = function() { return top.findBy(l("c2"), function(it) { return it.def !== undefined && it.def.path === "xs" }) }
+            tryVerify(function() { return xs() && xs().parent.visible })
+            verify(xs().mapToItem(l("c2"), xs().width, 0).x <= -20, "clear of the handle")
+            mouseClick(xs(), 6, 8)
+            tryVerify(function() { return l("c2").made.defs.length === 31 && l("c2").defs.height > 500 })
+            compare(l("c2").height, 0)
+            tryVerify(function() { return v().docScroll.contentItem.contentHeight > v().typst.reach })
+            // Every line starts at the one edge, a step in for each thing it is in.
+            var starts = function(path) {
+                var row = top.findBy(l("c2"), function(it) { return it.def !== undefined && it.def.path === path })
+                return top.findBy(row, function(it) { return it.text === row.def.name }).mapToItem(l("c2"), 0, 0).x
+            }
+            tryVerify(function() { return starts("xs") === -148 + 12 && starts("xs/3") === starts("xs") + 12 })
+            mouseClick(xs(), 6, 8)
+            tryVerify(function() { return l("c2").made.defs.length === 1 && l("c2").defs.height < 40 })
+            // A press on its name goes to it in the source, which is there while it is written in.
+            mouseClick(xs(), 20, 8)
+            tryVerify(function() { return l("c2").editorFocused && !l("c2").hidden && l("c2").height > 40 })
+            // How long it may run is beside it, and written there.
+            var limit = top.findBy(l("c2"), function(it) { return it.objectName === "limit" })
+            compare(limit.text, "3")
+            top.calls = []
+            mouseClick(limit)
+            tryVerify(function() { return limit.activeFocus })
+            keyClick(Qt.Key_1); keyClick(Qt.Key_0); keyClick(Qt.Key_Return)
+            var kind = top.calls.filter(function(c) { return c.indexOf("set_block_kind") === 0 })
+            verify(kind.length === 1 && kind[0].indexOf("typst:10") > 0, kind)
+            // While one runs the page is as it was, and is asked for until it is done.
+            var face = l("c1").made.picture.name, told = 0
+            var watch = function() { if (l("c1").made.running && l("c1").made.took === 1.2 && l("c1").made.picture.name === face) told++ }
+            v().typst.madeChanged.connect(watch)
+            backend.slow = top.oid("c1")
+            v().typst.ask()
+            tryVerify(function() { return told === 1 && !l("c1").made.waits })
+            v().typst.madeChanged.disconnect(watch)
+            // Broken by another block it keeps what it made, faded.
+            backend.broken = true
+            backend.blockUpdated({ object: top.oid("c2"), text: "#let x =", spans: [], embeds: [], seq: 0, rev: 1 })
+            tryVerify(function() { return l("c1").made.old })
+            verify(l("c1").faceOnly && l("c1").made.mistakes.length === 1)
+            backend.broken = false
+            backend.blockUpdated({ object: top.oid("c2"), text: "#let x = 1", spans: [], embeds: [], seq: 0, rev: 2 })
+            tryVerify(function() { return !l("c1").made.old })
+            // The source, with what it makes under it, for as long as it is written.
+            top.editorOf(l("c1")).forceActiveFocus()
+            verify(l("c1").faceOnly)
+            l("c1").open()
+            tryVerify(function() { return !l("c1").faceOnly && l("c1").implicitHeight > 110 })
+            // Hidden until it is written in, and the page stays put under the block that is gone to.
+            var defs = "#let xs = (\n" + new Array(40).join("  1,\n") + ")"
+            var many = [top.leaf("d1", defs)]
+            for (var i = 0; i < 30; i++) many.push(top.leaf("e" + i, "= Part " + i))
+            reset(many)
+            v().titleField.forceActiveFocus()
+            tryVerify(function() { return l("d1").hidden && l("e29").made && l("d1").height === 0 })
+            var f = v().docScroll.contentItem
+            top.editorOf(l("d1")).forceActiveFocus()
+            tryVerify(function() { return !l("d1").hidden && l("d1").height > 400 })
+            // Its margin is part of writing it: its limit, and the space around. Beside it is not.
+            f.contentY = 0
+            var beside = v().docScroll, lim = top.findBy(l("d1"), function(it) { return it.objectName === "limit" })
+            var at = l("d1").mapToItem(beside, 0, 60), right = l("d1").mapToItem(beside, l("d1").width, 60)
+            verify(beside.width - right.x > 8 && at.x > 8)
+            mouseClick(beside, at.x - 6, at.y)
+            verify(l("d1").editorFocused)
+            mouseClick(lim)
+            tryVerify(function() { return lim.activeFocus && !l("d1").hidden })
+            keyClick(Qt.Key_Escape)
+            tryVerify(function() { return l("d1").editorFocused && !l("d1").hidden })
+            mouseClick(beside, right.x + 6, right.y)
+            tryVerify(function() { return l("d1").hidden && v().caretBlock() === null })
+            l("d1").goTo("xs")
+            // From one block to another the caret goes along.
+            tryVerify(function() { return l("d1").editorFocused })
+            f.contentY = l("e0").mapToItem(f.contentItem, 0, 0).y - 300
+            mouseClick(l("e0"), 60, 14)
+            tryVerify(function() { return l("e0").editorFocused && l("d1").hidden })
+            f.contentY = 0
+            l("d1").goTo("xs")
+            tryVerify(function() { return !l("d1").hidden && l("d1").height > 400 })
+            wait(50)
+            f.contentY = 1000
+            wait(50)
+            var y = l("e8").mapToItem(v(), 0, 0).y
+            top.editorOf(l("e8")).forceActiveFocus()
+            tryVerify(function() { return l("d1").hidden && l("d1").height === 0 })
+            wait(50)
+            fuzzyCompare(l("e8").mapToItem(v(), 0, 0).y, y, 2)
+            // Definitions in a row: each beside its place, below those before it.
+            reset([top.leaf("m0", "= Title"), top.leaf("m1", "#let xs = 1"), top.leaf("m2", "#let many = 1 // fns"), top.leaf("m3", "= End")])
+            v().titleField.forceActiveFocus()
+            tryVerify(function() { return l("m1").hidden && l("m2").hidden && l("m3").faceOnly && l("m2").slide > 0 })
+            var y1 = l("m1").defs.mapToItem(v(), 0, 0).y, y2 = l("m2").defs.mapToItem(v(), 0, 0).y
+            fuzzyCompare(y2 - y1, l("m1").defs.height + 7, 0.5)
+            compare(l("m3").mapToItem(v(), 0, 0).y - l("m0").mapToItem(v(), 0, 0).y, 80)
+            // Functions have their parameters, and of many there are the first, helpers last.
+            verify(says(l("m2"), "f1(a, b)") && says(l("m2"), "f3(a, b)") && !says(l("m2"), "_f0(a, b)") && !says(l("m2"), "f4(a, b)"))
+            mouseClick(says(l("m2"), "3 more"))
+            tryVerify(function() { return says(l("m2"), "_f0(a, b)") && says(l("m2"), "f5(a, b)") && !says(l("m2"), "3 more") })
+            // The caret goes behind the value.
+            l("m2").goTo("many")
+            compare(l("m2").caretPos(), "#let many = 1".length)
+            v().leaveWriting()
+            tryVerify(function() { return l("m2").hidden })
+            // With all the code everything is source, what it makes under it.
+            v().typst.toggleCode()
+            tryVerify(function() { return !l("m1").hidden && !l("m0").faceOnly && l("m0").height > 110 })
+            verify(v().pagesWithCode.indexOf(v().currentPage) >= 0)
+            v().typst.toggleCode()
+            tryVerify(function() { return l("m1").hidden && l("m0").faceOnly && v().pagesWithCode === "" })
+            // A mistake is told once, in the margin of the first block that has it.
+            backend.broken = true
+            v().typst.ask()
+            tryVerify(function() { return l("m1").made.old && says(l("m0"), "line 1: unknown variable: bad") })
+            verify(l("m1").hidden && l("m1").defs.mistake === "" && l("m3").faceOnly)
+            backend.broken = false
+            v().typst.ask()
+            tryVerify(function() { return !l("m1").made.old && l("m0").defs.mistake === "" })
+            // What is being computed is told at its line, while that can be seen.
+            var working = named("working")
+            backend.slow = top.oid("m2"); backend.stuck = true
+            v().typst.ask()
+            tryVerify(function() { return l("m2").made.running && l("m2").defs.doing === 0 && says(l("m2"), "1.2 of ") })
+            wait(400)
+            verify(!working.visible)
+            backend.doing = "y, z"
+            tryVerify(function() { return l("m2").defs.doing === -1 && says(l("m2"), "y, z  1.2 of ") })
+            v().typst.margin = 60
+            tryVerify(function() { return working.visible && says(working, "y, z  1.2 of 3 s") })
+            v().typst.margin = 120
+            tryVerify(function() { return !working.visible })
+            backend.slow = ""; backend.stuck = false; backend.laying = true
+            tryVerify(function() { return working.visible && says(working, "laying out the page  0.8 s") })
+            backend.laying = false
+            tryVerify(function() { return !working.visible && v().typst.status === "" })
+            // No room for a margin: one thread for both, which opens both, until they are left.
+            v().typst.margin = 60
+            tryVerify(function() { return l("m2").height === 0 && l("m3").mapToItem(l("m1"), 0, 0).y === 24 })
+            verify(l("m1").strand.indexOf("xs") === 0 && l("m1").strand.indexOf("f5(a, b)") > 0, l("m1").strand)
+            mouseClick(l("m1"), 20, 12)
+            tryVerify(function() { return l("m1").editorFocused && l("m1").height > 30 && l("m2").height > 30 })
+            top.editorOf(l("m2")).forceActiveFocus()
+            wait(50)
+            verify(!l("m1").hidden && !l("m2").hidden)
+            top.editorOf(l("m3")).forceActiveFocus()
+            tryVerify(function() { return l("m1").hidden && l("m2").hidden })
+            reset([top.leaf("c1", "= Title")])
+            top.editorOf(l("c1")).forceActiveFocus()
+            l("c1").open()
+            // Return is a line; one more on the empty last line is a block.
+            var ed = top.editorOf(l("c1"))
+            ed.cursorPosition = ed.length
+            top.calls = []
+            keyClick(Qt.Key_Return)
+            compare(l("c1").plainText(), "= Title\n")
+            compare(top.calls.filter(function(c) { return c.indexOf("split_block") === 0 }).length, 0)
+            keyClick(Qt.Key_Return)
+            compare(l("c1").plainText(), "= Title")
+            tryVerify(function() { return top.calls.filter(function(c) { return c.indexOf("split_block") === 0 }).length === 1 })
+            backend.pageKind = ""
         }
 
         // A long code panel renders line by line: a keystroke's echo and a peer's
@@ -830,11 +1242,6 @@ Item {
             compare(Emacs.blankLine("a\nb\n\nc", 0, 1), 4); compare(Emacs.blankLine("a\n\nb\nc", 6, -1), 2)
             compare(after("  }", Emacs.closer("    ", 4, "}", "rust")), "}")
             compare(Emacs.closer("  a", 3, "}", "rust"), null)
-            compare(Emacs.find(["abc", "xAb"], "ab", { i: 0, pos: 1 }, 1), { i: 1, pos: 1 })
-            compare(Emacs.find(["abc", "xAb"], "ab", { i: 1, pos: 2 }, 1), { i: 0, pos: 0 })
-            compare(Emacs.find(["abc", "xAb"], "ab", { i: 0, pos: -1 }, -1), { i: 1, pos: 1 })
-            compare(Emacs.find(["abc", "xAb"], "Ab", { i: 0, pos: 0 }, 1), { i: 1, pos: 1 })
-            compare(Emacs.find(["abc"], "q", { i: 0, pos: 0 }, 1), null)
         }
 
         function test_4_surrogates() {

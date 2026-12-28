@@ -1,0 +1,726 @@
+.pragma library
+.import "KbText.js" as KbText
+.import "Emacs.js" as Emacs
+
+// Typst's markup while its page is written on. An edit reads the text into letters that know
+// whether they are bold or italic, changes those, and writes the marks anew, so that they always
+// match. Positions are UTF-16 offsets into a block's text; an edit is {pos, removed, inserted,
+// caret}.
+
+// Between two of these a star or an underscore is only that.
+function isWord(c) { return !!c && /[A-Za-z0-9\u00AA-\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02C1\u0370-\u1FFF]/.test(c) }
+
+// ── reading ──
+// The tokens of `t`: { raw, from, to, b, i, kind }. Kinds: "c" a letter; "code" a formula, a value,
+// raw text; "line" a statement, with nothing after it; "[" and "]" around a content that a call has, "][" between two; "mark" what makes a line
+// a heading or an item; "end" what bold does not go over. `b`, `i`: bold and italic, as its
+// content has it. "at" is empty and stands at `p`.
+var PLAIN = " abcdefgijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:!?'\"()-+=%&"
+function read(t, p) {
+    var out = [], i = 0, b = false, it = false, levels = [], line = true, head = false
+    function put(kind, n) {
+        out.push({ kind: kind, raw: t.substr(i, n), from: i, to: i + n, b: b, i: it })
+        i += n
+    }
+    // `f(..)`, `"..."`, `{..}`: to the end of it.
+    function code(k) {
+        var shut = [], pair = { "(": ")", "[": "]", "{": "}" }
+        while (k < t.length) {
+            var c = t[k]
+            if (c === "\"") { k++; while (k < t.length && t[k] !== "\"") k += t[k] === "\\" ? 2 : 1 }
+            else if (c === "/" && t[k + 1] === "/") while (k + 1 < t.length && t[k + 1] !== "\n") k++
+            else if (pair[c]) shut.push(pair[c])
+            else if (c === shut[shut.length - 1]) { shut.pop(); if (shut.length === 0) return k + 1 }
+            k++
+        }
+        return t.length
+    }
+    function here() { if (p !== undefined && !here.done && i >= p) { here.done = true; out.push({ kind: "at", raw: "", from: i, to: i, b: b, i: it }) } }
+    while (i < t.length) {
+        here()
+        var c = t[i], n = t[i + 1], m
+        // Most of a text is letters, and an expression looks for its start in all it is given.
+        if (!line && PLAIN.indexOf(c) >= 0) { put("c", 1); continue }
+        var rest = t.substr(i, 200)
+        if (line) {
+            line = false
+            m = /^[ \t]*(=+[ \t]+|[-+][ \t]+|\d{1,3}\.[ \t]+|\/[ \t]+)/.exec(rest)
+            if (m) { head = m[1][0] === "="; b = it = false; put("mark", m[0].length); continue }
+        }
+        if (c === "\n") {
+            m = /^\n([ \t]*\n)+/.exec(rest)
+            var ends = head || !!m || /^\n[ \t]*(=+[ \t]|[-+][ \t]|\d{1,3}\.[ \t]|\/[ \t])/.test(rest)
+            if (ends) b = it = false
+            put(ends ? "end" : "c", m ? m[0].length : 1)
+            line = true
+            head = false
+        } else if (c === "\\") put("c", Math.min(2, t.length - i))
+        else if (c === "/" && n === "/" && t[i - 1] !== ":") put("code", (t.indexOf("\n", i) + 1 || t.length + 1) - 1 - i)
+        else if (c === "`") {
+            m = /^`+/.exec(rest)[0]
+            var e = m.length === 2 ? i : t.indexOf(m, i + m.length)
+            // One that does not end is but a letter, for now.
+            if (e < 0) put("c", 1)
+            else put("code", m.length === 2 ? 2 : e + m.length - i)
+        } else if (c === "$") {
+            var k = i + 1
+            while (k < t.length && t[k] !== "$") k += t[k] === "\\" ? 2 : 1
+            if (k >= t.length) put("c", 1)
+            else put("code", k + 1 - i)
+        } else if (c === "#") {
+            m = /^#(strong|emph)\[/.exec(rest)
+            if (m) {
+                levels.push({ b: b, i: it, style: true })
+                if (m[1] === "strong") b = true; else it = true
+                i += m[0].length
+                continue
+            }
+            m = /^#[A-Za-z_][\w-]*(\.[A-Za-z][\w-]*)*/.exec(rest)
+            var to = i + (m ? m[0].length : 1)
+            if (/^#(let|set|show|import|include|if|for|while|context|return)$/.test(m ? m[0] : "")) {
+                // A statement: its line, or as far as what it opens goes.
+                while (to < t.length && t[to] !== "\n") to = "([{\"".indexOf(t[to]) >= 0 ? (t[to] === "\"" ? to + 1 : code(to)) : to + 1
+                put("line", to - i)
+            } else {
+                while (to < t.length && "({".indexOf(t[to]) >= 0) to = code(to)
+                if (t[to] === "[" && m) { put("[", to + 1 - i); levels.push({ b: b, i: it }); b = it = false }
+                else put("code", to - i + (t[to] === ";" ? 1 : 0))
+            }
+        } else if (c === "[") { put("[", 1); levels.push({ b: b, i: it }); b = it = false }
+        else if (c === "]" && levels.length > 0) {
+            var l = levels.pop()
+            b = l.b
+            it = l.i
+            if (l.style) { i++; if (t[i] === ";") i++; continue }
+            if (n === "[" ) { put("][", 2); levels.push(l); b = it = false }
+            else put("]", n === ";" ? 2 : 1)
+        } else if ((c === "*" || c === "_") && !(isWord(t[i - 1]) && isWord(n))) {
+            if (c === "*") b = !b; else it = !it
+            i++
+        } else if ((m = /^https?:\/\/[^\s\]]*/.exec(rest)) || (m = /^@[\w-]+(\[[^\]]*\])?/.exec(rest)) || (m = /^<[A-Za-z][\w:.-]*>/.exec(rest))) put("code", m[0].length)
+        else put("c", c >= "\uD800" && c <= "\uDBFF" ? 2 : 1)
+    }
+    if (p !== undefined && !here.done) { i = Math.max(i, p); here() }
+    return out
+}
+
+// The tokens of a text that was just read, only to look at: a key asks for them more than once.
+var known = []
+function seen(t) {
+    for (var i = 0; i < known.length; i++) if (known[i].text === t) return known[i].tokens
+    known = [{ text: t, tokens: read(t) }].concat(known.slice(0, 3))
+    return known[0].tokens
+}
+
+// The text as it is on the page, without the markup: { text, at }, with where each of its letters is
+// in `t`, and the end. What code comes to is not known here, only that it is something (\uFFFC).
+// `prose`: without the formulas and raw text.
+function said(t, prose) {
+    var text = "", at = []
+    function put(c, p) { text += c; at.push(p) }
+    function all(raw, p) { for (var i = 0; i < raw.length; i++) put(raw[i] === "\n" ? " " : raw[i], p + i) }
+    seen(t).forEach(function(k) {
+        var r = k.raw
+        if (k.kind === "c") {
+            if (r[0] === "\\" && /\s/.test(r[1] || " ")) put("\n", k.from)
+            else if (r[0] === "\\") put(r[1], k.from + 1)
+            else all(r, k.from)
+        } else if (k.kind === "end" || k.kind === "][") put("\n", k.from)
+        else if (k.kind !== "code" || /^(\/\/|<)/.test(r)) return
+        else if (/^http/.test(r)) all(r, k.from)
+        else if (r[0] === "$" || r[0] === "`") {
+            var m = /^(`+|\$)([^]*?)\1$/.exec(r)
+            if (prose || !m) put("\uFFFC", k.from)
+            else all(m[2], k.from + m[1].length)
+        } else {
+            var into = cells(r)
+            if (into.length === 0) put("\uFFFC", k.from)
+            into.forEach(function(c) {
+                var s = said(r.substring(c.from, c.to), prose)
+                for (var i = 0; i < s.text.length; i++) put(s.text[i], k.from + c.from + s.at[i])
+                put("\n", k.from + c.to)
+            })
+        }
+    })
+    at.push(t.length)
+    return { text: text, at: at }
+}
+// Which of the letters of `s` (as `said` has it) is the first from `p` on.
+function letter(s, p) { var i = 0; while (i < s.text.length && s.at[i] < p) i++; return i }
+// The end of the word after `p` as the page has it, or the start of the one before; -1 for none.
+function word(t, p, dir) {
+    var s = said(t), i = letter(s, p), q = dir > 0 ? Emacs.wordRight(s.text, i) : Emacs.wordLeft(s.text, i)
+    if (q === i || dir > 0 && !Emacs.isWordAt(s.text, q - 1) || dir < 0 && !Emacs.isWordAt(s.text, q)) return -1
+    return dir > 0 ? s.at[q - 1] + 1 : s.at[q]
+}
+// The word after `p` in capitals and the like, as Emacs.recase, and nothing else.
+function recase(t, p, how) {
+    var s = said(t, true), i = letter(s, p), e = Emacs.recase(s.text, i, how)
+    if (!e || e.inserted.length !== e.removed) return null
+    var out = t.split("")
+    for (var n = 0; n < e.removed; n++) if (s.text[i + n] !== "\uFFFC" && s.text[i + n] !== "\n") out[s.at[i + n]] = e.inserted[n]
+    var to = s.at[i + e.removed - 1] + 1
+    return { pos: p, removed: to - p, inserted: out.slice(p, to).join(""), caret: to }
+}
+// The letters around `p` changed over, if both are letters of the page.
+function transpose(t, p) {
+    var e = Emacs.transpose(t, p), at = said(t, true).at
+    return e && at.indexOf(e.pos) >= 0 && at.indexOf(e.pos + e.removed - 1) >= 0 ? e : null
+}
+
+// ── writing ──
+// Stands for the caret while the text is put together.
+var HERE = "\uE000"
+// And these for a star and an underscore that are no marks.
+var STAR = "\uE001", BAR = "\uE002"
+function first(s) { return s[0] === HERE ? s[1] : s[0] }
+function last(s) { return s[s.length - 1] === HERE ? s[s.length - 2] : s[s.length - 1] }
+
+// `tokens` as text, and where "at" ends in it: { text, caret }.
+function write(tokens) {
+    // Bold does not begin or end with a space.
+    ["b", "i"].forEach(function(s) {
+        function trim(k, before) { if (k[s] && k.kind === "c" && /^\s+$/.test(k.raw) && !(before && before[s])) k[s] = false }
+        for (var i = 0; i < tokens.length; i++) trim(tokens[i], tokens[i - 1])
+        for (var j = tokens.length - 1; j >= 0; j--) trim(tokens[j], tokens[j + 1])
+    })
+    // Up to where the content that `i` begins ends, or the next one starts.
+    function shut(i, to) {
+        for (var n = i + 1, deep = 0; n < to; n++) {
+            var k = tokens[n].kind
+            if (k === "[") deep++
+            else if (k === "]" && deep-- === 0 || k === "][" && deep === 0) return n
+        }
+        return to
+    }
+    function run(i, to, s) {
+        var n = i
+        while (n < to && tokens[n][s]) n = tokens[n].kind === "[" || tokens[n].kind === "][" ? shut(n, to) : n + 1
+        return n
+    }
+    // From `i` to `to`, in what is bold or slanted already; `prev` is the letter before.
+    function some(i, to, bold, slant, prev) {
+        var out = ""
+        while (i < to) {
+            var k = tokens[i], before = out === "" ? prev : last(out) || prev
+            var b = k.b && !bold ? run(i, to, "b") : i, it = k.i && !slant ? run(i, to, "i") : i, end = Math.max(b, it)
+            if (end > i) {
+                var strong = b >= it, mark = strong ? "*" : "_", next = ""
+                var body = some(i, end, bold || strong, slant || !strong, mark)
+                for (var n = end; n < tokens.length && next === ""; n++) next = tokens[n].raw
+                if (body === "" || body === HERE) out += body
+                else if (isWord(before) && isWord(first(body)) || isWord(last(body)) && isWord(next[0]) || before === mark || next[0] === mark
+                         // The end of an address would take the mark with it.
+                         || /^https?:/.test(tokens[end - 1].raw))
+                    out += (strong ? "#strong[" : "#emph[") + body + (/^[(\[.;]/.test(next) ? "];" : "]")
+                else out += mark + body + mark
+                i = end
+            } else if (k.kind === "[" || k.kind === "][") {
+                end = shut(i, to)
+                out += k.raw + some(i + 1, end, false, false, "[")
+                i = end
+            } else {
+                out += k.kind !== "c" ? k.raw : k.raw === "*" ? STAR : k.raw === "_" ? BAR : k.raw
+                if (k.kind === "at") out += HERE
+                i++
+            }
+        }
+        return out
+    }
+    // Text does not run on from code.
+    tokens.forEach(function(k, n) {
+        for (var j = n + 1, next = ""; j < tokens.length && next === ""; j++) next = tokens[j].raw
+        // An underscore would be part of its name.
+        if (k.kind === "code" && k.i && /^#.*\w$/.test(k.raw) && !(tokens[n + 1] && tokens[n + 1].i)) k.raw += ";"
+        if (k.kind === "line" && next !== "" && next[0] !== "\n") k.raw += "\n"
+        else if ((k.kind === "code" && k.raw[0] === "#" || k.kind === "]") && !/;$/.test(k.raw) && /^([\w(\[{\u00C0-\u024F]|\.[A-Za-z])/.test(next)
+                 && !(k.kind === "]" && /^[\w\u00C0]/.test(next))) k.raw += ";"
+    })
+    var text = some(0, tokens.length, false, false, "")
+    // One that was inside a word may be at its edge now.
+    text = text.replace(/[\uE001\uE002]/g, function(c, i) {
+        var to = c === STAR ? "*" : "_", next = text[i + 1] === HERE ? text[i + 2] : text[i + 1]
+        return (isWord(text[i - 1] === HERE ? text[i - 2] : text[i - 1]) && isWord(next) ? "" : "\\") + to
+    })
+    return { text: text.replace(HERE, ""), caret: text.indexOf(HERE) }
+}
+
+// From `t` to `w` (as `write` has it), as an edit.
+function edit(t, w) {
+    var d = KbText.diff(t, w.text)
+    return { pos: d.pos, removed: d.removed, inserted: d.inserted, caret: w.caret }
+}
+
+// ── edits ──
+// Takes [a, b) out of the tokens, but not one end of a content without the other.
+// The contents that `#table(..)` and the like are given: `[..]`, not those within another.
+function cells(raw) {
+    var out = [], deep = 0
+    for (var i = 0; i < raw.length; i++) {
+        var c = raw[i]
+        if (c === "\\") i++
+        else if (c === "\"" && deep === 0) { i++; while (i < raw.length && raw[i] !== "\"") i += raw[i] === "\\" ? 2 : 1 }
+        else if (c === "[" && deep++ === 0) out.push({ from: i + 1, to: raw.length })
+        else if (c === "]" && deep > 0 && --deep === 0) out[out.length - 1].to = i
+    }
+    return out
+}
+function callAt(t, a, b) {
+    return seen(t).filter(function(k) { return (k.kind === "code" || k.kind === "line") && k.raw[0] === "#" && k.from < a && b < k.to })[0]
+}
+// The formula that `a` to `b` is in, between its dollars: { from, to }, or null.
+function formulaAt(t, a, b) {
+    if (t.indexOf("$") < 0) return null
+    if (callAt(t, a, b)) {
+        var c = cellAt(t, a, b), f = c.code ? null : formulaAt(t.substring(c.from, c.to), a - c.from, b - c.from)
+        return f && { from: c.from + f.from, to: c.from + f.to }
+    }
+    var k = seen(t).filter(function(k) { return k.kind === "code" && k.raw[0] === "$" && k.from < a && b < k.to })[0]
+    return k ? { from: k.from, to: k.to } : null
+}
+// Whether it stands on its own: Typst goes by the spaces inside.
+function isDisplay(raw) { return /^\$\s[^]*\s\$$/.test(raw) }
+// The cell that `a` to `b` is in, or, as `code`, what else the call says, or a formula.
+function cellAt(t, a, b) {
+    var k = callAt(t, a, b)
+    if (!k) return formulaAt(t, a, b) ? { code: true } : null
+    var c = cells(k.raw).filter(function(c) { return k.from + c.from <= a && b <= k.from + c.to })[0]
+    return c ? { from: k.from + c.from, to: k.from + c.to } : { code: true }
+}
+// What `f` does to it, done to all of `t`.
+function inCell(t, c, f) {
+    var e = f(t.substring(c.from, c.to))
+    if (!e) return e
+    e = Object.assign({}, e)
+    ;["pos", "caret", "from", "to", "split"].forEach(function(n) { if (e[n] !== undefined) e[n] += c.from })
+    return e
+}
+// Tab in a table: the next cell, chosen; behind the last one, a new row.
+function nextCell(t, p, by) {
+    var k = callAt(t, p, p)
+    if (!k || !/^#(table|grid|figure)\b/.test(k.raw)) return null
+    var all = cells(k.raw), n = all.findIndex(function(c) { return k.from + c.from <= p && p <= k.from + c.to })
+    if (n < 0) return null
+    var to = all[n + by]
+    if (to) {
+        // What is all bold stays so.
+        var m = /^([*_]?)[^*_]*\1$/.exec(k.raw.substring(to.from, to.to)), in_ = m ? m[1].length : 0
+        return { pos: p, removed: 0, inserted: "", caret: p, from: k.from + to.from + in_, to: k.from + to.to - in_ }
+    }
+    var wide = /columns:\s*(\d+)/.exec(k.raw)
+    if (by < 0 || !wide) return { pos: p, removed: 0, inserted: "", caret: p }
+    // A space that does not break is something to choose and to write over.
+    var row = [], end = k.from + all[n].to + 1
+    for (var i = 0; i < Number(wide[1]); i++) row.push("[~]")
+    var put = ",\n  " + row.join(", ")
+    return { pos: end, removed: 0, inserted: put, caret: end, from: end + 5, to: end + 6 }
+}
+function without(tokens, a, b) {
+    var open = [], keep = tokens.map(function(k) { return k.kind === "at" || k.to <= a || k.from >= b })
+    tokens.forEach(function(k, n) {
+        if (k.kind === "[") open.push([n])
+        else if (k.kind === "][" && open.length > 0) open[open.length - 1].push(n)
+        else if (k.kind === "]" && open.length > 0) {
+            var all = open.pop().concat([n])
+            if (all.some(function(m) { return keep[m] })) all.forEach(function(m) { keep[m] = true })
+        }
+    })
+    open.forEach(function(all) { all.forEach(function(m) { keep[m] = true }) })
+    return tokens.map(function(k, n) {
+        if (keep[n]) return k
+        // Letters of raw text, out of the middle of it.
+        var m = k.kind === "code" ? /^`+/.exec(k.raw) : null, w = m ? m[0].length : 0
+        if (m && k.raw.length > 2 * w) {
+            var raw = k.raw.substring(0, Math.max(w, a - k.from)) + k.raw.substring(Math.min(k.raw.length - w, b - k.from))
+            if (raw.length > 2 * w) return Object.assign({}, k, { raw: raw })
+        }
+        return null
+    }).filter(function(k) { return k !== null })
+}
+// `put` in the place of [a, b).
+function change(t, a, b, put) {
+    var c = cellAt(t, a, b)
+    if (c) return c.code ? { pos: a, removed: b - a, inserted: put || "", caret: a + (put || "").length } : inCell(t, c, function(s) { return change(s, a - c.from, b - c.from, put) })
+    var tokens = without(read(t, a), a, b)
+    tokens.forEach(function(k) { if (k.kind === "at") k.raw = put || "" })
+    return edit(t, write(tokens))
+}
+// Whether the letter `c` at `p` is no more than that: nothing there minds what is beside it.
+function plain(t, p, c) {
+    var before = t[p - 1], after = t[p]
+    return !("*_".indexOf(before || " ") >= 0 && t[p - 2] !== "\\" || "*_".indexOf(after || " ") >= 0) && "*_".indexOf(c) < 0
+}
+
+// ── lines ──
+function lineStart(t, p) { return p <= 0 ? 0 : t.lastIndexOf("\n", p - 1) + 1 }
+function lineEnd(t, p) { var i = t.indexOf("\n", p); return i < 0 ? t.length : i }
+// What the line at `p` starts with, that makes it a heading or an item: { from, to, mark, indent }.
+function lineMark(t, p) {
+    var s = lineStart(t, p), m = /^([ \t]*)(=+[ \t]+|[-+][ \t]+|\d{1,3}\.[ \t]+)/.exec(t.substring(s, lineEnd(t, p)))
+    return m ? { from: s + m[1].length, to: s + m[0].length, mark: m[2].trim(), indent: m[1] } : null
+}
+// Nothing to see yet: no text, or only the start of a heading or a list.
+function bare(t) { return t.trim().length < 20 && /^\s*(=+|-|\+|\d{1,3}\.)?\s*$/.test(t) }
+// Whether text put behind it would be behind what code makes. (A formula is part of the text.)
+function endsInCode(t) { var k = seen(t).slice(-1)[0]; return !!k && (k.kind === "line" || k.kind === "]" || k.kind === "code" && k.raw[0] === "#") }
+// Whether the block ends, or begins, with what is on lines of its own: a table, a picture, lines of code.
+var ALONE = /^(#(table|figure|image|line|grid|stack|align|block|outline|bibliography|quote\(block)\b|```)/
+function endsAlone(t) { var k = drawsLast(t); return !!k && ALONE.test(k) }
+function drawsLast(t) {
+    var all = seen(t).filter(function(k) { return k.kind !== "at" && !/^<.*>$/.test(k.raw) && !(k.kind === "c" && /^\s+$/.test(k.raw)) }), last = all[all.length - 1]
+    if (!last) return ""
+    if (last.kind !== "]") return last.raw
+    for (var i = all.length - 1, deep = 0; i >= 0; i--) {
+        if (all[i].kind === "]") deep++
+        else if (all[i].kind === "[" && --deep === 0) return all[i].raw
+    }
+    return ""
+}
+function beginsAlone(t) { return ALONE.test(t) }
+// The lines of code around `p`, between their fences: { from, to }, or null.
+function fencedAt(t, p) {
+    var k = seen(t).filter(function(k) { return k.kind === "code" && /^```[^\n]*\n/.test(k.raw) && k.from < p && p < k.to })[0]
+    return k ? { from: k.from + k.raw.indexOf("\n") + 1, to: k.from + Math.max(k.raw.indexOf("\n") + 1, k.raw.lastIndexOf("\n")) } : null
+}
+// Whether it works something out, for longer maybe than one would think.
+function computes(t) { return /(^|[^\\])#(?!(link|strong|emph|strike|underline|image|figure|table|grid|quote|line|footnote|text|h|v|align|outline|bibliography)\b)/.test(t) }
+// What can be set beside the page: a number, with a unit or without, a text, or true and false.
+var SETTING = '(-?\\d+(?:\\.\\d+)?)(pt|mm|cm|in|em|deg|rad|fr|%)?|true|false|"(?:[^"\\\\\\n]|\\\\.)*"'
+function setting(text) {
+    var m = new RegExp("^(?:" + SETTING + ")$").exec(text.trim())
+    return m ? { text: m[0], raw: m[1] || "", unit: m[2] || "" } : null
+}
+// Such a value, where `name` is given it: from where to where, and the number in it. The last one
+// counts, and one of the page before one in a function.
+function settingOf(t, name) {
+    var found = null, m, all = new RegExp('(^|[^\\w-])(#?)let[ \\t]+([^\\s=(){}\\[\\],;:"]+)[ \\t]*=[ \\t]*(' + SETTING + ')[ \\t]*(?=$|[;\\n}]|//)', "g")
+    while ((m = all.exec(t))) {
+        if (m[3] !== name || t.substring(t.lastIndexOf("\n", m.index) + 1, m.index).indexOf("//") >= 0) continue
+        if (found && found.top && !m[2]) continue
+        var end = m.index + m[0].replace(/[ \t]+$/, "").length
+        found = { from: end - m[4].length, to: end, text: m[4], raw: m[5] || "", unit: m[6] || "", top: !!m[2] }
+    }
+    return found
+}
+// A number so many steps on: each is a hundredth of it, and at least one of its last digit.
+function turned(raw, steps) {
+    var places = (raw.split(".")[1] || "").length, digits = Number(raw.replace(".", ""))
+    var step = Math.max(1, Math.ceil(Math.abs(digits) / 100))
+    return ((digits + steps * step) / Math.pow(10, places)).toFixed(places)
+}
+// Whether there is something in it to read, and not only code, which may draw nothing.
+function speaks(t) {
+    return seen(t).some(function(k) { return k.kind === "mark" || k.kind === "c" && /\S/.test(k.raw) || k.kind === "code" && /^[$`]/.test(k.raw) })
+}
+// Whether `p` is in the content of a call, which cannot be parted.
+function inside(t, p) {
+    var deep = 0
+    read(t, p).some(function(k) {
+        if (k.kind === "[") deep++
+        else if (k.kind === "]") deep--
+        return k.kind === "at"
+    })
+    return deep > 0
+}
+
+// Enter: an edit, and where the block is to be parted after it, if it is.
+// `$` with the caret at `p`: a formula, one that stands on its own when it is typed again, or over
+// the end of it.
+function dollar(t, p) {
+    var f = formulaAt(t, p, p), over = { pos: p, removed: 0, inserted: "", caret: p }
+    if (f && f.to - f.from === 2) return { pos: p, removed: 0, inserted: "  ", caret: p + 1 }
+    if (f && /^\s*$/.test(t.substring(p, f.to - 1))) { over.caret = f.to; return over }
+    if (f) return { pos: p, removed: 0, inserted: "\\$", caret: p + 2 }
+    // `$$x$$`, by habit.
+    var before = formulaAt(t, p - 1, p - 1)
+    if (before && isDisplay(t.substring(before.from, before.to))) return over
+    return { pos: p, removed: 0, inserted: "$$", caret: p + 1 }
+}
+function enter(t, p) {
+    var c = cellAt(t, p, p)
+    if (c) {
+        var e = c.code ? { split: p } : inCell(t, c, function(s) { return enter(s, p - c.from) })
+        // A caption is done.
+        var k = callAt(t, p, p)
+        if (!c.code && /^#figure\(/.test(k.raw) && !/^#figure\(\s*(table|grid)\(/.test(k.raw)) return { pos: p, removed: 0, inserted: "", caret: p, split: k.to }
+        // It is not parted: a line of its own.
+        return e.split === undefined ? e : { pos: p, removed: 0, inserted: " \\\n", caret: p + 3 }
+    }
+    // A line across the page.
+    // Another line of code, as far in as the one before; from an empty last one it goes on below.
+    var code = fencedAt(t, p)
+    if (code && p >= code.from && p <= code.to) {
+        if (p === code.to && t[p - 1] === "\n" && p > code.from) return { pos: p - 1, removed: 1, inserted: "", caret: p - 1, split: t.length - 1 }
+        var line = "\n" + /^[ \t]*/.exec(t.substring(lineStart(t, p), p))[0]
+        return { pos: p, removed: 0, inserted: line, caret: p + line.length }
+    }
+    var put = "#line(length: 100%)"
+    if (/^\s*---+\s*$/.test(t)) return { pos: 0, removed: t.length, inserted: put, caret: put.length, split: put.length }
+    var m = lineMark(t, p), item = m && m.mark[0] !== "=", deep = inside(t, p)
+    // From an empty paragraph at the end of a quote it goes on below that.
+    if (deep && /\n\n$/.test(t.substring(0, p)) && /^\]+;?\s*$/.test(t.substring(p))) return { pos: p - 2, removed: 2, inserted: "", caret: p - 2, split: t.length - 2 }
+    put = "\n\n"
+    if (item && p >= m.to) {
+        // On an empty item it ends the list.
+        if (!deep && t.substring(m.to, lineEnd(t, p)).trim() === "") {
+            var from = Math.max(0, lineStart(t, p) - 1)
+            return { pos: from, removed: lineEnd(t, p) - from, inserted: "", caret: from, split: from }
+        }
+        put = "\n" + m.indent + (/^\d/.test(m.mark) ? (parseInt(m.mark) + 1) + "." : m.mark) + " "
+        deep = true
+    }
+    if (!deep && m && p >= m.from && p <= m.to) return { pos: p, removed: 0, inserted: "", caret: p, split: m.from }
+    var tokens = read(t, p)
+    if (deep) {
+        tokens.forEach(function(k) { if (k.kind === "at") { k.raw = put; k.b = k.i = false } })
+        return edit(t, write(tokens))
+    }
+    var n = tokens.findIndex(function(k) { return k.kind === "at" })
+    var above = write(tokens.slice(0, n)).text, below = write(tokens.slice(n)).text, e = edit(t, { text: above + below, caret: above.length })
+    e.split = above.length
+    return e
+}
+// The line made one of `mark` ("=", "-", ...), or plain when it is one.
+function setLine(t, p, mark) {
+    var m = lineMark(t, p), s = m ? m.from : lineStart(t, p), n = m ? m.to - m.from : 0
+    var put = m && m.mark === mark || mark === "" ? "" : mark + " "
+    return { pos: s, removed: n, inserted: put, caret: Math.max(s + put.length, p + put.length - n) }
+}
+function indent(t, p, by) {
+    var m = lineMark(t, p), s = lineStart(t, p)
+    if (!m || m.mark[0] === "=") return null
+    if (by > 0) return { pos: s, removed: 0, inserted: "  ", caret: p + 2 }
+    var n = Math.min(2, m.indent.length)
+    return n === 0 ? null : { pos: s, removed: n, inserted: "", caret: Math.max(s, p - n) }
+}
+
+// ── bold and italic ── "b" or "i" on [a, b), or off when all of it has it.
+function letters(t, a, b) {
+    return seen(t).filter(function(k) { return k.from < b && k.to > a && (k.kind === "c" || k.kind === "code") && !/^\s*$/.test(k.raw) })
+}
+// The place past the next letter, or the one before, by the text alone; -1 if there is none.
+function beside(t, p, dir) {
+    var call = callAt(t, p, p)
+    if (call) {
+        var all = cells(call.raw), n = all.findIndex(function(c) { return call.from + c.from <= p && p <= call.from + c.to })
+        if (n < 0) return dir > 0 ? call.to : call.from
+        var c = all[n], q = beside(call.raw.substring(c.from, c.to), p - call.from - c.from, dir)
+        if (q >= 0) return call.from + c.from + q
+        var next = all[n + dir]
+        return next ? call.from + (dir > 0 ? next.from : next.to) : dir > 0 ? call.to : call.from
+    }
+    var all = drawn(t), found = -1
+    for (var i = 0; i < all.length; i++) {
+        if (dir > 0 && all[i].to > p) return all[i].to
+        if (dir < 0 && all[i].from < p) found = all[i].from
+    }
+    return found
+}
+// Every place there is for the caret, by the text alone.
+function places(t) {
+    var out = []
+    drawn(t).forEach(function(k) {
+        if (out[out.length - 1] !== k.from && !k.end) out.push(k.from)
+        if (out[out.length - 1] !== k.to) out.push(k.to)
+    })
+    return out.length ? out : [t.length]
+}
+// Where the text begins, or ends, for the caret.
+function edge(t, last) {
+    var all = drawn(t).filter(function(k) { return !k.end })
+    return all.length === 0 ? t.length : last ? all[all.length - 1].to : all[0].from
+}
+// The letters there are to see, by the text alone, and what is as one: { from, to }, and `end` for
+// what parts two lines.
+function drawn(t) {
+    // Raw text is letters too, and so is a formula, as it is while the caret is in it.
+    var all = [].concat.apply([], seen(t).map(function(k) {
+        var w = k.kind === "code" ? /^`*/.exec(k.raw)[0].length : 0, letters = []
+        if (w === 0 && !(k.kind === "code" && k.raw[0] === "$")) return [k]
+        for (var i = k.from + w, n; i < k.to - w; i += n) {
+            n = t[i] >= "\uD800" && t[i] <= "\uDBFF" ? 2 : 1
+            letters.push({ kind: "c", from: i, to: i + n, own: true })
+        }
+        return letters
+    }))
+    var tail = t.length - /\s*$/.exec(t)[0].length
+    return all.filter(function(k, i) {
+        if (k.kind !== "c" && k.kind !== "code" && k.kind !== "end") return false
+        // A space at the start of a line, or after another, is not. At the end one is being written.
+        return k.own || t[k.from] !== " " || k.from >= tail || !(i === 0 || /\s/.test(t[k.from - 1]) || all[i - 1].kind === "mark")
+    }).map(function(k) {
+        var next = all[all.indexOf(k) + 1]
+        return { from: k.from, to: k.kind === "end" && next && next.kind === "mark" ? next.to : k.to, end: k.kind === "end" }
+    })
+}
+function has(t, a, b, style) { 
+    var c = cellAt(t, a, b)
+    if (c) return !c.code && has(t.substring(c.from, c.to), a - c.from, b - c.from, style)
+    var all = letters(t, a, b); return all.length > 0 && all.every(function(k) { return k[style] }) }
+function mark(t, a, b, style, on) {
+    var c = cellAt(t, a, b)
+    if (c) return c.code ? null : inCell(t, c, function(s) { return mark(s, a - c.from, b - c.from, style, on) })
+    if (on === undefined) on = !has(t, a, b, style)
+    var tokens = read(t), n = 0
+    tokens.forEach(function(k) { if (k.from < b && k.to > a && (k.kind === "c" || k.kind === "code")) { k[style] = on; n++ } })
+    if (n === 0) return null
+    var w = write(tokens), e = edit(t, { text: w.text, caret: 0 })
+    // What was chosen stays so: as many letters from either end.
+    e.from = place(t, a, w.text, 1)
+    e.to = place(t, b, w.text, -1)
+    return e
+}
+// The place in `w`, the same letters in other marks, that `p` is in `t`; after a mark it is
+// behind (1), or before it (-1).
+function place(t, p, w, side) {
+    var n = 0, all = seen(t), now = seen(w)
+    all.forEach(function(k) { if (side > 0 ? k.to <= p : k.from < p) n++ })
+    var k = side > 0 ? now[n] : now[n - 1]
+    return !k ? (side > 0 ? w.length : 0) : side > 0 ? k.from : k.to
+}
+// Raw text, or what it was.
+function raw(t, a, b) {
+    var k = seen(t).filter(function(k) { return k.kind === "code" && k.raw[0] === "`" && k.from <= a && k.to >= b })[0]
+    if (k) return { pos: k.from, removed: k.raw.length, inserted: k.raw.replace(/^`+|`+$/g, ""), from: k.from, to: k.to - 2 }
+    var s = t.substring(a, b)
+    if (/[`\n]/.test(s) || s === "") return null
+    return { pos: a, removed: b - a, inserted: "`" + s + "`", from: a + 1, to: b + 1 }
+}
+
+// `$5 and `, `$5. `: money, and no formula, once the space is typed.
+function money(t, p, c) {
+    var f = c === " " ? formulaAt(t, p, p) : null, m = f && p === f.to - 1 ? t.substring(f.from + 1, p) : ""
+    if (!/^\d[\d.,]*[kKmMbB]?( (and|or|for|to|per|each|of|on|is|was|more|less)|[.!?])$/.test(m)) return null
+    return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m + " ", caret: f.from + m.length + 3 }
+}
+// What is written in Markdown by habit, once `c` at `p` ends it.
+function habit(t, p, c) {
+    var s = lineStart(t, p), line = t.substring(s, p), m, put
+    if (c === " " && line === ">" && s === 0) {
+        put = "#quote(block: true)["
+        return { pos: 0, removed: t.length, inserted: put + t.substring(1) + "]", caret: put.length }
+    }
+    if (c === ")" && (m = /\[([^\[\]]+)\]\(((https?:\/\/|mailto:)[^\s()"]+)$/.exec(line))) put = '#link("' + m[2] + '")[' + m[1] + "]"
+    if (c === "~" && (m = /~~([^~\s](?:[^~]*[^~\s])?)~$/.exec(line))) put = "#strike[" + m[1] + "]"
+    // Raw text on lines of its own.
+    if (c === "`" && line.trim() === "``" && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
+    // Signs that are something else to Typst: about 5, an address of a mail, no comment.
+    if (/\d/.test(c) && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
+    if (c === "@" && isWord(t[p - 1]) || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
+        return { pos: p, removed: 0, inserted: "\\" + c, caret: p + 2 }
+    return put ? { pos: p - m[0].length, removed: m[0].length, inserted: put, caret: p - m[0].length + put.length } : null
+}
+
+// ── typing ── What the key `c` does at `p`, when it is not just the letter: null then.
+function typed(t, p, c) {
+    var into = cellAt(t, p, p), by = into ? into.code ? money(t, p, c) : null : habit(t, p, c)
+    if (by) return by
+    if (into) return into.code ? null : inCell(t, into, function(s) { return typed(s, p - into.from, c) })
+    if (c === "*" || c === "_" || c === "`") {
+        var at = read(t, p).filter(function(k) { return k.kind === "at" })[0], on = c === "*" ? at.b : c === "_" ? at.i : false
+        // `**bold**`, by habit: the second star says nothing new.
+        if (c === "*" && t[p - 1] === c && t[p - 2] !== "\\") return { pos: p, removed: 0, inserted: "", caret: p }
+        // Over the end that is there already.
+        if (t[p] === c && (on || c === "`")) return { pos: p, removed: 0, inserted: "", caret: p + 1 }
+        if (c !== "`" && (isWord(t[p - 1]) || isWord(t[p]))) return change(t, p, p, "\\" + c)
+        if (t[p] === c || t[p - 1] === c) return change(t, p, p, "\\" + c)
+        if (plain(t, p, "`")) return { pos: p, removed: 0, inserted: c + c, caret: p + 1 }
+        var e = change(t, p, p, c + c)
+        e.caret--
+        return e
+    }
+    return plain(t, p, c) ? null : change(t, p, p, c)
+}
+// Whether `t` is not Typst, but Markdown, LaTeX or cells of a sheet: the hub says it in Typst then.
+function foreign(t) {
+    if (/(^|\n)(=+ \S|#(let|set|show|import|table|figure|image|grid|align)\b)|#(strong|emph|link|image)[\[(]/.test(t)) return false
+    var lines = t.replace(/^\n+|\n+$/g, "").split("\n"), tabs = lines[0].split("\t").length
+    if (lines.length > 1 && tabs > 1 && lines[0][0] !== "\t" && lines.every(function(l) { return l.split("\t").length === tabs })) return true
+    var prose = t.replace(/```[^]*?(```|$)|`[^`\n]*`/g, "")
+    return /(^|\n)\s*(#{1,6} \S|> |\* \S|[-*+] \[[ xX]\] )|\*\*\S|~~\S|\[[^\]\n]+\]\((https?:|mailto:|nool:)|(^|\n)\s*\|.*\|[ \t]*\n\s*\|[\s:|-]+\|/.test(prose)
+        || /\\[A-Za-z]{2,}|\\[\[(]|\$\$/.test(prose)
+}
+// Text from elsewhere, with what is only that to its writer.
+function tame(t) {
+    return /#|https?:|mailto:/.test(t) ? t : t.replace(/(\w)@(?=[\w-]+\.\w)/g, "$1\\@").replace(/(^|[\s(])~(?=\d)/g, "$1\\~")
+}
+// What a block that is only a quote says.
+function quoted(t) { var m = /^#quote\(block: true\)\[([^]*)\]$/.exec(t); return m ? m[1] : null }
+function isLatex(formula) { return /\\[A-Za-z]|[_^]\{/.test(formula) }
+
+// ── what is referred to ──
+// The headings, equations and figures of a page, whose blocks' texts are given, each with the block
+// it is in, its label, or where to put one: { kind, title, label, block, at }.
+function referable(texts) {
+    var out = []
+    texts.forEach(function(t, block) {
+        var all = seen(t)
+        function label(n) {
+            while (all[n] && all[n].kind === "c" && /^\s$/.test(all[n].raw)) n++
+            return all[n] && /^<.*>$/.test(all[n].raw) ? all[n].raw.slice(1, -1) : ""
+        }
+        all.forEach(function(k, n) {
+            if (k.kind === "mark" && k.raw.trim()[0] === "=") {
+                var to = n + 1
+                while (to < all.length && all[to].kind !== "end" && !/^</.test(all[to].raw)) to++
+                var title = all.slice(n + 1, to).map(function(k) { return k.raw }).join("")
+                if (title.trim() !== "") out.push({ kind: "heading", title: title.trim(), label: label(to), block: block, at: k.to + t.substring(k.to, to < all.length ? all[to].from : t.length).replace(/\s+$/, "").length })
+            } else if (k.kind === "code" && isDisplay(k.raw))
+                out.push({ kind: "equation", title: k.raw.slice(1, -1).replace(/\s+/g, " ").trim(), label: label(n + 1), block: block, at: k.to })
+            else if (k.kind === "code" && /^#figure\(/.test(k.raw)) {
+                var says = /caption:\s*\[([^\]]*)\]/.exec(k.raw)
+                out.push({ kind: "figure", title: says ? says[1] : "", label: label(n + 1), block: block, at: k.to })
+            }
+        })
+    })
+    return out
+}
+// A label for it, that is not among `taken`.
+function newLabel(it, taken) {
+    var words = it.kind === "equation" ? [] : it.title.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z0-9]+/g) || []
+    var name = words.slice(0, 4).join("-") || { equation: "eq", figure: "fig", heading: "part" }[it.kind], to = words.length ? name : name + "-1"
+    for (var n = 2; taken.indexOf(to) >= 0; n++) to = name + "-" + n
+    return to
+}
+
+// ── pictures ──
+// `raw`, code, if it is a picture, or a figure of one: { width, caption }.
+function picture(raw) {
+    if (!/^#(image|figure\(\s*image)\(/.test(raw)) return null
+    var w = /image\([^)]*?width:\s*([^,)]+)/.exec(raw)
+    return { width: w ? w[1].trim() : "", caption: /caption:/.test(raw) }
+}
+function setWidth(raw, width) {
+    if (picture(raw).width !== "") return raw.replace(/(image\([^)]*?width:\s*)[^,)]+/, "$1" + width)
+    return raw.replace(/(image\(\s*"[^"]*")/, "$1, width: " + width)
+}
+// As a figure, whose caption is to be written.
+var CAPTION = "What it shows"
+function captioned(raw) { return "#figure(\n  " + raw.replace(/^#|;$/g, "") + ",\n  caption: [" + CAPTION + "],\n)" }
+
+// Where a text that is pasted parts into blocks: at the empty lines that are in nothing.
+function parts(t) {
+    var deep = 0, out = []
+    read(t).forEach(function(k) {
+        if (k.kind === "[") deep++
+        else if (k.kind === "]") deep--
+        else if (k.kind === "end" && deep === 0 && k.raw.split("\n").length > 2 && k.from > 0 && k.to < t.length) out.push({ from: k.from, to: k.to })
+    })
+    return out
+}
+// `change` made to each line from `a` to `b` that is not in something: it is given the line, and answers it anew.
+function eachLine(t, a, b, change) {
+    var out = "", i = 0
+    t.split("\n").forEach(function(line, n) {
+        var on = i <= b && i + line.length >= a && line.trim() !== "" && !inside(t, i)
+        out += (n > 0 ? "\n" : "") + (on ? change(line) : line)
+        i += line.length + 1
+    })
+    var d = KbText.diff(t, out)
+    return { pos: d.pos, removed: d.removed, inserted: d.inserted }
+}
+function isItem(line, mark) { var m = lineMark(line, line.length); return !!m && (m.mark === mark || mark === "+" && /^\d/.test(m.mark)) }
+function asItem(line, mark) {
+    var m = lineMark(line, line.length)
+    return (m ? m.indent : "") + (mark ? mark + " " : "") + (m ? line.substring(m.to) : line)
+}

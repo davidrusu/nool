@@ -12,6 +12,12 @@ Rectangle {
     visible: view.comments.length > 0
     color: view.th.panel
 
+    // What is commented on, in a line: a figure by its caption, and not by its code.
+    function brief(quote) {
+        var caption = /^#figure\([^]*\bcaption:\s*\[([^\]]+)/.exec(quote)
+        return (caption ? caption[1] : quote).replace(/\s+/g, " ").trim()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -87,8 +93,9 @@ Rectangle {
                             textFormat: Text.PlainText
                             id: quoteLabel
                             Layout.fillWidth: true
+                            objectName: "commentQuote"
                             text: commentCard.modelData.fragments.length > 0
-                                  ? commentCard.modelData.fragments[0].quote : ""
+                                  ? commentsRail.brief(commentCard.modelData.fragments[0].quote) : ""
                             elide: Text.ElideRight
                             color: view.th.amberText
                             font.family: view.proseFont
@@ -112,6 +119,7 @@ Rectangle {
                         }
                         Rectangle {
                             objectName: "resolveButton"
+                            Layout.alignment: Qt.AlignTop
                             implicitWidth: 24; implicitHeight: 24; radius: 12
                             color: resolveArea.containsMouse ? view.th.greenBg : "transparent"
                             Behavior on color { ColorAnimation { duration: 120 } }
