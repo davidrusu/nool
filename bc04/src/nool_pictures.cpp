@@ -127,49 +127,57 @@ QVariant NoolBackend::upload_image(QVariantMap args)
     if (isFailure(init)) return init;
     const QString session = init.value(QStringLiteral("session")).toString();
 
-    if (info.size() <= kInlineMax) {
+    if (!picture) {
+        const QVariantMap r = insertPicture(session, readAll(path));
+        if (!isFailure(r)) finishUpload(object, r);
+        return r;
+    }
+    readyPicture(path, [this, object, session](const QByteArray& bytes, const QString& error) {
+        if (error.isEmpty()) return finishUpload(object, insertPicture(session, bytes));
+        call("upload_cancel", {{QStringLiteral("session"), session}});
+        finishUpload(object, failed(QStringLiteral("failed"), error));
+    });
+    return QVariantMap{};
+}
+
+// The PNG or JPEG at `path` as it goes on a page: without what is said in it about its making, and
+// a large one as a preview, once the original is in storage. Answers it, or why there is none.
+void NoolBackend::readyPicture(const QString& path, std::function<void(QByteArray, QString)> then)
+{
+    const qint64 size = QFileInfo(path).size();
+    if (size > kOriginalMax) return then({}, QStringLiteral("pictures are limited to 100 MB"));
+    if (size <= kInlineMax) {
         const QByteArray raw = readAll(path);
-        if (!picture) {
-            const QVariantMap r = insertPicture(session, raw);
-            if (!isFailure(r)) finishUpload(object, r);
-            return r;
-        }
         uint8_t* out = nullptr;
         size_t len = 0;
         char err[512] = {0};
         if (nool_picture_clean(reinterpret_cast<const uint8_t*>(raw.constData()), size_t(raw.size()), &out, &len,
-                               err, sizeof err) != 0) {
-            call("upload_cancel", {{QStringLiteral("session"), session}});
-            return failed(QStringLiteral("invalid-argument"), QString::fromUtf8(err));
-        }
-        const QByteArray picture(reinterpret_cast<const char*>(out), qsizetype(len));
+                               err, sizeof err) != 0)
+            return then({}, QString::fromUtf8(err));
+        const QByteArray cleaned(reinterpret_cast<const char*>(out), qsizetype(len));
         nool_host_free(out, len);
-        const QVariantMap r = insertPicture(session, picture);
-        if (!isFailure(r)) finishUpload(object, r);
-        return r;
+        return then(cleaned, {});
     }
 
-    const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const QString sealed = pictureDir_ + QStringLiteral("/tmp/") + name;
+    const QString sealed = pictureDir_ + QStringLiteral("/tmp/") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString screen = sealed + QStringLiteral("-screen");
-    auto drop = [this, object, session, sealed, screen](const QString& why) {
+    auto drop = [this, sealed, screen, then](const QString& why) {
         QFile::remove(sealed);
         QFile::remove(screen);
-        call("upload_cancel", {{QStringLiteral("session"), session}});
         log(QStringLiteral("pictures: not inserted: %1").arg(why));
-        finishUpload(object, failed(QStringLiteral("failed"), why));
+        then({}, why);
     };
-    work_.start([this, object, session, path, sealed, screen, drop] {
+    work_.start([this, path, sealed, screen, drop, then] {
         char err[512] = {0};
         std::shared_ptr<NoolOriginal> original(
             nool_original_prepare(path.toUtf8().constData(), sealed.toUtf8().constData(),
                                   screen.toUtf8().constData(), err, sizeof err),
             &nool_original_free);
         const QString why = QString::fromUtf8(err);
-        QMetaObject::invokeMethod(this, [this, object, session, sealed, screen, drop, original, why] {
+        QMetaObject::invokeMethod(this, [this, sealed, screen, drop, then, original, why] {
             if (stopping_) return;
             if (!original) return drop(why);
-            storeFile(sealed, [this, object, session, sealed, screen, drop, original](const QString& cid, const QString& e) {
+            storeFile(sealed, [this, sealed, screen, drop, then, original](const QString& cid, const QString& e) {
                 if (cid.isEmpty())
                     return drop(QStringLiteral("the picture could not be put in storage (%1)").arg(e));
                 uint8_t* out = nullptr;
@@ -182,11 +190,21 @@ QVariant NoolBackend::upload_image(QVariantMap args)
                 QFile::remove(sealed);
                 QFile::rename(screen, screenPath(cid));
                 log(QStringLiteral("pictures: stored %1 (%2 byte preview)").arg(cid).arg(embed.size()));
-                finishUpload(object, insertPicture(session, embed));
+                then(embed, {});
             });
         }, Qt::QueuedConnection);
     });
-    return QVariantMap{};
+}
+
+// An agent's picture (agents_picture_event): the hub waits for how it went.
+void NoolBackend::agentPicture(const QVariantMap& ev)
+{
+    readyPicture(ev.value(QStringLiteral("path")).toString(), [this, id = ev.value(QStringLiteral("id"))](const QByteArray& bytes, const QString& error) {
+        QVariantMap made{{QStringLiteral("id"), id}};
+        if (error.isEmpty()) made.insert(QStringLiteral("data"), bytes);
+        else made.insert(QStringLiteral("failure"), error);
+        forward("agents_picture", made);
+    });
 }
 
 QVariantMap NoolBackend::insertPicture(const QString& session, const QByteArray& bytes)

@@ -26,6 +26,8 @@ public:
     struct Sink {
         std::function<void(const ::nool::Frame_event&)> on_frame;
         std::function<void(const ::nool::Network_state_changed_event&)> on_network;
+        // An agent's picture is to be made ready.
+        std::function<void(const ::nool::Agents_picture_event&)> on_picture;
         std::function<void()> on_reopened;  // a fresh route: re-read state the events cover
         std::function<void()> on_lost;      // the route ended (provider gone or restarting)
     };

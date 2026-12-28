@@ -44,7 +44,7 @@ Item {
             top.logos.start(top.read("../../bc04/src/nool.rep"))
             tryVerify(function() { return top.view && top.view.session.ready }, 5000)
             top.view.hub.joinSpace("live")
-            tryVerify(function() { return top.view.joinedSpace === "live" }, 8000)
+            tryVerify(function() { return /^live~/.test(top.view.joinedSpace) }, 8000)
         }
         function fresh() {
             go(get("canvas_create_doc", { parent: "", typst: true }).node)
@@ -54,11 +54,17 @@ Item {
         // From a key to its letter on the page.
         function keys(l) {
             var took = []
+            tryVerify(function() { return l.ground.picture !== null })
             for (var i = 0; i < 30; i++) {
                 var was = l.ground.picture.name, t0 = Date.now()
                 keyClick("abcdefghij"[i % 10])
                 while (l.ground.picture.name === was && Date.now() - t0 < 5000) wait(1)
                 took.push(Date.now() - t0)
+                if (Date.now() - t0 >= 5000) {
+                    var c = top.view.caretBlock(), now = leaves().filter(function(x) { return x.object === l.object })[0]
+                    fail("key " + i + " never shows: caret in " + (c && c.object === l.object ? "it at " + c.caretPos() : c ? "another" : "none") + ", its item " + (now === l ? "the same" : now ? "a new one" : "gone")
+                         + ", text " + JSON.stringify((now || l).plainText().slice(0, 60)) + ", picture " + (l.ground.picture ? l.ground.picture.name + " of " + (l.made && l.made.picture ? l.made.picture.name : "-") : "none"))
+                }
                 wait(30)
             }
             took.sort(function(a, b) { return a - b })
@@ -250,7 +256,8 @@ Item {
             top.height = was
             wait(50)
         }
-        function allSet() { tryVerify(function() { return leaves().length > 0 && leaves().every(function(l) { return l.made && l.made.known && !l.made.waits }) }, 60000) }
+        // All is set, and drawn: until then the blocks still move.
+        function allSet() { tryVerify(function() { return leaves().length > 0 && leaves().every(function(l) { return l.made && l.made.known && !l.made.waits && (!l.made.picture || !l.faceOnly || l.ground.picture) }) }, 60000) }
         function test_l_lab() {
             top.view.light = true
             var first = get("canvas_create_doc", { parent: "", typst: true }).node
@@ -354,7 +361,10 @@ Item {
         function say(what) {
             settled(); allSet()
             var c = top.view.caretBlock(), key = at + ": " + what
-            var is = [texts(), c ? top.view.leafIndex(c.object) + ":" + c.caretPos() : "", leaves().map(function(l) { return l.made ? l.made.mistakes.length : -1 }).join("")]
+            var is = null
+            function now() { return is = [texts(), c ? top.view.leafIndex(c.object) + ":" + c.caretPos() : "", leaves().map(function(l) { return l.made ? l.made.mistakes.length : -1 }).join("")] }
+            // The page may be set once more for the last keys.
+            for (var t0 = Date.now(); JSON.stringify(now()) !== JSON.stringify(Said.is[key]) && Said.is[key] !== undefined && Date.now() - t0 < 2000;) wait(20)
             if (Said.is[key] === undefined) console.log("SAID " + JSON.stringify(key) + ": " + JSON.stringify(is) + ",")
             else compare(JSON.stringify(is), JSON.stringify(Said.is[key]), key)
         }
@@ -799,7 +809,7 @@ Item {
             var l = leaf(3); l.focusAt(l.plainText().length); type(", now")
             settled()
             // Since it read the page the user has written on in this block.
-            var said = cursor(agent("edit_block", { cursor: at, block: l.object, old: "Written by both", new: "This is written by both" }))
+            var said = cursor(agent("edit", { cursor: at, steps: [{ do: "replace", block: l.object, old: "Written by both", new: "This is written by both" }] }))
             verify(said.indexOf("changed this block since your cursor too") > 0 && said.indexOf("This is written by both, now") > 0, said)
             tryVerify(function() { return leaf(3).plainText() === "This is written by both, now" }, 5000)
             // Its caret is by the last letter it wrote, and stays there while the user writes before it.
@@ -816,7 +826,7 @@ Item {
             settled(); leaf(3).focusAt(leaf(3).plainText().length)
             type("!"); settled()
             compare(leaf(3).plainText(), "This is written by both, now!")
-            said = cursor(agent("add_blocks", { cursor: at, blocks: ["#table(columns: 3, ..heights.map(str))"], after: leaf(2).object }))
+            said = cursor(agent("edit", { cursor: at, steps: [{ do: "insert", blocks: ["#table(columns: 3, ..heights.map(str))"], after: leaf(2).object }] }))
             verify(said.indexOf("wait_for_changes") > 0, "the user wrote on: " + said)
             verify(cursor(agent("wait_for_changes", { cursor: at })).indexOf("now!") > 0)
             tryVerify(function() { return texts().length === 5 }, 5000)
@@ -839,10 +849,11 @@ Item {
         // Made on the landing page, its link copied, left, and opened by the link.
         function test_x_private() {
             fresh()
+            var live = top.view.joinedSpace
             top.view.hub.leaveSpace(); tryVerify(function() { return top.view.joinedSpace === "" }, 5000); wait(900)
             var field = findChild(top.view, "spaceField"), join = findChild(top.view, "joinButton")
             snap("landing")
-            mouseClick(findChild(top.view, "space private")); field.text = "lab"; snap("landing private")
+            field.text = "lab"; snap("landing new")
             mouseClick(join)
             tryVerify(function() { return /^lab~[0-9a-f]{16}$/.test(top.view.joinedSpace) }, 5000)
             var space = top.view.joinedSpace
@@ -854,7 +865,7 @@ Item {
             tryVerify(function() { return top.view.joinedSpace === space }, 5000)
             tryVerify(function() { return texts().join("").indexOf("only for us") >= 0 }, 5000); snap("back by the link")
             top.view.hub.leaveSpace(); tryVerify(function() { return top.view.joinedSpace === "" }, 5000); wait(300); snap("landing after")
-            top.view.hub.joinSpace("live"); tryVerify(function() { return top.view.joinedSpace === "live" }, 5000)
+            top.view.hub.joinSpace(live); tryVerify(function() { return top.view.joinedSpace === live }, 5000)
         }
         // From the margin, on what is chosen or on the whole block; what is typed next is the comment.
         function test_x_comment() {
@@ -1112,6 +1123,76 @@ Item {
             keyClick(Qt.Key_BracketRight, Qt.ControlModifier); at(one)
             v.leaveWriting(); keyClick(Qt.Key_Backspace); wait(300)
             verify(v.currentPage === one && !v.canvasOpen, "Backspace is no way back")
+        }
+        // To a heading: linked by a person from the finder, and gone to on this page and from another.
+        // Basecamp keeps so many pictures for an app, and the space has more: whatever is looked at
+        // is there all the same, also what many pages say in the same words.
+        function test_x_little_room() {
+            var v = top.view, there = [], most = 60, made = []
+            var was = [v.pictures.store, v.pictures.most]
+            v.pictures.store = {
+                sourceFor: function(d) {
+                    if (there.indexOf(d) < 0) { if (there.length >= most) return ""; there.push(d) }
+                    return d
+                },
+                release: function(u) { there = there.filter(function(d) { return d !== u }) },
+            }
+            v.pictures.most = most
+            for (var i = 0; i < 9; i++) {
+                made.push(get("canvas_create_doc", { parent: "", typst: true }).node)
+                go(made[i])
+                v.openBlocks(leaf(0).object, ["= Revision History", "The same on each."].concat(Array.from({ length: 14 }, function(_, k) { return "Page " + i + ", line " + k })))
+                settled()
+            }
+            function all(what) {
+                allSet(); settled()
+                leaves().forEach(function(l, n) {
+                    if (l.plainText() === "") return
+                    var f = l.ground.picture
+                    verify(f && f.url !== "" && there.indexOf(f.url) >= 0, what + ", block " + n + ": " + l.plainText() + " " + there.length)
+                })
+            }
+            for (var round = 0; round < 2; round++) made.forEach(function(page, n) { go(page); all(round + ", page " + n) })
+            v.zoomOutToCanvas()
+            var faces = findChild(v, "canvasView").faces
+            wait(1200)
+            tryVerify(function() { return faces.at === null && faces.wanted.length === 0 }, 40000)
+            var cards = made.filter(function(page) { return faces.of[page] })
+            console.log("QA", cards.length, "cards of", made.length, "and", there.length, "pictures")
+            verify(cards.length > 3)
+            cards.forEach(function(page) { compare(faces.of[page].parts.length, 1); verify(there.indexOf(faces.of[page].parts[0].url) >= 0) })
+            snap("little room")
+            made.slice(0, 3).forEach(function(page, n) { go(page); all("after the cards, page " + n) })
+            compare(v.pictures.kept.size, there.length)
+            verify(there.length <= most)
+            v.pictures.store = was[0]; v.pictures.most = was[1]
+            v.pictures.kept.clear(); v.pictures.all.size = 0
+        }
+        function test_x_links() {
+            var v = top.view, f = v.docScroll.contentItem
+            var far = get("canvas_create_doc", { parent: "", typst: true }).node, near = get("canvas_create_doc", { parent: "", typst: true }).node
+            var at = function(page) { tryVerify(function() { return !v.canvasOpen && v.currentPage === page }, 3000); settled() }
+            var shows = function(l) { return Math.abs(l.mapToItem(f.contentItem, 0, 0).y - f.contentY - 60) < 3 }
+            go(far)
+            var lines = Array.from({ length: 80 }, function(_, i) { return i === 50 ? "= Zebra stripes" : "Line " + i + " of a page that goes on" })
+            v.openBlocks(leaf(0).object, lines); settled(); allSet()
+            var there = v.leaves().filter(function(l) { return l.plainText() === "= Zebra stripes" })[0].object
+            go(near); leaf(0).focusAt(0); type("See "); settled()
+            v.finder.ask(v.hub.based({ object: leaf(0).object, pos: 4 }))
+            tryVerify(function() { return v.finder.rows.some(function(r) { return r.block === there }) }, 3000)
+            type("zebra"); tryCompare(v.finder.found, "length", 1); wait(150); snap("links finder")
+            keyClick(Qt.Key_Return)
+            tryVerify(function() { return leaf(0).plainText() === 'See #link("nool:' + far + "/" + there + '")[Zebra stripes]' }, 3000, leaf(0).plainText())
+            settled(); v.trail.forget()
+            leaf(0).follow("nool:" + far + "/" + there); at(far)
+            tryVerify(function() { return shows(v.leafOf(there)) }, 4000, "the heading is at the top")
+            snap("links there"); wait(3200)
+            verify(shows(v.leafOf(there)), "and stays there")
+            f.contentY = 0; wait(300); compare(f.contentY, 0, "and lets go")
+            leaf(0).follow("nool:" + far + "/" + there); tryVerify(function() { return shows(v.leafOf(there)) }, 1000, "on the page itself")
+            v.trail.goBack(); tryVerify(function() { return f.contentY < 2 }, 1000)
+            v.trail.goBack(); at(near)
+            leaf(0).follow("nool:" + far + "/" + "ab".repeat(32)); at(far); wait(300); compare(f.contentY, 0, "one that is gone")
         }
         function test_c_patience() { top.view.typst.patience = 1200 }
         function test_q_an_old_document_as_typst() {

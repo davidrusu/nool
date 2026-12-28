@@ -15,7 +15,7 @@
 // image drawn over it by the view. Code panels with a language get a small
 // per-line lexer (keywords, strings, comments, numbers).
 
-// A 1x1 transparent PNG. The view routes it through SandboxImages.sourceFor
+// A 1x1 transparent PNG. The view routes it through Pictures.qml
 // (the sandbox refuses data: URLs) and passes the result as `blank`.
 var BLANK_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="
 

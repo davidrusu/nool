@@ -45,7 +45,7 @@ def render(cddl):
     text = Path(cddl).read_text()
     methods = re.findall(rf"^{NS}\.([a-z0-9_]+)_request\s*=", text, re.M)
     events = [e for e in re.findall(rf"^{NS}\.([a-z0-9_]+)_event\s*=", text, re.M)
-              if e != "view_state_changed" and not e.endswith("_delta")]
+              if e not in ("view_state_changed", "agents_picture") and not e.endswith("_delta")]
     state = block(text, "get_view_state_response")
     rows = block(text, "page_row")
     # Served by the shim from the pages model, not forwarded.

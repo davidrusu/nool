@@ -115,8 +115,10 @@ fn main() {
     let host = |who: usize| unsafe { &*(hosts[who - 1] as *const Host) };
     for who in 1..=2 {
         call(host(who), "start", &[]);
-        call(host(who), "join_space", &[("space", Value::text("pair"))]);
     }
+    call(host(1), "join_space", &[("space", Value::text("pair"))]);
+    let secret = get(&call(host(1), "people", &[]), "secret").expect("a link").clone();
+    call(host(2), "join_space", &[("space", Value::text("pair")), ("secret", secret)]);
     std::thread::sleep(Duration::from_secs(3));
     call(host(1), "new_page", &[]);
     std::thread::sleep(Duration::from_millis(500));

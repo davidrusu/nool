@@ -165,7 +165,7 @@ Rectangle {
                 // page change, crashed Qt 6.9's JS engine (a freed object in
                 // QV4::Object::insertMember) when many pages changed at once.
                 function register() {
-                    if (!pageObj) return
+                    if (!view || !pageObj) return // gone again before its turn came
                     Maps.m.pageRowRegistry.set(pageObj, pageRow)
                     if (!Maps.m.knownPages[pageObj]) {
                         Maps.m.knownPages[pageObj] = true

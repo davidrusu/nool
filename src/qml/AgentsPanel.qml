@@ -103,7 +103,7 @@ Panel {
                     Text {
                         width: parent.width - choice.width - 16
                         anchors.verticalCenter: parent.verticalCenter
-                        text: ap.view.spaceName(open.modelData.space, ap.spaces.map(function(s) { return s.space })) + (ap.view.isPrivate(open.modelData.space) ? "  private" : ""); textFormat: Text.PlainText; elide: Text.ElideRight
+                        text: ap.view.spaceName(open.modelData.space, ap.spaces.map(function(s) { return s.space })); textFormat: Text.PlainText; elide: Text.ElideRight
                         color: ap.th.text; font.family: ap.proseFont; font.pixelSize: 13; font.weight: Font.Medium
                     }
                     Row {

@@ -21,14 +21,17 @@
     QVariant canvas_tidy(QVariantMap args) override;
     QVariant canvas_delete(QVariantMap args) override;
     QVariant trash(QVariantMap args) override;
+    QVariant headings(QVariantMap args) override;
     QVariant agents(QVariantMap args) override;
     QVariant agents_let(QVariantMap args) override;
     QVariant agents_set(QVariantMap args) override;
+    QVariant agents_picture(QVariantMap args) override;
     QVariant put_back(QVariantMap args) override;
     QVariant board_log(QVariantMap args) override;
     QVariant people(QVariantMap args) override;
     QVariant connect_chain(QVariantMap args) override;
-    QVariant guard_space(QVariantMap args) override;
+    QVariant attach_list(QVariantMap args) override;
+    QVariant merge_space(QVariantMap args) override;
     QVariant set_member(QVariantMap args) override;
     QVariant remove_member(QVariantMap args) override;
     QVariant ask_to_edit(QVariantMap args) override;

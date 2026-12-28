@@ -34,7 +34,7 @@ Item {
     property bool active: false
     property string space: ""
     // The root board is the space itself, so it goes by the space's name.
-    readonly property string rootName: space !== "" ? space : "Root"
+    readonly property string rootName: space !== "" ? space.split("~")[0] : "Root"
     property string currentPage: ""
     // The page list (page_row maps): what the canvas shows when the hub has no canvas yet.
     property var pageRows: []
@@ -112,6 +112,7 @@ Item {
 
     // ── state ─────────────────────────────────────────────────────────────
     property var model: null          // { root, nodes } as read (plain JS)
+    property bool locked: false       // it has a key this Nool lacks
     property bool readOnly: false     // the space is not this Nool's to change
     property bool live: false         // read from the hub's canvas (else from the page list)
     property bool loading: false
@@ -2597,6 +2598,7 @@ Item {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             text: cv.space === "" ? "Join a space to see its boards"
+                : cv.locked ? "This space is not open to you yet"
                 : !cv.everLoaded ? "Reading the boards…"
                 : "Nothing here yet"
             color: cv.fg
@@ -2606,7 +2608,8 @@ Item {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             visible: cv.everLoaded
-            text: cv.readOnly ? "" : cv.live ? "Double-click to start a document, or press B for a board."
+            text: cv.locked ? "It opens by itself once you are let in. Its people page says how that stands."
+                : cv.readOnly ? "" : cv.live ? "Double-click to start a document, or press B for a board."
                           : "Start a document with + Document."
             color: cv.muted
             font.family: cv.proseFont; font.pixelSize: 13

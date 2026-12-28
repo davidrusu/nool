@@ -463,6 +463,8 @@ void NoolBackend::handleEvent(const QString& id, const QByteArray& cbor)
         pages_->apply(ops);
         setPageRows(pages_->rows());
         log(QStringLiteral("pages_delta: %1 -> %2 row(s)").arg(kinds.join(QLatin1Char(','))).arg(pages_->rowCount()));
+    } else if (id == QLatin1String("nool_view.agents_picture_event")) {
+        agentPicture(ev);
     } else if (!emitEvent(id, ev)) {
         log(QStringLiteral("event %1 has no signal").arg(id));
     }
@@ -555,7 +557,10 @@ void NoolBackend::deliveryOnMain(const QString& op, const QString& topic, const 
             return;
         }
         // Ephemeral ports (no bare kernel fields), so two Basecamps on one machine coexist.
-        const QString cfg = QStringLiteral(R"({"mode":"Core","preset":"logos.dev"})");
+        // The preset would send through mix first, and plainly only when that has failed twice, some
+        // 10 s later. What travels is encrypted; this gives up hiding who sent it.
+        const QString cfg = QStringLiteral(
+            R"({"mode":"Core","preset":"logos.dev","messagingOverrides":{"anonymityLevel":"None"}})");
         log(QStringLiteral("delivery createNode %1").arg(cfg));
         QPointer<NoolBackend> self(this);
         d.createNodeAsync(cfg, [self, done](LogosResult created) {

@@ -123,6 +123,11 @@ std::optional<HubClient> HubLink::client_if_open() {
             })) {
         subs.push_back(std::move(*s));
     }
+    if (auto s = c.subscribe_agents_picture_event([sink = sink_.on_picture](const ::nool::Agents_picture_event& ev) {
+            if (sink) sink(ev);
+        })) {
+        subs.push_back(std::move(*s));
+    }
 
     // The new route is armed: retire the old one. Its end no longer counts.
     current_->store(gen, std::memory_order_release);

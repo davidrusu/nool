@@ -44,8 +44,20 @@ Popup {
         rows = old.concat(all.filter(function(r) { return rank[r.obj] === undefined }))
         findField.text = ""
         search()
+        var leaf = link ? view.leafOf(link.object) : null
+        if (leaf && leaf.typeset) view.hub.call("headings", {}, addHeadings)
         open()
         findField.forceActiveFocus()
+    }
+    // A link can go to a heading too: after the pages, each with the page it is on.
+    function addHeadings(r) {
+        if (!link || !r || !r.headings) return
+        var pages = {}
+        rows.forEach(function(p) { pages[p.obj] = p })
+        rows = rows.concat(Array.prototype.filter.call(r.headings, function(h) { return pages[h.page] }).map(function(h) {
+            return { obj: h.page, block: h.block, title: h.text, path: pages[h.page].title, parents: false }
+        }))
+        if (findField.text !== "") search()
     }
     function search() {
         found = Fuzzy.find(findField.text, rows, 60)
@@ -64,7 +76,7 @@ Popup {
         var to = link
         close()
         var leaf = to ? view.leafOf(to.object) : null
-        if (leaf && leaf.typeset) leaf.linkTo(to.pos, hit.row.obj, hit.row.title, to.end)
+        if (leaf && leaf.typeset) leaf.linkTo(to.pos, hit.row.obj + (hit.row.block ? "/" + hit.row.block : ""), hit.row.title, to.end)
         else if (to) view.hub.insertPageLink(to, hit.row.obj)
         else view.showFound(hit.row, onCanvas)
     }
@@ -122,7 +134,7 @@ Popup {
                 id: foundRow
                 required property var modelData
                 required property int index
-                readonly property bool board: view.isBoard(modelData.row)
+                readonly property bool board: !modelData.row.block && view.isBoard(modelData.row)
                 width: ListView.view ? ListView.view.width : 0
                 height: 44
                 radius: 8
@@ -136,6 +148,13 @@ Popup {
                     color: foundRow.board ? view.th.handle : view.th.bg
                     border.width: foundRow.board ? 0 : 1
                     border.color: view.th.faint
+                }
+                // A heading is a line of one.
+                Rectangle {
+                    visible: foundRow.modelData.row.block !== undefined
+                    x: 15; y: 18
+                    width: 8; height: 2
+                    color: view.th.dimmer
                 }
                 Column {
                     x: 42

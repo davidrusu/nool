@@ -22,14 +22,17 @@ QVariant NoolBackend::canvas_rename(QVariantMap args) { return forward("canvas_r
 QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward("canvas_tidy", args); }
 QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward("canvas_delete", args); }
 QVariant NoolBackend::trash(QVariantMap args) { return forward("trash", args); }
+QVariant NoolBackend::headings(QVariantMap args) { return forward("headings", args); }
 QVariant NoolBackend::agents(QVariantMap args) { return forward("agents", args); }
 QVariant NoolBackend::agents_let(QVariantMap args) { return forward("agents_let", args); }
 QVariant NoolBackend::agents_set(QVariantMap args) { return forward("agents_set", args); }
+QVariant NoolBackend::agents_picture(QVariantMap args) { return forward("agents_picture", args); }
 QVariant NoolBackend::put_back(QVariantMap args) { return forward("put_back", args); }
 QVariant NoolBackend::board_log(QVariantMap args) { return forward("board_log", args); }
 QVariant NoolBackend::people(QVariantMap args) { return forward("people", args); }
 QVariant NoolBackend::connect_chain(QVariantMap args) { return forward("connect_chain", args); }
-QVariant NoolBackend::guard_space(QVariantMap args) { return forward("guard_space", args); }
+QVariant NoolBackend::attach_list(QVariantMap args) { return forward("attach_list", args); }
+QVariant NoolBackend::merge_space(QVariantMap args) { return forward("merge_space", args); }
 QVariant NoolBackend::set_member(QVariantMap args) { return forward("set_member", args); }
 QVariant NoolBackend::remove_member(QVariantMap args) { return forward("remove_member", args); }
 QVariant NoolBackend::ask_to_edit(QVariantMap args) { return forward("ask_to_edit", args); }
@@ -99,6 +102,7 @@ void NoolBackend::setStateField(const QString& field, const QVariant& value)
     if (field == QLatin1String("presence")) { setPresence(value); return; }
     if (field == QLatin1String("catching_up")) { setCatchingUp(value); return; }
     if (field == QLatin1String("read_only")) { setReadOnly(value); return; }
+    if (field == QLatin1String("locked")) { setLocked(value); return; }
     if (field == QLatin1String("asking")) { setAsking(value); return; }
     if (field == QLatin1String("review")) { setReview(value); return; }
     if (field == QLatin1String("shown_version")) { setShownVersion(value); return; }

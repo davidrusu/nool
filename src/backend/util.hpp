@@ -58,10 +58,11 @@ inline int hex_nibble(char c) {
     return -1;
 }
 
-inline std::optional<Id> parse_id(std::string_view s) {
-    if (s.size() != 64) return std::nullopt;
-    Id id{};
-    for (std::size_t i = 0; i < 32; ++i) {
+template <class Bytes = Id>
+std::optional<Bytes> parse_id(std::string_view s) {
+    Bytes id{};
+    if (s.size() != 2 * id.size()) return std::nullopt;
+    for (std::size_t i = 0; i < id.size(); ++i) {
         const int hi = hex_nibble(s[2 * i]), lo = hex_nibble(s[2 * i + 1]);
         if (hi < 0 || lo < 0) return std::nullopt;
         id[i] = static_cast<std::uint8_t>((hi << 4) | lo);

@@ -103,6 +103,7 @@ Item {
         property string statusMessage: "Online"
         property bool offline: false
         property bool readOnly: false
+        property bool locked: false
         property int asking: 0
         property string shownVersion: ""
         property var trashed: ({ on: false, author: "", at_ms: 0 })
@@ -113,9 +114,10 @@ Item {
         signal canvasChanged(var ev)
         property var review: ({ draft: true, commits: 0 })
         property var changes: []
-        property var list: ({ me: "aa".repeat(32), guarded: false, role: "", members: [] })
+        property var list: ({ me: "aa".repeat(32), secret: "5e".repeat(32), guarded: false, role: "", members: [] })
         function people(a) { return { result: list } }
-        function guard_space(a) { return rec("guard_space", a) }
+        function attach_list(a) { return rec("attach_list", a) }
+        function merge_space(a) { rec("merge_space", a); return { result: { changed: true } } }
         function connect_chain(a) { return rec("connect_chain", a) }
         function join_space(a) { return rec("join_space", a) }
         function set_member(a) { return rec("set_member", a) }
@@ -169,24 +171,40 @@ Item {
 
         // Where the caret is goes out when it will.
         function done() { return top.calls.filter(function(c) { return c.indexOf("announce_presence") !== 0 }) }
-        function test_an_admin_keeps_the_list_of_editors() {
-            reset([top.leaf("1", "alpha")])
-            var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), bob = "bb".repeat(32)
-            var all = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n && it.visible }) }
-            var title = function() { return all("peopleTitle").text }
-            panel.ask()
+        readonly property string me: "aa".repeat(32)
+        readonly property string channel: "cd".repeat(32)
+        readonly property var open: ({ me: me, my_chain: "ab".repeat(32), secret: "5e".repeat(32), guarded: false, role: "", members: [] })
+        // The people page over a space with such a list, and what is on it.
+        function listed(more, chain) {
+            return Object.assign({ me: me, my_chain: "ab".repeat(32), guarded: true, role: "admin", members: [{ key: me, name: "ann", role: "admin" }],
+                                   chain: Object.assign({ channel: channel, waiting: 0, settled: true, problem: "", refused: "" }, chain) }, more)
+        }
+        function people(list) {
+            var panel = findChild(view.item, "peoplePanel")
+            backend.list = list
+            if (panel.opened) panel.read(); else panel.ask()
             tryCompare(panel, "opened", true)
-            tryVerify(function() { return title() === "Anyone can edit" })
-            verify(!all("addMember"))
-            mouseClick(all("guardButton"))
-            tryVerify(function() { return top.calls.indexOf('guard_space {"guarded":true}') >= 0 })
-
-            backend.list = { me: me, guarded: true, role: "admin", members: [
-                { key: me, name: "ann", role: "admin" }, { key: "cc".repeat(32), name: "<b>eve</b>", role: "editor" }] }
-            panel.read()
-            tryVerify(function() { return title() === "Only the people listed can edit" && all("addMember") })
-            top.calls = []
+            tryCompare(panel, "known", true)
             wait(50)  // the rows find their places
+            top.calls = []
+            return panel
+        }
+        function onPeople(n) {
+            return top.findBy(findChild(view.item, "peoplePanel").contentItem, function(it) { return it.objectName === n && it.visible })
+        }
+        function sent(c) { tryVerify(function() { return top.calls.indexOf(c) >= 0 }, 3000, c) }
+        function closePeople(panel) {
+            panel.close()
+            tryCompare(panel, "visible", false)
+            backend.list = open
+            top.calls = []
+        }
+
+        function test_an_admin_keeps_the_list_of_people() {
+            reset([top.leaf("1", "alpha")])
+            var bob = "bb".repeat(32), eve = "cc".repeat(32), all = onPeople
+            var panel = people(listed({ members: [{ key: me, name: "ann", role: "admin" }, { key: eve, name: "<b>eve</b>", role: "editor" }] }))
+            compare(all("peopleTitle").text, "Only the people listed can open this")
             // Not a key, no name, one there already: said, and nothing sent.
             all("newKey").text = "hello"; mouseClick(all("addMember"))
             verify(panel.problem.indexOf("not a key") > 0)
@@ -194,186 +212,190 @@ Item {
             verify(panel.problem.indexOf("name") > 0)
             all("newKey").text = me; all("newName").text = "x"; mouseClick(all("addMember"))
             verify(panel.problem.indexOf("already, as ann") > 0)
-            compare(top.calls, [])
-            // Pasted with spaces and in capitals it is still that key.
-            all("newKey").text = " BB".repeat(32); all("newName").text = "bob"; mouseClick(all("addMember"))
-            tryVerify(function() { return top.calls.indexOf('set_member {"member":{"key":"' + bob + '","name":"bob","role":"editor"}}') >= 0 })
+            compare(done(), [])
+            // Pasted with spaces and in capitals it is still that key, and a whole one has both halves.
+            all("newKey").text = " BB".repeat(32) + "bc".repeat(32); all("newName").text = "bob"; mouseClick(all("addMember"))
+            sent('set_member {"member":{"key":"' + bob + '","name":"bob","role":"editor","chain":"' + "bc".repeat(32) + '"}}')
             compare(all("newKey").text, "")
 
-            // Opening the space again, and removing someone, take a second click.
-            top.calls = []
-            mouseClick(all("guardButton"))
+            // Removing someone takes a second click, and a double-click is not an answer.
             wait(50)
+            var row = all("peopleList").itemAtIndex(1)
+            var inRow = function(n) { return top.findBy(row, function(it) { return it.objectName === n && it.visible }) }
+            mouseMove(row, 60, 20)
+            tryVerify(function() { return inRow("removeMember") })
+            wait(50)
+            top.calls = []
+            mouseClick(inRow("removeMember"))
+            mouseClick(inRow("removeMember"))
             compare(done(), [])
-            compare(panel.sure, "open")
-            mouseClick(all("guardButton"))
-            compare(done(), [], "a double-click is not an answer")
             wait(450)
-            mouseClick(all("guardButton"))
-            tryVerify(function() { return top.calls.indexOf('guard_space {"guarded":false}') >= 0 })
+            compare(inRow("removeMember").text, "Yes, remove")
+            mouseClick(inRow("removeMember"))
+            sent('remove_member {"key":"' + eve + '"}')
+
+            // Their role is one of three.
+            tryVerify(function() { return inRow("memberRole") })
             wait(50)
-            var list = all("peopleList"), eve = list.itemAtIndex(1)
-            mouseMove(eve, 60, 20)
-            var remove = top.findBy(eve, function(it) { return it.objectName === "removeMember" })
-            tryCompare(remove, "visible", true)
-            wait(50)
-            top.calls = []
-            mouseClick(remove)
+            mouseClick(inRow("memberRole"))
+            tryVerify(function() { return inRow("role-reader") && inRow("role-admin") && !inRow("memberRole") })
             wait(450)
-            compare(top.calls, [])
-            compare(remove.text, "Yes, remove")
-            mouseClick(remove)
-            tryVerify(function() { return top.calls.indexOf('remove_member {"key":"' + "cc".repeat(32) + '"}') >= 0 })
+            mouseClick(inRow("role-reader"))
+            sent('set_member {"member":{"key":"' + eve + '","name":"<b>eve</b>","role":"reader"}}')
 
             // An editor sees the list and changes nothing.
-            backend.list = { me: me, guarded: true, role: "editor", members: [{ key: bob, name: "bob", role: "admin" }, { key: me, name: "ann", role: "editor" }] }
-            panel.read()
+            people(listed({ role: "editor", members: [{ key: bob, name: "bob", role: "admin" }, { key: me, name: "ann", role: "editor" }] }))
             tryVerify(function() { return panel.role === "editor" })
-            verify(!all("addMember") && !all("guardButton") && !all("memberRole"))
-            panel.close()
-            tryCompare(panel, "visible", false)
-            backend.list = { me: me, guarded: false, role: "", members: [] }
-            top.calls = []
+            verify(!all("addMember") && !all("attachButton") && !all("memberRole") && !all("askToEdit"))
+            closePeople(panel)
         }
 
-        function test_a_reader_asks_and_an_admin_answers() {
+        function test_one_asks_and_an_admin_answers() {
             reset([top.leaf("1", "alpha")])
-            var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), eve = "ee".repeat(32), chain = "ec".repeat(32)
-            var all = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n && it.visible }) }
-            var note = top.findBy(view.item, function(it) { return it.objectName === "askingNote" })
-            var ann = { key: "ab".repeat(32), name: "ann", role: "admin" }
-            var on = { channel: "cd".repeat(32), waiting: 0, settled: false, problem: "", refused: "" }
+            var eve = "ee".repeat(32), chain = "ec".repeat(32), all = onPeople
+            var note = named("askingNote"), out = { role: "", members: [], locked: true, on_list: false }
 
             // Not before the list is read: one may be on it.
-            backend.list = { me: me, guarded: true, role: "", members: [], chain: on }
-            panel.ask()
-            tryCompare(panel, "opened", true)
-            tryCompare(panel, "known", true)
+            var panel = people(listed(out, { settled: false }))
             verify(!all("askToEdit"))
-            on = Object.assign({}, on, { settled: true })
-            backend.list = { me: me, guarded: true, role: "", members: [ann], chain: on }
-            panel.read()
-            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "Ask to edit" })
+            compare(all("peopleTitle").text, "You are not in yet")
+            people(listed(out))
+            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "Ask to join" })
             wait(50)
-            top.calls = []
             mouseClick(all("askToEdit"))
-            tryVerify(function() { return top.calls.indexOf("ask_to_edit {}") >= 0 })
-            backend.list = { me: me, guarded: true, role: "", members: [ann], chain: on, asked_ms: Date.now() - 5 * 60000 }
-            panel.read()
+            sent("ask_to_edit {}")
+            people(listed(Object.assign({ asked_ms: Date.now() - 5 * 60000 }, out)))
             tryVerify(function() { return all("askToEdit").text === "Ask again" && all("askNote").text.indexOf("5 min ago") > 0 })
             verify(!all("acceptAsker"))
-            panel.close()
-            tryCompare(panel, "visible", false)
+            // On the list, and only the key is missing: nothing to ask of anyone.
+            people(listed({ role: "", members: [], locked: true, on_list: true }))
+            tryVerify(function() { return !all("askToEdit") })
+            // In, as a reader.
+            people(listed({ role: "reader", members: [{ key: eve, name: "eve", role: "admin" }, { key: me, name: "ann", role: "reader" }] }))
+            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "Ask to edit" })
+            closePeople(panel)
+
+            // The bar and the empty boards say it too.
+            backend.readOnly = true
+            compare(named("readOnlyNote").text, "read only")
+            backend.locked = true
+            compare(named("readOnlyNote").text, "waiting to be let in")
+            backend.readOnly = false; backend.locked = false
 
             // An admin is told, wherever they are, and answers.
             verify(!note.visible)
             backend.asking = 1
             tryCompare(note, "visible", true)
-            compare(note.text, "someone asks to edit")
-            backend.list = { me: me, guarded: true, role: "admin", members: [{ key: me, name: "me", role: "admin" }], chain: on,
-                             requests: [{ key: eve, chain: chain, name: "eve", asked_ms: Date.now() }] }
+            compare(note.text, "someone asks to join")
+            var asker = { key: eve, chain: chain, name: "eve", asked_ms: Date.now(), reads: false }
+            backend.list = listed({ requests: [asker] })
             mouseClick(note)
-            tryVerify(function() { return all("acceptAsker") })
+            tryVerify(function() { return all("acceptAsker") && all("acceptReader") })
             verify(!all("askToEdit"))
             wait(150)
             top.calls = []
+            mouseClick(all("acceptReader"))
+            sent('set_member {"member":{"key":"' + eve + '","name":"eve","role":"reader","chain":"' + chain + '"}}')
             mouseClick(all("acceptAsker"))
-            tryVerify(function() { return top.calls.indexOf('set_member {"member":{"key":"' + eve + '","name":"eve","role":"editor","chain":"' + chain + '"}}') >= 0 })
+            sent('set_member {"member":{"key":"' + eve + '","name":"eve","role":"editor","chain":"' + chain + '"}}')
             mouseClick(all("declineAsker"))
-            tryVerify(function() { return top.calls.indexOf('dismiss_asker {"key":"' + eve + '"}') >= 0 })
+            sent('dismiss_asker {"key":"' + eve + '"}')
+            people(listed({ requests: [Object.assign({}, asker, { reads: true })] }))
+            tryVerify(function() { return all("acceptAsker") && !all("acceptReader") })
             backend.asking = 0
-            panel.close()
-            tryCompare(panel, "visible", false)
-            backend.list = { me: me, guarded: false, role: "", members: [] }
-            top.calls = []
+            closePeople(panel)
         }
 
-        function test_a_list_goes_to_the_chain_and_invites_follow() {
+        function test_an_open_space_parts_and_is_brought_together() {
             reset([top.leaf("1", "alpha")])
-            var panel = findChild(view.item, "peoplePanel"), me = "aa".repeat(32), mine = "ab".repeat(32), channel = "cd".repeat(32)
-            var all = function(n) { return top.findBy(panel.contentItem, function(it) { return it.objectName === n && it.visible }) }
-            var list = function(more) {
-                var l = { me: me, my_chain: mine, guarded: true, role: "admin",
-                          members: [{ key: me, name: "ann", role: "admin" }] }
-                for (var k in more) l[k] = more[k]
-                return l
-            }
-            var chain = function(more) {
-                var c = { channel: channel, waiting: 0, settled: true, problem: "", refused: "" }
-                for (var k in more) c[k] = more[k]
-                return { chain: c }
-            }
-            backend.list = list({})
-            panel.ask()
-            tryCompare(panel, "opened", true)
-            tryVerify(function() { return all("toChain") })
+            var all = onPeople, was = backend.spaceId, id = "0123456789abcdef", line = "lab~" + id + "~" + channel.slice(0, 16)
+            backend.spaceId = "lab~" + id
+            backend.recentSpaces = ["lab~" + id, line, "lab~fedcba9876543210"]
+            wait(100)  // a new space closes the page
+            var panel = people(Object.assign({}, open, { my_chain: "" }))
+            compare(all("peopleTitle").text, "Anyone with the link can edit")
+            compare(panel.invite, "nool:lab~" + "5e".repeat(32))
+            verify(all("copyInvite") && !all("attachButton") && all("listNote").text.indexOf("blockchain module") > 0)
+            people(open)
+            tryVerify(function() { return all("attachButton") })
             wait(50)
-            top.calls = []
             // It costs something, so it is asked twice, and the first click does nothing yet.
-            mouseClick(all("toChain"))
+            mouseClick(all("attachButton"))
             tryVerify(function() { return all("listNote").text.indexOf("small fee") > 0 })
-            var sent = function() { return top.calls.filter(function(c) { return /^guard_space /.test(c) }) }
-            compare(sent(), [])
+            compare(done(), [])
             wait(450)
-            mouseClick(all("toChain"))
-            tryVerify(function() { return sent().length > 0 })
-            compare(sent(), ['guard_space {"guarded":true,"shared":true}'])
+            mouseClick(all("attachButton"))
+            sent("attach_list {}")
+            backend.spaceId = line
+            backend.list = listed({}, { waiting: 1, settled: false, problem: "no answer from the blockchain node" })
+            tryVerify(function() { return panel.opened && panel.guarded }, 3000, "it is shown where one went")
 
-            // On its way: said, and no invite yet, for the channel might still change.
-            backend.list = list(chain({ waiting: 1, settled: false, problem: "no answer from the blockchain node" }))
-            panel.read()
+            // On its way: said, and no invite yet, for the channel might still be someone else's.
             tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("no answer") > 0 })
-            verify(!all("copyInvite") && !all("guardButton") && !all("toChain"))
+            verify(!all("copyInvite") && !all("attachButton") && !all("copyChannel"))
             compare(all("channelId").text, channel)
             verify(!all("channelId").truncated)
-            verify(!all("copyChannel"))
-            backend.list = list(chain({}))
+            backend.list = listed({})
             tryVerify(function() { return all("copyInvite") }, 4000, "the page follows by itself")
             verify(!all("chainNote"))
-            compare(panel.invite, "nool:" + panel.space + "#" + channel)
+            compare(panel.invite, "nool:lab~" + id + "#" + channel)
             mouseClick(all("copyChannel"))
             compare(all("copyChannel").text, "Copied")
-            backend.list = list(chain({ refused: "this key is not an admin of the space" }))
-            panel.read()
+            people(listed({}, { refused: "this key is not an admin of the space" }))
             tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("did not go through") > 0 })
 
-            // A whole key carries both halves.
-            top.calls = []
-            all("newKey").text = "bb".repeat(32) + "bc".repeat(32); all("newName").text = "bob"; panel.add()
-            tryVerify(function() { return top.calls.indexOf('set_member {"member":{"key":"' + "bb".repeat(32) + '","name":"bob","role":"editor","chain":"' + "bc".repeat(32) + '"}}') >= 0 })
-            panel.close()
-            tryCompare(panel, "visible", false)
-            backend.list = { me: me, guarded: false, role: "", members: [] }
+            // What the open space has since is brought in, when asked twice.
+            compare(panel.kin, ["lab~" + id])
+            wait(50)
+            mouseClick(all("mergeSpace"))
+            compare(done(), [])
+            wait(450)
+            mouseClick(all("mergeSpace"))
+            sent('merge_space {"from":"lab~' + id + '"}')
+            tryVerify(function() { return all("mergedNote") })
+            closePeople(panel)
 
-            // The invite, pasted where a name goes.
+            // And in the open space, others find the copy.
+            backend.spaceId = "lab~" + id
+            wait(100)
+            people(Object.assign({ offers: [{ channel: channel, by: "ann", at_ms: Date.now() }] }, open))
+            tryVerify(function() { return all("takeOffer") && all("takeOffer").text === "Ask to join" })
+            wait(50)
+            mouseClick(all("takeOffer"))
+            sent('join_space {"space":"lab","origin":"' + id + '","channel":"' + channel + '"}')
+            people(Object.assign({ offers: [{ channel: channel, by: "ann", at_ms: Date.now(), line: line }] }, open))
+            tryVerify(function() { return all("takeOffer").text === "Open" })
+            wait(50)
+            mouseClick(all("takeOffer"))
+            sent('join_space {"space":"' + line + '"}')
+            closePeople(panel)
+            backend.recentSpaces = []
+            backend.spaceId = was
+            wait(100)
+        }
+
+        function test_a_link_pasted_where_a_name_goes() {
             var field = findChild(view.item, "spaceField"), landing = field
             while (landing && landing.spaceValid === undefined) landing = landing.parent
-            field.text = " nool:book-club#" + channel + " "
+            var secret = "5e".repeat(32), id = "0123456789abcdef"
+            top.calls = []
+            field.text = " nool:book-club~" + id + "#" + channel + " "
             verify(landing.spaceValid)
             compare(landing.spaceText, "book-club")
-            top.calls = []
             landing.go()
-            tryVerify(function() { return top.calls.indexOf('join_space {"space":"book-club","channel":"' + channel + '"}') >= 0 })
-            field.text = "nool:book-club#12"
-            verify(!landing.spaceValid)
-            // A private space's has its secret, and a name alone says who it is for.
-            var secret = "5e".repeat(32), said = function(c) { return function() { return top.calls.indexOf("join_space " + c) >= 0 } }
+            sent('join_space {"space":"book-club","origin":"' + id + '","channel":"' + channel + '"}')
             field.text = "nool:lab~" + secret; landing.go()
-            tryVerify(said('{"space":"lab","secret":"' + secret + '"}'))
-            field.text = "nool:lab~" + secret + "#" + channel; landing.go()
-            tryVerify(said('{"space":"lab","secret":"' + secret + '","channel":"' + channel + '"}'))
-            field.text = "nool:lab~" + secret.slice(1); verify(!landing.spaceValid)
-            field.text = "nool:lab"; verify(!landing.spaceValid, "a link cut short is no name")
-            field.text = "lab~1234"; verify(!landing.spaceValid)
+            sent('join_space {"space":"lab","secret":"' + secret + '"}')
+            // Cut short it is no link, and no name either.
+            ;["nool:lab~" + secret.slice(1), "nool:lab~" + secret + "#" + channel, "nool:lab~" + id + "#12", "nool:lab~" + id, "nool:lab#" + channel, "nool:lab", "lab~1234", "x".repeat(48)]
+                .forEach(function(t) { field.text = t; verify(!landing.spaceValid, t) })
             field.text = "lab"; landing.go()
-            tryVerify(said('{"space":"lab"}'))
-            var priv = top.findBy(landing, function(it) { return it.objectName === "space private" })
-            top.findBy(priv, function(it) { return it.clicked !== undefined }).clicked(null)
-            field.text = "lab"; compare(landing.making, true); landing.go()
-            tryVerify(said('{"space":"lab","private":true}'))
-            compare(view.item.spaceName("lab~0123456789abcdef"), "lab")
-            compare(view.item.spaceName("lab~0123456789abcdef", ["lab~0123456789abcdef", "lab"]), "lab")
-            compare(view.item.spaceName("lab~0123456789abcdef", ["lab~0123456789abcdef", "lab~fedc456789abcdef"]), "lab 0123")
+            sent('join_space {"space":"lab"}')
+            var name = view.item.spaceName, open = "lab~" + id
+            compare(name(open), "lab")
+            compare(name(open, [open, "labs~fedc456789abcdef"]), "lab")
+            compare(name(open, [open, "lab~fedc456789abcdef"]), "lab 0123")
+            compare(name(open + "~" + "cd".repeat(8), [open, open + "~" + "cd".repeat(8)]), "lab cdcd")
             field.text = ""
             top.calls = []
         }

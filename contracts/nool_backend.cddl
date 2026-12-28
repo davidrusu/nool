@@ -167,6 +167,8 @@ nool_view.get_view_state_response = {
   ; The open space has an editor list without this hub on it (the hub's space_status `access`):
   ; every gesture that edits fails with `read-only`.
   read_only: bool,
+  ; And a key that this hub lacks: nothing of it is read yet.
+  locked: bool,
   ; How many ask to edit the open space and wait for this user, an admin.
   asking: uint64,
   review: nool_view.review,
@@ -191,6 +193,7 @@ nool_view.view_state_changed_event = {
   ? presence: [* nool_view.peer],
   ? catching_up: bool,
   ? read_only: bool,
+  ? locked: bool,
   ? asking: uint64,
   ? review: nool_view.review,
   ? shown_version: nool_view.ref,
@@ -242,13 +245,14 @@ nool_view.pages_delta_event = {
 nool_view.start_request = {}
 nool_view.start_response = {} / { failure: nool_view.failure }
 
-; `channel`: from an invite, where the space's editor list is on the chain. `secret`: from the link
-; to a private space, whose name alone `space` then is. `private`: a new such space of that name.
+; `space`: one that was open here before, by its id (`<name>~<id>`); or a name, for a new one, or
+; with the `secret` of a link for the one that leads to; or with the `origin` and the `channel` of an
+; invite for one that goes by a list on the chain.
 nool_view.join_space_request = {
   space: tstr .size (1..64),
-  ? channel: nool_view.hex,
   ? secret: nool_view.hex,
-  ? private: bool,
+  ? origin: tstr .size (16),
+  ? channel: nool_view.hex,
 }
 nool_view.join_space_response = {} / { failure: nool_view.failure }
 
@@ -403,6 +407,11 @@ nool_view.deleted_page = {
 nool_view.trash_request = {}
 nool_view.trash_response = { pages: [* nool_view.deleted_page] } / { failure: nool_view.failure }
 
+; The headings of the space's documents: a link goes to one as `nool:<page>/<block>`.
+nool_view.heading = { page: nool_view.hex, block: nool_view.hex, text: tstr }
+nool_view.headings_request = {}
+nool_view.headings_response = { headings: [* nool_view.heading] } / { failure: nool_view.failure }
+
 ; AI agents on this computer, once let in: nool_module's agents_request.
 nool_view.agent = { name: tstr .size (0..64), at_ms: uint64, did: tstr }
 nool_view.agents_may = "nothing" / "read" / "comment" / "edit"
@@ -417,6 +426,10 @@ nool_view.agents_let_response = {} / { failure: nool_view.failure }
 
 nool_view.agents_set_request = { on: bool }
 nool_view.agents_set_response = {} / { failure: nool_view.failure }
+
+; How an agents_picture_event went: nool_module's agents_picture_request.
+nool_view.agents_picture_request = { id: uint64, ? data: bstr .size (0..4194304), ? failure: tstr }
+nool_view.agents_picture_response = {} / { failure: nool_view.failure }
 
 nool_view.put_back_request = { page: nool_view.hex }
 nool_view.put_back_response = {} / { failure: nool_view.failure }
@@ -441,7 +454,8 @@ nool_view.board_log_response = { entries: [* nool_view.board_log_entry] } / { fa
 
 ; -- who may edit --
 
-; A key is the 32 bytes of nool_module's member_key; the role is "admin" or "editor".
+; A key is the 32 bytes of nool_module's member_key; the role is "admin", "editor" or
+; "reader".
 ; `chain` is the other half of it (nool_module's chain_key): a list on the chain needs both.
 nool_view.member = {
   key: nool_view.hex,
@@ -459,23 +473,28 @@ nool_view.space_chain = {
   refused: tstr .size (0..512),
 }
 
-; Someone who asks to edit. `name` is what they call themselves; the key is theirs for certain.
+; Someone who asks to be let in, or who `reads` already and asks to edit. `name` is what they call themselves; the key is theirs for certain.
 nool_view.asker = {
   key: nool_view.hex,
   chain: nool_view.hex,
   name: tstr .size (0..64),
   asked_ms: uint64,
+  reads: bool,
 }
+
+; A list somebody made for this space. `line`: the space here that goes by it.
+nool_view.space_offer = { channel: nool_view.hex, by: tstr .size (0..64), at_ms: uint64, ? line: tstr .size (1..64) }
 
 ; `me` is this Nool's own key, `my_chain` its other half once there is a connection to the chain.
 ; `guarded`: only the members edit; otherwise anyone does. `role` is one's own: "" when not on the
-; list.
+; list, or when it cannot be read: a space that is `locked` has a key this Nool lacks, which it is
+; given by itself when it is `on_list`.
 nool_view.people_request = {}
 nool_view.people_response =
   {
     me: nool_view.hex,
     ? my_chain: nool_view.hex,
-    ; What a link to the space has in it, when it is private.
+    ; What a link to the space has in it.
     ? secret: nool_view.hex,
     guarded: bool,
     role: tstr .size (0..16),
@@ -483,8 +502,11 @@ nool_view.people_response =
     ? chain: nool_view.space_chain,
     ; For an admin: who waits for an answer. set_member with both keys says yes.
     requests: [* nool_view.asker],
-    ; When oneself asked, until one may edit.
+    ; When oneself asked, until it is granted.
     ? asked_ms: uint64,
+    locked: bool,
+    on_list: bool,
+    offers: [* nool_view.space_offer],
   } /
   { failure: nool_view.failure }
 
@@ -496,10 +518,15 @@ nool_view.connect_chain_request = {
 }
 nool_view.connect_chain_response = {} / { failure: nool_view.failure }
 
-; Only the people listed edit from here on, oneself the first admin; or anyone does. With `shared`
-; the list goes on the blockchain, which costs a fee.
-nool_view.guard_space_request = { guarded: bool, ? shared: bool }
-nool_view.guard_space_response = {} / { failure: nool_view.failure }
+; Parts a space with an editor list from the open one, and goes there: nool_module's space_attach.
+; It costs a fee.
+nool_view.attach_list_request = {}
+nool_view.attach_list_response = {} / { failure: nool_view.failure }
+
+; Brings what the space `from` has into the open one, both of one origin. `changed`: whether there
+; was anything.
+nool_view.merge_space_request = { from: tstr .size (1..64) }
+nool_view.merge_space_response = { changed: bool } / { failure: nool_view.failure }
 
 nool_view.set_member_request = { member: nool_view.member }
 nool_view.set_member_response = {} / { failure: nool_view.failure }
@@ -694,7 +721,7 @@ nool_view.open_def = { object: nool_view.hex, path: tstr }
 nool_view.set_block = { object: nool_view.hex, height: int32, ? picture: nool_view.picture, defs: [* nool_view.def], mistakes: [* nool_view.mistake], limit: uint32, took: uint32, waits: bool, ? doing: tstr }
 ; `writing`: the formula the caret is in, by where it begins.
 nool_view.writing = { object: nool_view.hex, at: uint32 }
-nool_view.typeset_request = { width: int32, scale: int32, ink: tstr .size (7..7), ? since: uint32, open: [* nool_view.open_def], ? writing: nool_view.writing, ? card: nool_view.hex }
+nool_view.typeset_request = { width: int32, scale: int32, ink: tstr .size (7..7), ? since: uint32, open: [* nool_view.open_def], ? writing: nool_view.writing, ? card: nool_view.hex, ? face: int32 }
 nool_view.typeset_response =
   { page: nool_view.hex, said: uint32, blocks: [* nool_view.set_block], gone: [* nool_view.hex], formatting: [* nool_view.mistake], ? laying: uint32 } /
   { failure: nool_view.failure }
@@ -932,6 +959,9 @@ nool_view.canvas_changed_event = { space: tstr .size (0..64) }
 
 ; Put the caret in this block after a structural change.
 nool_view.focus_block_event = { object: nool_view.hex, caret: uint32 }
+
+; An agent puts the picture at `path` on a page: the host makes it ready, as one a person adds.
+nool_view.agents_picture_event = { id: uint64, path: tstr }
 
 ; Focus the title field (after a new page).
 nool_view.focus_title_event = { focus: bool }

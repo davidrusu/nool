@@ -140,19 +140,20 @@ Item {
         ask()
     }
     readonly property string page: source ? view.currentPage : ""
-    // The last pages as they were shown, or are to be: { page, look, made }. One that is opened
-    // again is there at once, and set anew behind that.
+    // The last pages as they were shown, or are to be: { page, look, made, urls }. One that is
+    // opened again is there at once, and set anew behind that.
     property var pages: []
     property string was: ""
-    function keep(page, look, made) {
+    function keep(page, look, made, urls) {
         forget(function(p) { return p.page === page })
-        pages = [{ page: page, look: look, made: made }].concat(pages)
+        pages = [{ page: page, look: look, made: made, urls: urls }].concat(pages)
         forget(function(p, i) { return i >= 8 })
     }
     function forget(which) {
         var gone = pages.filter(which)
         pages = pages.filter(function(p) { return gone.indexOf(p) < 0 })
-        gone.forEach(function(p) { for (var o in p.made) if (p.made[o].picture) release(p.made[o].picture.url) })
+        gone.forEach(function(p) { release(p.urls, {}) })
+        return gone.length > 0
     }
     // A page that may be opened next.
     property string next: ""
@@ -162,10 +163,10 @@ Item {
         next = object
         view.hub.direct("typeset", { width: Number(l[0]), scale: Number(l[1]), ink: l[2], open: [], card: object }, function(r) {
             typst.next = ""
-            var made = {}, blocks = view.plainList(r.blocks)
+            var made = {}, urls = {}, blocks = view.plainList(r.blocks)
             if (object === typst.page || of !== look || blocks.some(function(b) { return b.waits })) return
-            blocks.forEach(function(b) { made[b.object] = typst.block(b, undefined, true) })
-            typst.keep(object, of, made)
+            blocks.forEach(function(b) { made[b.object] = typst.block(b, undefined, true, urls) })
+            typst.keep(object, of, made, urls)
         }, function() { typst.next = "" })
     }
     Connections {
@@ -173,16 +174,14 @@ Item {
         function onJoinedSpaceChanged() { typst.forget(function() { return true }) }
     }
     onPageChanged: {
-        if (was !== "" && Object.keys(made).length > 0) keep(was, shownLook, made)
-        else for (var name in urls) release(urls[name].url)
+        if (was !== "" && Object.keys(made).length > 0) keep(was, shownLook, made, urls)
+        else release(urls, {})
         was = page
         shownLook = look
         var had = pages.filter(function(p) { return p.page === page && p.look === look })[0]
         if (had) pages = pages.filter(function(p) { return p !== had })
         made = had ? had.made : ({})
-        var of = {}
-        for (var o in made) if (made[o].picture) of[made[o].picture.name] = made[o].picture
-        urls = of
+        urls = had ? had.urls : ({})
         said = 0
         opened = []
         run = []
@@ -232,7 +231,7 @@ Item {
         var place = {}, runs = -1
         view.flatLeaves.forEach(function(n, i) { place[n.obj] = i })
         news.forEach(function(b) { if (b.waits && b.doing !== undefined) runs = place[b.object] })
-        news.forEach(function(b) { now[b.object] = block(b, were[b.object], runs < 0 || place[b.object] < runs) })
+        news.forEach(function(b) { now[b.object] = block(b, were[b.object], runs < 0 || place[b.object] < runs, urls) })
         made = now
         news.forEach(function(b) { tell(b.object) })
         var shown = {}, waits = false, first = "", running = null
@@ -243,7 +242,7 @@ Item {
             waits = waits || it.waits
             if (it.mistakes.length > 0 && (first === "" || place[o] < place[first])) first = o
         }
-        for (var name in urls) if (!shown[name]) release(urls[name].url)
+        release(urls, shown)
         urls = shown
         at = running
         laying = r.laying === undefined || !waits || r.laying < brief ? -1 : r.laying / 1000
@@ -257,8 +256,9 @@ Item {
         var l = Maps.m.leafRegistry[object]
         if (l) l.made = made[object]
     }
-    // What is shown of a block now. `ran`: it is known what it defines.
-    function block(b, was, ran) {
+    // What is shown of a block now. `ran`: it is known what it defines. `urls`: the pictures its
+    // page has, and each once.
+    function block(b, was, ran, urls) {
         var p = b.picture, wrong = b.mistakes || []
         if (was && !was.known) was = undefined
         if (b.waits || !p && wrong.length > 0 && was) {
@@ -278,7 +278,7 @@ Item {
         return {
             height: b.height * px / 100,
             old: false,
-            picture: p ? urls[p.name] || picture(p) : null,
+            picture: p ? urls[p.name] || (urls[p.name] = picture(p)) : null,
             defs: view.plainList(b.defs),
             mistakes: wrong,
             broken: wrong.length > 0,  // or it was, and is not made again yet
@@ -288,7 +288,7 @@ Item {
     function picture(p) {
         var u = px / 100
         return {
-            name: p.name, url: view.sandboxUrl(p.data_url || ""), text: p.text || "",
+            name: p.name, url: view.pictures.take(p.data_url), text: p.text || "",
             // Drawn with as much around it on the left as on the right.
             x: (column - p.width * u) / 2, y: p.top * u, w: p.width * u, h: p.height * u,
             lines: view.plainList(p.lines).map(function(l) {
@@ -302,7 +302,9 @@ Item {
             links: view.plainList(p.links).map(function(l) { return { to: l.to, x: l.x * u, y: l.y * u, w: l.width * u, h: l.height * u } }),
         }
     }
-    function release(url) {
-        if (typeof SandboxImages !== "undefined" && SandboxImages && url) SandboxImages.release(url)
+    // Of these pictures, those that are not still `shown`.
+    function release(urls, shown) {
+        for (var name in urls) if (!shown[name]) view.pictures.drop(urls[name].url)
     }
+    function forgetOne() { var last = pages[pages.length - 1]; return forget(function(p) { return p === last }) }
 }

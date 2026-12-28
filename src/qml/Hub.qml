@@ -108,7 +108,7 @@ QtObject {
         if (object) args.object = object
         direct("announce_presence", object ? based(args) : args)
     }
-    // `by`: what a link had beside the name, { secret, channel }, or { private: true } for a new one.
+    // `by`: what a link had beside the name, { secret } or { origin, channel }. A name without is a new space's.
     function joinSpace(space, by) {
         view.titleField.commit()
         call("join_space", Object.assign({ space: space }, by))
@@ -201,7 +201,7 @@ QtObject {
             Maps.m.imagePending[artifact] = undefined
             if (Maps.m.originals[artifact] === "shown")
                 return
-            var url = r && r.data_url ? view.sandboxUrl(r.data_url) : ""
+            var url = view.pictures.take(r && r.data_url)
             if (url === "")
                 return
             Maps.m.imageCache[artifact] = url

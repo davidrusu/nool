@@ -4,8 +4,9 @@
 //!
 //! cargo run --example access -- <nool_lcn_hub.dylib> <nool_lcn_ui.dylib> <empty dir>
 //!
-//! With NODE and FUNDS set (a local chain's node and a wallet key of it), a second
-//! space's list goes on the chain, and the two learn of every change from there.
+//! With NODE and FUNDS set (a local chain's node and a wallet key of it), one parts a space
+//! with a list on the chain from an open one, and the other finds it, asks, is let in and removed;
+//! that alone.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -103,125 +104,149 @@ fn hub(host: &Host, method: &str, fields: &[(&str, Value)]) -> Value {
     v
 }
 
+fn state(host: &Host, k: &str) -> Value {
+    get(&call(host, "get_view_state", &[]), k).cloned().unwrap_or_else(|| panic!("no {k}"))
+}
+
+fn space_id(host: &Host) -> String {
+    text(&state(host, "space_id")).unwrap()
+}
+
+fn rows(host: &Host) -> usize {
+    match get(&call(host, "pages_snapshot", &[]), "rows") {
+        Some(Value::Array(r)) => r.len(),
+        r => panic!("{r:?}"),
+    }
+}
+
+fn soon(what: &str, secs: u64, want: impl Fn() -> bool) {
+    let t0 = Instant::now();
+    while !want() {
+        assert!(t0.elapsed() < Duration::from_secs(secs), "{what}: not after {secs} s");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("{what}: ok, after {:.1?}", t0.elapsed());
+}
+
+/// The first starts a space of that name, and the second opens it by its link.
+fn share<'a>(host: &dyn Fn(usize) -> &'a Host, name: &str) -> String {
+    call(host(1), "join_space", &[("space", Value::text(name))]);
+    let secret = get(&call(host(1), "people", &[]), "secret").and_then(text).expect("a link");
+    call(host(2), "join_space", &[("space", Value::text(name)), ("secret", Value::text(&secret))]);
+    assert_eq!(space_id(host(1)), space_id(host(2)));
+    secret
+}
+
 fn on_the_chain<'a>(host: &dyn Fn(usize) -> &'a Host) {
     let of = |v: &Value, k: &str| get(v, k).and_then(text).unwrap();
+    let is = |v: &Value, k: &str| get(v, k) == Some(&Value::Bool(true));
+    let list = |v: &Value, k: &str| match get(v, k) {
+        Some(Value::Array(a)) => a.clone(),
+        a => panic!("{k}: {a:?}"),
+    };
     let people = |who: usize| call(host(who), "people", &[]);
-    let wait = |who: usize, what: &str, want: &dyn Fn(&Value) -> bool| {
-        let t0 = Instant::now();
-        loop {
-            let p = people(who);
-            if want(&p) {
-                println!("{what}: ok, after {:.1?}", t0.elapsed());
-                return p;
-            }
-            assert!(t0.elapsed() < Duration::from_secs(120), "{what}: {p:?}");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    };
-    let read_only = |who: usize| get(&call(host(who), "get_view_state", &[]), "read_only") == Some(&Value::Bool(true));
-    let turns = |who: usize, what: &str, want: bool| {
-        let t0 = Instant::now();
-        while read_only(who) != want {
-            assert!(t0.elapsed() < Duration::from_secs(60), "{what}");
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        println!("{what}: ok, after {:.1?}", t0.elapsed());
-    };
     let node = Value::text(&std::env::var("NODE").expect("NODE"));
     let funds = Value::text(&std::env::var("FUNDS").expect("FUNDS"));
     call(host(1), "connect_chain", &[("node", node.clone()), ("funds", funds)]);
     call(host(2), "connect_chain", &[("node", node)]);
-    call(host(1), "join_space", &[("space", Value::text("onchain"))]);
-    call(host(1), "guard_space", &[("guarded", Value::Bool(true)), ("shared", Value::Bool(true))]);
-    assert!(!read_only(1), "it is in force here at once");
-    let settled = |p: &Value| get(p, "chain").and_then(|c| get(c, "settled")) == Some(&Value::Bool(true));
-    let p = wait(1, "a list is on the chain", &settled);
-    let channel = get(get(&p, "chain").unwrap(), "channel").unwrap().clone();
+    share(host, "onchain");
+    let open = space_id(host(1));
+    call(host(1), "new_page", &[]);
+    soon("the open space has its page", 20, || rows(host(2)) == 1);
+    call(host(1), "attach_list", &[]);
+    let line = space_id(host(1));
+    assert!(line.starts_with(&open) && line != open);
+    assert_eq!((rows(host(1)), is(&people(1), "locked"), state(host(1), "read_only")), (1, false, Value::Bool(false)), "in force at once");
+    soon("the list is on the chain", 120, || get(&people(1), "chain").is_some_and(|c| is(c, "settled")));
 
-    call(host(2), "join_space", &[("space", Value::text("onchain")), ("channel", channel)]);
-    let count = |p: &Value| matches!(get(p, "members"), Some(Value::Array(m)) if m.len() == 1);
-    let p2 = wait(2, "someone invited reads it", &count);
-    assert!(read_only(2) && of(&p2, "role").is_empty());
-
-    let map = |f: &[(&str, Value)]| Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect());
-    // It asks to edit; turned down, it asks again.
-    let asker = |p: &Value| match get(p, "requests") {
-        Some(Value::Array(r)) => r.first().cloned(),
-        r => panic!("{r:?}"),
-    };
-    let asked = |p: &Value| asker(p).is_some();
-    assert!(!asked(&people(1)) && get(&p2, "asked_ms").is_none());
-    call(host(2), "ask_to_edit", &[]);
-    assert!(get(&people(2), "asked_ms").is_some());
-    let first = asker(&wait(1, "the first hears it asked", &asked)).unwrap();
+    // Those in the open space are told, and ask to be let in.
+    soon("the open space tells of it", 60, || list(&people(2), "offers").len() == 1);
+    let channel = get(&list(&people(2), "offers")[0], "channel").unwrap().clone();
+    let origin = Value::text(open.split('~').nth(1).unwrap());
+    call(host(2), "join_space", &[("space", Value::text("onchain")), ("origin", origin), ("channel", channel)]);
+    assert_eq!(space_id(host(2)), line);
+    assert_eq!((state(host(2), "locked"), rows(host(2))), (Value::Bool(true), 0));
+    let asked = || !list(&people(1), "requests").is_empty();
+    soon("the first hears that it asks", 60, asked);
+    let (first, p2) = (list(&people(1), "requests")[0].clone(), people(2));
     assert_eq!((of(&first, "key"), of(&first, "chain")), (of(&p2, "me"), of(&p2, "my_chain")));
+    assert!(!is(&first, "reads") && !is(&p2, "on_list"));
     call(host(1), "dismiss_asker", &[("key", Value::text(&of(&first, "key")))]);
-    assert!(!asked(&people(1)));
+    assert!(!asked());
     std::thread::sleep(Duration::from_millis(20));
     call(host(2), "ask_to_edit", &[]);
-    let again = asker(&wait(1, "turned down, it asks again", &asked)).unwrap();
-    let second = [("key", Value::text(&of(&again, "key"))), ("chain", Value::text(&of(&again, "chain"))),
-                  ("name", Value::text("bob")), ("role", Value::text("editor"))];
-    call(host(1), "set_member", &[("member", map(&second))]);
-    turns(2, "added by the first, the second may edit", false);
-    let role = of(&people(2), "role");
-    assert_eq!(role, "editor");
-    assert!(!asked(&people(1)) && get(&people(2), "asked_ms").is_none(), "answered on both sides");
-    call(host(2), "new_page", &[]);
-    let pages = |who: usize| match get(&call(host(who), "pages_snapshot", &[]), "rows") {
-        Some(Value::Array(r)) => r.len(),
-        r => panic!("{r:?}"),
+    soon("turned down, it asks again", 30, asked);
+
+    let map = |f: &[(&str, Value)]| Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect());
+    let role = |role: &str| {
+        let second = [("key", Value::text(&of(&first, "key"))), ("chain", Value::text(&of(&first, "chain"))),
+                      ("name", Value::text("bob")), ("role", Value::text(role))];
+        call(host(1), "set_member", &[("member", map(&second))]);
     };
-    let (t0, want) = (Instant::now(), pages(2));
-    while pages(1) != want {
-        assert!(t0.elapsed() < Duration::from_secs(20), "{} pages, not {want}", pages(1));
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    println!("and what it writes arrives: ok, after {:.1?}", t0.elapsed());
+    role("reader");
+    soon("let in to read, it is given the key", 60, || state(host(2), "locked") == Value::Bool(false));
+    soon("and what is there", 30, || rows(host(2)) == 1);
+    assert_eq!((state(host(2), "read_only"), of(&people(2), "role").as_str()), (Value::Bool(true), "reader"));
+    assert!(!asked() && get(&people(2), "asked_ms").is_none(), "answered on both sides");
+    role("editor");
+    soon("made an editor, it may write", 60, || state(host(2), "read_only") == Value::Bool(false));
+    call(host(2), "new_page", &[]);
+    soon("which the first gets", 20, || rows(host(1)) == 2);
+
+    // Removed, it has what it had, and nothing that is written after.
     call(host(1), "remove_member", &[("key", Value::text(&of(&p2, "me")))]);
-    turns(2, "removed, it may not", true);
+    soon("removed, it is shut out", 60, || state(host(2), "locked") == Value::Bool(true));
+    call(host(1), "new_page", &[]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!((rows(host(1)), rows(host(2))), (3, 2), "the new key is not theirs");
+
+    // The open space went on by itself, and is brought in by hand.
+    call(host(2), "join_space", &[("space", Value::text(&open))]);
+    call(host(2), "new_page", &[]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((rows(host(1)), rows(host(2))), (3, 2));
+    let merged = call(host(1), "merge_space", &[("from", Value::text(&open))]);
+    assert!(is(&merged, "changed"));
+    soon("what the open space has is brought in", 20, || rows(host(1)) == 4);
+    assert!(!is(&call(host(1), "merge_space", &[("from", Value::text(&open))]), "changed"));
 }
 
-/// A private space of the public one's name: the one who only knows the name learns nothing of it,
-/// and with the link reads it all.
-fn in_private<'a>(host: &dyn Fn(usize) -> &'a Host) {
+/// Who only knows a space's name learns nothing of it, and with the link reads it all.
+fn by_link<'a>(host: &dyn Fn(usize) -> &'a Host) {
     const SAID: &str = "only for those with the link";
-    let rows = |who: usize| match get(&call(host(who), "pages_snapshot", &[]), "rows") {
-        Some(Value::Array(rows)) => rows.len(),
-        _ => panic!("no rows"),
-    };
-    call(host(2), "join_space", &[("space", Value::text("diary"))]);
-    call(host(1), "join_space", &[("space", Value::text("diary")), ("private", Value::Bool(true))]);
-    let space = |who: usize| get(&call(host(who), "get_view_state", &[]), "space_id").and_then(text).unwrap();
-    assert!(space(1).starts_with("diary~") && space(2) == "diary");
+    let name = ("space", Value::text("diary"));
+    for who in 1..=2 {
+        call(host(who), "join_space", &[name.clone()]);
+    }
+    let mine = space_id(host(1));
+    assert!(mine.starts_with("diary~") && space_id(host(2)) != mine);
     call(host(1), "new_page", &[]);
     let Some(Value::Array(all)) = get(&call(host(1), "pages_snapshot", &[]), "rows").cloned() else { panic!("no rows") };
     let page = get(&all[0], "obj").and_then(text).unwrap();
     call(host(1), "rename_page", &[("title", Value::text(SAID))]);
     std::thread::sleep(Duration::from_secs(3));
-    assert_eq!((rows(1), rows(2)), (1, 0), "the name alone shows nothing");
+    assert_eq!((rows(host(1)), rows(host(2))), (1, 0), "the name alone shows nothing");
     let link = get(&call(host(1), "people", &[]), "secret").and_then(text).expect("a link");
-    call(host(2), "join_space", &[("space", Value::text("diary")), ("secret", Value::text(&link))]);
-    assert_eq!(space(1), space(2));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while rows(2) != 1 {
-        assert!(Instant::now() < deadline, "the link does not lead there");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    call(host(2), "join_space", &[name, ("secret", Value::text(&link))]);
+    assert_eq!(space_id(host(2)), mine);
+    soon("the link leads there", 20, || rows(host(2)) == 1);
     call(host(2), "open_page", &[("page", Value::text(&page))]);
     call(host(2), "leave_space", &[]);
-    call(host(2), "join_space", &[("space", Value::text(&space(1)))]);
-    assert_eq!(rows(2), 1, "it opens again without the link");
+    call(host(2), "join_space", &[("space", Value::text(&mine))]);
+    assert_eq!(rows(host(2)), 1, "it opens again without the link");
+    all_sealed(&[SAID, &link]);
+}
 
+fn all_sealed(not: &[&str]) {
     let sent = SENT.lock().unwrap();
     let has = |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
     assert!(sent.len() > 10);
+    let not: Vec<&str> = not.iter().chain(&["diary", "access", "onchain"]).copied().collect();
     for (_, topic, bytes) in sent.iter() {
         assert!(bytes[0] == 0xC7 && bytes.len() % 256 == 46, "{topic}: not encrypted");
-        assert!(!topic.contains("diary") && !topic.contains("access"), "{topic}");
-        assert!([SAID, "diary", "access", &link].iter().all(|w| !has(bytes, w)), "{topic}: in plain");
+        assert!(not.iter().all(|w| !topic.contains(w) && !has(bytes, w)), "{topic}: in plain");
     }
-    println!("private: {} messages, none to be read", sent.len());
+    println!("{} messages, none to be read", sent.len());
 }
 
 fn main() {
@@ -252,25 +277,31 @@ fn main() {
     let host = |who: usize| unsafe { &*(hosts[who - 1] as *const Host) };
     for who in 1..=2 {
         call(host(who), "start", &[]);
-        call(host(who), "join_space", &[("space", Value::text("access"))]);
     }
+    if std::env::var_os("NODE").is_some() {
+        on_the_chain(&host);
+        all_sealed(&[]);
+        println!("done");
+        std::process::exit(0);
+    }
+    share(&host, "access");
+    let space = space_id(host(1));
     std::thread::sleep(Duration::from_secs(3));
     let key = |who: usize| get(&hub(host(who), "identity", &[]), "key").expect("a key").clone();
     let keys = [key(1), key(2)];
     assert_ne!(keys[0], keys[1]);
-    // What an admin's list looks like once it is on the other's hub too (space_access_set); the
-    // first keeps its own through the calls the People page makes.
+    // A list set by hand on each hub (space_access_set), as the chain would tell them of it.
     let map = |f: &[(&str, Value)]| Value::Map(f.iter().map(|(k, v)| (Value::text(k), v.clone())).collect());
     let allow = |who: usize, editors: &[Value]| {
         let role = |i| Value::text(if i == 0 { "admin" } else { "editor" });
         let members = editors.iter().enumerate();
         let members = members.map(|(i, k)| map(&[("key", k.clone()), ("name", Value::text("x")), ("role", role(i))])).collect();
-        hub(host(who), "space_access_set", &[("space", Value::text("access")), ("members", Value::Array(members))]);
+        hub(host(who), "space_access_set", &[("space", Value::text(&space)), ("members", Value::Array(members))]);
     };
     let people = |who: usize| call(host(who), "people", &[]);
     let hex_of = |who: usize| get(&people(who), "me").and_then(text).unwrap();
     assert_eq!(get(&people(1), "guarded"), Some(&Value::Bool(false)));
-    call(host(1), "guard_space", &[("guarded", Value::Bool(true))]);
+    allow(1, &keys[..1]);
     let mine = people(1);
     assert_eq!((get(&mine, "guarded"), get(&mine, "role").and_then(text).as_deref()), (Some(&Value::Bool(true)), Some("admin")));
     println!("the first is the space's admin: ok");
@@ -373,15 +404,12 @@ fn main() {
     until(2, &object, |t| t.contains("four ") && t.contains("BAD "));
     std::thread::sleep(Duration::from_secs(6));
     until(1, &object, |t| t == "four three draft two one");
-    let health = hub(host(1), "space_status", &[("space", Value::text("access"))]);
+    let health = hub(host(1), "space_status", &[("space", Value::text(&space))]);
     let refused = get(&health, "status").and_then(|s| get(s, "refused_frames")).cloned();
     assert!(matches!(refused, Some(Value::Uint(n)) if n > 0), "refused_frames: {refused:?}");
     println!("a removed editor's edits stay out: ok ({refused:?} refused)");
 
-    in_private(&host);
-    if std::env::var_os("NODE").is_some() {
-        on_the_chain(&host);
-    }
+    by_link(&host);
 
     for h in hosts {
         unsafe { drop(Box::from_raw(h as *mut Host)) };

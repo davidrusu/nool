@@ -361,7 +361,8 @@ Rectangle {
                 return
             hydrated = true
             hub.call("start", {}, function() {
-                if (root.joinedSpace === "" && root.lastSpace !== "")
+                // By its id alone: a mere name would make a new, empty space of that name.
+                if (root.joinedSpace === "" && root.lastSpace.includes("~"))
                     hub.joinSpace(root.lastSpace)
             })
             hub.setHandle(root.handle)
@@ -550,33 +551,29 @@ Rectangle {
     function showOriginal(artifact, dataUrl) {
         if (Maps.m.originals[artifact] !== "asked")
             return
-        var url = dataUrl ? sandboxUrl(dataUrl) : ""
+        var url = pictures.take(dataUrl)
         if (url === "")
             return
         var preview = Maps.m.imageCache[artifact]
         Maps.m.originals[artifact] = "shown"
         Maps.m.imageCache[artifact] = url
         imageCacheRev++
-        if (preview && preview !== url && typeof SandboxImages !== "undefined" && SandboxImages)
-            SandboxImages.release(preview)
+        pictures.drop(preview)
     }
-    // A data:image/png|jpeg URL as something this sandboxed engine loads.
-    function sandboxUrl(dataUrl) {
-        if (typeof SandboxImages === "undefined" || !SandboxImages)
-            return dataUrl  // outside Basecamp (a plain qml runner)
-        return SandboxImages.sourceFor(dataUrl)
+    readonly property Pictures pictures: Pictures {
+        makeRoom: function() { return typst.forgetOne() || faces.forgetOne() }
     }
     // Embed atoms render as sized transparent images.
-    readonly property string blankImage: sandboxUrl(KbText.BLANK_PNG)
+    readonly property string blankImage: pictures.take(KbText.BLANK_PNG)
 
     readonly property string hubStatus: d.backend ? d.backend.hubStatus : "stopped"
     readonly property string joinedSpace: d.backend ? d.backend.spaceId : ""
-    // A private space is its name and an id, which only matters between two of one name.
-    function isPrivate(space) { return space.indexOf("~") > 0 }
+    // A space is its name and an id, and one with a list its channel: only between two of one name
+    // does the rest matter.
     function spaceName(space, among) {
-        var name = space.split("~")[0]
-        var twice = (among || []).some(function(s) { return s !== space && isPrivate(s) && s.split("~")[0] === name })
-        return isPrivate(space) && twice ? name + " " + space.substr(name.length + 1, 4) : name
+        var parts = space.split("~"), name = parts[0]
+        var twice = (among || []).some(function(s) { return s !== space && s.split("~")[0] === name })
+        return twice ? name + " " + parts[parts.length - 1].slice(0, 4) : name
     }
     readonly property string currentPage: d.backend ? d.backend.currentPage : ""
     readonly property var comments: (d.ready && d.backend && d.backend.comments) || []
@@ -587,6 +584,8 @@ Rectangle {
     readonly property bool catchingUp: !!(d.ready && d.backend && d.backend.catchingUp)
     // The space has an editor list, and this Nool is not on it.
     readonly property bool readOnly: !!(d.ready && d.backend && d.backend.readOnly)
+    // And a key that this Nool was not given yet.
+    readonly property bool locked: !!(d.ready && d.backend && d.backend.locked)
     readonly property int asking: d.ready && d.backend ? Number(d.backend.asking || 0) : 0
     // The version of the open document that is shown; "" is the draft, the one that is written in.
     readonly property string shownVersion: (d.ready && d.backend && d.backend.shownVersion) || ""
@@ -595,7 +594,7 @@ Rectangle {
     readonly property var trashed: (d.ready && d.backend && d.backend.trashed) || ({ on: false, author: "", at_ms: 0 })
     readonly property bool pageReadOnly: readOnly || shownVersion !== "" || trashed.on
     function sayReadOnly() {
-        toast.show(readOnly ? "you can read this space, not change it: ask on its people page"
+        toast.show(readOnly ? (locked ? "this space is not open to you yet: see its people page" : "you can read this space, not change it: ask on its people page")
                  : trashed.on ? (trashed.author || "someone") + " deleted this page — put it back to change it"
                  : "this is a committed version — go back to the draft to change it", th.amber)
     }
@@ -1487,9 +1486,7 @@ Rectangle {
             noteOpened(currentPage)
             restorePage = false
         }
-        for (var a in Maps.m.imageCache)
-            if (typeof SandboxImages !== "undefined" && SandboxImages)
-                SandboxImages.release(Maps.m.imageCache[a])
+        for (var a in Maps.m.imageCache) pictures.drop(Maps.m.imageCache[a])
         Maps.m.imageCache = {}
         Maps.m.imagePending = {}
         Maps.m.originals = {}
@@ -1583,7 +1580,7 @@ Rectangle {
                 // (QQuickContext2D::flush double-free). The sandbox loads
                 // neither files nor data: URLs; SandboxImages serves the PNG.
                 Qt.callLater(function() {
-                    var url = root.sandboxUrl(sheet.toDataURL("image/png"))
+                    var url = root.pictures.take(sheet.toDataURL("image/png"))
                     Maps.m.mathPending[job.key] = undefined
                     if (url !== "") {
                         Maps.m.mathCache[job.key] = { url: url, w: Math.ceil(layout.w / 2), h: Math.ceil(layout.h / 2), asc: layout.asc / 2 }
@@ -1630,6 +1627,18 @@ Rectangle {
     function visit(obj) {
         if (obj !== (trail.heading || currentPage)) hub.openPage(obj)
         else trail.leave()
+    }
+    // Where a link leads: a page, or `<page>/<block>`.
+    function goTo(link) {
+        var to = link.split("/")
+        visit(to[0])
+        if (to[1]) trail.seek(to[1])
+    }
+    // Scrolls to a block, once it is there.
+    function bring(obj) {
+        if (unbuilt && !Maps.m.leafRegistry[obj]) build(0)
+        var leaf = Maps.m.leafRegistry[obj]
+        if (leaf) revealTop(leaf, 0)
     }
     function leaveCanvasFor(obj, dag) {
         visit(obj)
@@ -1811,6 +1820,7 @@ Rectangle {
             proseFont: root.proseFont
             hub: hub
             readOnly: root.readOnly
+            locked: root.locked
             space: root.joinedSpace
             currentPage: root.currentPage
             pageRows: d.pagesView

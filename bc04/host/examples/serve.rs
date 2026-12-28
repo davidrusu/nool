@@ -29,6 +29,17 @@ unsafe extern "C" fn view_event(_: *mut c_void, name: *const c_char, data: *cons
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     let bytes = unsafe { std::slice::from_raw_parts(data, len) };
     let data = decode(bytes, &DecodeOptions::STRICT).map(|v| to_json(&v)).unwrap_or_default();
+    if name == "nool_view.agents_picture_event" {
+        // As the shim does, but that a camera's words stay in, and there is no storage network.
+        std::thread::spawn(move || {
+            let made = match std::fs::read(data["path"].as_str().unwrap()) {
+                Ok(b) if b.len() < 120_000 => (Value::text("data"), Value::Bytes(b)),
+                _ => (Value::text("failure"), Value::text("there is no storage here")),
+            };
+            ask("agents_picture", Value::Map(vec![(Value::text("id"), Value::Uint(data["id"].as_u64().unwrap())), made]));
+        });
+        return;
+    }
     EVENTS.lock().unwrap().push(json!({ "name": name, "data": data }));
     SOME.notify_one();
 }

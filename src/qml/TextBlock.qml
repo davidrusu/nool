@@ -464,6 +464,7 @@ FocusScope {
     function edit(e) {
         if (!e || !view.session.ready) return false
         if (view.pageReadOnly) { view.sayReadOnly(); return false }
+        view.trail.stay()
         if (e.removed > 0) localRemove(e.pos, e.removed)
         if (e.inserted !== "") localInsert(e.pos, e.inserted)
         forceRender = true
@@ -524,7 +525,7 @@ FocusScope {
     }
     function linkOver(a, b, to, name) { edit({ pos: a, removed: b - a, inserted: '#link("' + to + '")[' + name + "]" }) }
     function follow(to) {
-        if (to.indexOf("nool:") === 0) view.hub.openPage(to.substring(5))
+        if (to.indexOf("nool:") === 0) view.goTo(to.substring(5))
         else if (to.indexOf("y:") === 0) { view.trail.leave(); view.typst.goDown(Number(to.substring(2))) }
         else if (/^(https?|mailto):/i.test(to)) Qt.openUrlExternally(to)
     }

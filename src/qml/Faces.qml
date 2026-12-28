@@ -25,9 +25,22 @@ Item {
         wanted = []
         at = null
     }
-    function drop(face) {
-        if (typeof SandboxImages !== "undefined" && SandboxImages)
-            face.parts.forEach(function(p) { if (p.url) SandboxImages.release(p.url) })
+    function drop(face) { face.parts.forEach(function(p) { view.pictures.drop(p.url) }) }
+    // `of` without a page's face; the one that was made first is the first there.
+    function without(page) {
+        var left = {}
+        for (var p in of) if (p !== page) left[p] = of[p]
+        return left
+    }
+    // For others there is no room else. It is made again when its card is next seen.
+    function forgetOne() {
+        for (var page in of) {
+            var was = of[page]
+            of = without(page)
+            drop(was)
+            return true
+        }
+        return false
     }
     function want(page, set) {
         var has = of[page]
@@ -44,7 +57,7 @@ Item {
     }
     function ask() {
         var it = at
-        view.hub.direct("typeset", { width: Math.round(column * 100), scale: Math.round(85 * Screen.devicePixelRatio), ink: it.ink, open: [], card: it.page },
+        view.hub.direct("typeset", { width: Math.round(column * 100), scale: Math.round(85 * Screen.devicePixelRatio), ink: it.ink, open: [], card: it.page, face: Math.round(enough * 100) },
                         function(r) { if (faces.at === it) faces.show(it, r) },
                         function() { if (faces.at === it) faces.done() })
     }
@@ -58,10 +71,10 @@ Item {
         blocks.forEach(function(b) {
             var p = b.picture
             if (p && y < enough)
-                parts.push({ url: view.sandboxUrl(p.data_url || ""), x: (column - p.width / 100) / 2, y: y + p.top / 100, w: p.width / 100, h: p.height / 100 })
+                parts.push({ url: view.pictures.take(p.data_url), x: (column - p.width / 100) / 2, y: y + p.top / 100, w: p.width / 100, h: p.height / 100 })
             y += b.height / 100
         })
-        var now = Object.assign({}, of), was = of[it.page]
+        var now = without(it.page), was = of[it.page]
         now[it.page] = { set: it.set, ink: it.ink, height: y, parts: parts }
         of = now
         if (was) drop(was)

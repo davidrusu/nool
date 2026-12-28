@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Who may edit the space: one's own key, the people on its list, and for its admins the means to
-// change that.
+// Who may read and edit the space: one's own key, the people on its list, and for its admins the
+// means to change that. An open space has no list, but others may have parted from it that do.
 Panel {
     id: pp
     objectName: "peoplePanel"
@@ -19,29 +19,45 @@ Panel {
     // The other half of one's key, and where the list stands, when it is on the chain.
     property string myChain: ""
     property var chain: null
-    property var requests: []     // who asks to edit, for an admin: { key, chain, name, asked_ms }
+    property var requests: []     // who asks, for an admin: { key, chain, name, asked_ms, reads }
+    property var offers: []       // lists made for this space: { channel, by, at_ms, line }
+    property bool locked: false   // without the space's key, which comes by itself when `onList`
+    property bool onList: false
     property real requestedAt: 0  // when one asked oneself; 0: not
-    property string secret: ""    // a private space's
+    property string secret: ""    // what its link has
     readonly property string name: view.spaceName(space)
-    // Its link has the secret, and the channel once the list is there for good.
-    readonly property string invite: secret === "" && !(chain && chain.settled) ? "" : "nool:" + name
-        + (secret !== "" ? "~" + secret : "") + (chain && chain.settled ? "#" + chain.channel : "")
+    readonly property string origin: space.split("~")[1] || ""
+    readonly property string invite: secret !== "" ? "nool:" + name + "~" + secret
+        : chain && chain.settled ? "nool:" + name + "~" + origin + "#" + chain.channel : ""
+    // The spaces here that this one parted from, or that did from it.
+    readonly property var kin: (view.session.backend && view.session.backend.recentSpaces || []).filter(function(s) {
+        return s !== pp.space && s.split("~").slice(0, 2).join("~") === pp.name + "~" + pp.origin
+    })
+    property string merged: ""    // what came of bringing one in
     property bool known: false
     property string problem: ""
     property int asked: 0
-    // What the next click does, asked for once already: "open", "share", or "remove" or "admin" and a
-    // member's key. A double-click is one asking, not an answer.
+    // What the next click does, asked for once already: "attach", "merge" and a space, or "remove" or
+    // "role" and a member's key. A double-click is one asking, not an answer.
     property string sure: ""
     property real askedAt: 0
-    function confirm(what, method, args) {
-        if (sure !== what) { sure = what; askedAt = Date.now() }
-        else if (Date.now() - askedAt > 400) act(method, args)
+    function wonder(what) { sure = what; askedAt = Date.now() }
+    function confirm(what, method, args, then) {
+        if (sure !== what) wonder(what)
+        else answer(method, args, then)
     }
+    // The next space is one gone to from here, and how it stands is to be seen.
+    property bool following: false
+    onSpaceChanged: if (following) Qt.callLater(ask)
+    onClosed: following = false
+    function answer(method, args, then) { if (Date.now() - askedAt > 400) act(method, args, then) }
 
     function ask() {
         known = false
         members = []
         requests = []
+        offers = []
+        merged = ""
         requestedAt = 0
         secret = ""
         problem = ""
@@ -67,6 +83,9 @@ Panel {
             pp.myChain = r.my_chain || ""
             pp.chain = r.chain || null
             if (JSON.stringify(r.requests || []) !== JSON.stringify(pp.requests)) pp.requests = r.requests || []
+            if (JSON.stringify(r.offers || []) !== JSON.stringify(pp.offers)) pp.offers = r.offers || []
+            pp.locked = !!r.locked
+            pp.onList = !!r.on_list
             pp.requestedAt = Number(r.asked_ms || 0)
             pp.known = true
         }, function(e) { if (mine === pp.asked) pp.problem = said(e) })
@@ -74,8 +93,8 @@ Panel {
     function act(method, args, then) {
         sure = ""
         problem = ""
-        hub.direct(method, args, function() { if (then) then(); pp.read() },
-                   function(e) { pp.problem = pp.said(e); pp.read() })
+        hub.direct(method, args, function(r) { if (then) then(r); pp.read() },
+                   function(e) { pp.following = false; pp.problem = pp.said(e); pp.read() })
     }
     // The key someone pasted, or "" for anything else.
     function keyIn(text) {
@@ -104,7 +123,13 @@ Panel {
         if (chain.waiting > 0) return (chain.waiting === 1 ? "One change is" : chain.waiting + " changes are") + " on the way to everyone else." + why
         return why.trim()
     }
-    Timer { interval: 2000; repeat: true; running: pp.opened && pp.guarded; onTriggered: pp.read() }
+    function letIn(asker, role) {
+        act("set_member", { member: { key: asker.key, name: asker.name, role: role, chain: asker.chain } })
+    }
+    function changes(role) {
+        return role === "admin" ? "can also change this list" : role === "editor" ? "reads and edits" : "reads, and cannot edit"
+    }
+    Timer { interval: 2000; repeat: true; running: pp.opened; onTriggered: pp.read() }
     function brief(key) { return key.slice(0, 8) + "…" + key.slice(-8) }
 
     component Field: TextField {
@@ -134,16 +159,17 @@ Panel {
                 spacing: 4
                 Text {
                     objectName: "peopleTitle"
-                    text: !pp.known ? "People" : pp.guarded ? "Only the people listed can edit" : pp.secret !== "" ? "Anyone with the link can edit" : "Anyone can edit"
+                    text: !pp.known ? "People" : pp.locked ? "You are not in yet" : pp.guarded ? "Only the people listed can open this" : "Anyone with the link can edit"
                     color: pp.th.text
                     font.family: pp.proseFont; font.pixelSize: 17; font.weight: Font.DemiBold
                 }
                 Quiet {
                     width: parent.width
-                    text: !pp.known ? "" : !pp.guarded ? (pp.secret !== "" ? pp.name + " is private: only people with its link can find it, read it, and change it. The link cannot be taken back, so choose who gets it."
-                                                                        : pp.name + " is public: anyone who knows its name can read it and change it.")
+                    text: !pp.known ? "" : !pp.guarded ? "Only people with the link can find " + pp.name + ", read it, and change it. The link cannot be taken back, so choose who gets it."
+                        : pp.locked && pp.onList ? "You are on the list. The first person on it to be online hands you the key, which happens by itself."
+                        : pp.locked ? "The people on its list have the key to this space. An admin can add you."
                         : (pp.admin ? "You are an admin." : pp.role === "editor" ? "You are an editor." : "You can read, not change it.")
-                          + (pp.secret !== "" ? " Anyone with the link can still read it." : " Anyone who knows the space's name can still read it.")
+                          + " The key changes when someone is removed, so they read nothing written after."
                 }
             }
 
@@ -195,7 +221,7 @@ Panel {
             // A reader asks; what comes of it shows by itself. Not before the list is read: one
             // may be on it.
             Row {
-                visible: pp.known && pp.guarded && pp.role === "" && (!pp.chain || pp.chain.settled)
+                visible: pp.known && pp.guarded && (!pp.chain || pp.chain.settled) && (pp.locked ? !pp.onList : pp.role === "reader")
                 width: parent.width
                 spacing: 12
                 Act {
@@ -203,14 +229,14 @@ Panel {
                     objectName: "askToEdit"
                     anchors.verticalCenter: parent.verticalCenter
                     strong: pp.requestedAt === 0
-                    text: pp.requestedAt === 0 ? "Ask to edit" : "Ask again"
+                    text: pp.requestedAt > 0 ? "Ask again" : pp.locked ? "Ask to join" : "Ask to edit"
                     onClicked: pp.act("ask_to_edit", {})
                 }
                 Quiet {
                     objectName: "askNote"
                     width: parent.width - askButton.width - 12
                     anchors.verticalCenter: parent.verticalCenter
-                    text: pp.requestedAt === 0 ? "An admin sees your name and key, and can let you edit."
+                    text: pp.requestedAt === 0 ? "An admin sees your name and key, and decides."
                         : "You asked " + pp.when(pp.requestedAt) + ". An admin sees it when they next have this space open."
                 }
             }
@@ -219,7 +245,7 @@ Panel {
                 visible: pp.admin && pp.requests.length > 0
                 width: parent.width
                 spacing: 4
-                Text { text: "Asking to edit"; color: pp.th.text; textFormat: Text.PlainText
+                Text { text: "Asking to join"; color: pp.th.text; textFormat: Text.PlainText
                        font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold }
                 Quiet { width: parent.width; text: "People choose these names themselves. If in doubt, check the key with them." }
                 ListView {
@@ -260,10 +286,10 @@ Panel {
                             spacing: 4
                             Act { objectName: "declineAsker"; quiet: true; anchors.verticalCenter: parent.verticalCenter
                                   text: "Decline"; onClicked: pp.act("dismiss_asker", { key: asker.modelData.key }) }
+                            Act { objectName: "acceptReader"; visible: !asker.modelData.reads; anchors.verticalCenter: parent.verticalCenter
+                                  text: "Let them read"; onClicked: pp.letIn(asker.modelData, "reader") }
                             Act { objectName: "acceptAsker"; anchors.verticalCenter: parent.verticalCenter
-                                  text: "Let them edit"
-                                  onClicked: pp.act("set_member", { member: { key: asker.modelData.key, name: asker.modelData.name,
-                                                                              role: "editor", chain: asker.modelData.chain } }) }
+                                  text: "Let them edit"; onClicked: pp.letIn(asker.modelData, "editor") }
                         }
                     }
                 }
@@ -284,7 +310,7 @@ Panel {
                     required property var modelData
                     readonly property bool mine: modelData.key === pp.me
                     readonly property bool asking: pp.sure.endsWith(modelData.key)
-                    readonly property bool promoting: pp.sure === "admin" + modelData.key
+                    readonly property bool choosing: pp.sure === "role" + modelData.key
                     width: list.width; height: 44; radius: 8
                     color: hover.hovered ? pp.th.card : "transparent"
                     HoverHandler { id: hover }
@@ -315,29 +341,38 @@ Panel {
                         Act {
                             objectName: "removeMember"
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: pp.admin && !row.promoting && (hover.hovered || row.asking)
+                            visible: pp.admin && !row.choosing && (hover.hovered || row.asking)
                             quiet: !row.asking
                             text: row.asking ? (row.mine ? "Yes, remove me" : "Yes, remove") : "Remove"
                             onClicked: pp.confirm("remove" + row.modelData.key, "remove_member", { key: row.modelData.key })
                         }
-                        // For an admin the role is a switch; for others, a word.
+                        // For an admin the role is a choice; for others, a word.
                         Act {
                             objectName: "memberRole"
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: pp.admin && (!row.asking || row.promoting)
-                            quiet: !row.promoting
-                            text: row.promoting ? "Yes, make an admin" : row.modelData.role
-                            onClicked: {
-                                var up = row.modelData.role !== "admin"
-                                var args = { member: { key: row.modelData.key, name: row.modelData.name, role: up ? "admin" : "editor" } }
-                                if (up) pp.confirm("admin" + row.modelData.key, "set_member", args)
-                                else pp.act("set_member", args)
-                            }
+                            visible: pp.admin && !row.asking
+                            quiet: true
+                            text: row.modelData.role
+                            onClicked: pp.wonder("role" + row.modelData.key)
                             HoverHandler { id: roleHover }
-                            ToolTip.visible: roleHover.hovered && !row.promoting
+                            ToolTip.visible: roleHover.hovered
                             ToolTip.delay: 600
-                            ToolTip.text: row.modelData.role === "admin" ? "make an editor: edits, but cannot change this list"
-                                                                          : "make an admin: can also change this list"
+                            ToolTip.text: pp.changes(row.modelData.role)
+                        }
+                        Repeater {
+                            model: row.choosing ? ["reader", "editor", "admin"] : []
+                            Act {
+                                required property string modelData
+                                objectName: "role-" + modelData
+                                anchors.verticalCenter: parent.verticalCenter
+                                quiet: modelData !== row.modelData.role
+                                text: modelData
+                                onClicked: pp.answer("set_member", { member: { key: row.modelData.key, name: row.modelData.name, role: modelData } })
+                                HoverHandler { id: choiceHover }
+                                ToolTip.visible: choiceHover.hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: pp.changes(modelData)
+                            }
                         }
                         Act { visible: row.asking; quiet: true; anchors.verticalCenter: parent.verticalCenter; text: "Cancel"; onClicked: pp.sure = "" }
                         Quiet { visible: !pp.admin; text: row.modelData.role; rightPadding: 8 }
@@ -371,41 +406,112 @@ Panel {
                 text: pp.chainNote()
             }
 
+            // Lists that others made for this space: each is a space of its own.
+            Column {
+                visible: pp.known && !pp.guarded && pp.offers.length > 0
+                width: parent.width
+                spacing: 4
+                Text { text: "With a list of people"; color: pp.th.text; textFormat: Text.PlainText
+                       font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Quiet { width: parent.width; text: "Copies of this space that only the people on their lists can open. Whoever made one decides who is on it." }
+                Repeater {
+                    model: pp.offers
+                    Item {
+                        id: offer
+                        required property var modelData
+                        width: parent.width; height: 40
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - take.width - 16
+                            spacing: 1
+                            Text { width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
+                                   text: "by " + (offer.modelData.by || "someone without a name") + ", " + pp.when(Number(offer.modelData.at_ms))
+                                   color: pp.th.text; font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.Medium }
+                            Text { text: pp.brief(offer.modelData.channel); textFormat: Text.PlainText
+                                   color: pp.th.dim; font.family: pp.monoFont; font.pixelSize: 11 }
+                        }
+                        Act {
+                            id: take
+                            objectName: "takeOffer"
+                            anchors.right: parent.right; anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: offer.modelData.line ? "Open" : "Ask to join"
+                            onClicked: {
+                                pp.following = true
+                                if (offer.modelData.line) pp.hub.joinSpace(offer.modelData.line)
+                                else pp.hub.joinSpace(pp.name, { origin: pp.origin, channel: offer.modelData.channel })
+                            }
+                        }
+                    }
+                }
+            }
+
+            // What was written on the other side of a parting.
+            Column {
+                visible: pp.known && !pp.locked && !pp.view.readOnly && pp.kin.length > 0
+                width: parent.width
+                spacing: 8
+                Repeater {
+                    model: pp.kin
+                    Item {
+                        id: other
+                        required property string modelData
+                        readonly property string channel: modelData.split("~")[2] || ""
+                        readonly property bool asked: pp.sure === "merge" + modelData
+                        width: parent.width; height: 32
+                        Quiet {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - mergeButtons.width - 16
+                            text: other.asked ? "This cannot be taken back in one go."
+                                : other.channel === "" ? "The open space this one parted from" : "The copy with the list " + other.channel.slice(0, 8) + "…"
+                        }
+                        Row {
+                            id: mergeButtons
+                            anchors.right: parent.right; anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Act {
+                                objectName: "mergeSpace"
+                                strong: other.asked
+                                text: other.asked ? "Yes, bring it in" : "Bring in its changes"
+                                onClicked: { pp.merged = ""; pp.confirm("merge" + other.modelData, "merge_space", { from: other.modelData },
+                                    function(r) { pp.merged = r.changed ? "Its changes are in this space now." : "This space had all of it already." }) }
+                            }
+                            Act { visible: other.asked; quiet: true; anchors.verticalCenter: parent.verticalCenter; text: "Cancel"; onClicked: pp.sure = "" }
+                        }
+                    }
+                }
+                Quiet { objectName: "mergedNote"; visible: text !== ""; width: parent.width; text: pp.merged }
+            }
+
             Row {
-                visible: pp.invite !== "" || pp.known && (!pp.guarded || pp.admin) && !pp.chain
+                visible: pp.invite !== "" || attachButton.visible
                 spacing: 8
                 Act {
                     objectName: "copyInvite"
                     visible: pp.invite !== ""
-                    strong: true
-                    text: invited.running ? "Copied" : pp.secret !== "" ? "Copy link" : "Copy invite"
+                    strong: pp.sure !== "attach"
+                    text: invited.running ? "Copied" : "Copy link"
                     onClicked: { pp.copy(pp.invite); invited.restart() }
                     Timer { id: invited; interval: 1600 }
                 }
                 Act {
-                    objectName: "toChain"
-                    visible: pp.guarded && pp.admin && !pp.chain && pp.myChain !== "" && pp.sure !== "open"
-                    strong: pp.sure === "share"
-                    text: pp.sure === "share" ? "Yes, share it" : "Share this list"
-                    onClicked: pp.confirm("share", "guard_space", { guarded: true, shared: true })
+                    id: attachButton
+                    objectName: "attachButton"
+                    visible: pp.known && !pp.guarded && pp.myChain !== ""
+                    strong: pp.sure === "attach"
+                    text: pp.sure === "attach" ? "Yes, make the copy" : "Choose who can open it"
+                    onClicked: { pp.confirm("attach", "attach_list", {}); pp.following = pp.sure === "" }
                 }
-                Act {
-                    objectName: "guardButton"
-                    visible: !pp.chain && pp.sure !== "share"
-                    strong: !pp.guarded && pp.secret === "" || pp.sure === "open"
-                    text: !pp.guarded ? "Choose who can edit" : pp.sure === "open" ? "Yes, let anyone edit" : "Let anyone edit"
-                    onClicked: !pp.guarded ? pp.act("guard_space", { guarded: true })
-                                           : pp.confirm("open", "guard_space", { guarded: false })
-                }
-                Act { visible: pp.sure === "open" || pp.sure === "share"; text: "Cancel"; onClicked: pp.sure = "" }
+                Act { visible: pp.sure === "attach"; text: "Cancel"; onClicked: pp.sure = "" }
             }
             Quiet {
-                visible: pp.known && pp.guarded && !pp.chain
                 objectName: "listNote"
+                visible: text !== ""
                 width: parent.width
-                text: pp.sure === "share" ? "It goes on the Logos blockchain, where everyone you invite reads the same list. Sharing it, and each change after, costs a small fee from the wallet of the Logos node in Basecamp."
-                    : pp.admin && pp.myChain !== "" ? "This list is kept on this computer only. Share it, and everyone you invite goes by it."
-                    : "This list is kept on this computer only."
+                text: pp.guarded || !pp.known ? ""
+                    : pp.sure === "attach" ? "You get a copy of this space that only the people you list can open. The list is kept on the Logos blockchain; making it, and each change to it, costs a small fee from the wallet of the Logos node in Basecamp. This open space stays as it is, and tells the people in it about the copy."
+                    : pp.myChain === "" ? "To choose who can open it, Nool needs the Logos blockchain module in Basecamp." : ""
             }
         }
     }

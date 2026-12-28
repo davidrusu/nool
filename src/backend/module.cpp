@@ -346,6 +346,12 @@ public:
             net_ = ev;
             wcv_.notify_one();
         };
+        sink.on_picture = [this](const hw::Agents_picture_event& ev) {
+            ui::Agents_picture_event out;
+            out.id = ev.id;
+            out.path = ev.path;
+            emit(std::move(out));
+        };
         sink.on_reopened = [this] {
             std::lock_guard<std::mutex> l(wmu_);
             reopened_ = true;
@@ -423,34 +429,27 @@ public:
             if (space.empty()) return fail(e, "invalid-argument", "a space id is required");
             auto c = hub_locked(e);
             if (!c) return false;
-            if (r.secret || r.private_.value_or(false)) {
-                hw::Private_space_request p;
+            if (space.find('~') == std::string::npos) {
+                hw::Add_space_request p;
                 p.name = space;
                 if (r.secret) {
                     p.secret = parse_id(*r.secret);
                     if (!p.secret) return fail(e, "invalid-argument", "this link is damaged: ask for it again");
                 }
-                auto made = ok_of(c->private_space(p), e);
+                if (r.origin || r.channel) {
+                    const auto origin = parse_id<hw::Space_origin>(r.origin.value_or(""));
+                    const auto channel = parse_id(r.channel.value_or(""));
+                    if (!origin || !channel) return fail(e, "invalid-argument", "this invite is damaged: ask for it again");
+                    p.listed = hw::Listed{};
+                    p.listed->id = *origin;
+                    p.listed->channel = *channel;
+                    p.as = handle_;
+                }
+                auto made = ok_of(c->add_space(p), e);
                 if (!made) return false;
                 space = made->space;
             }
-            if (space == space_ && !r.channel) return true;  // already here: keep the open page
-            hw::Join_space_request q;
-            q.space = space;
-            if (r.channel) {
-                q.channel = parse_id(*r.channel);
-                if (!q.channel) return fail(e, "invalid-argument", "this invite is damaged: ask for it again");
-            }
-            if (!ok_of(c->join_space(q), e)) return false;
-            close_page_locked();
-            set_space_locked(space);
-            set(view_.status_message, patch_.status_message, "Joined " + space.substr(0, space.find('~')));
-            set(view_.catching_up, patch_.catching_up, true);  // the hub says hello on a join
-            read_space_locked(*c);
-            refresh_spaces_locked(*c);
-            rebuild_pages_locked(*c);
-            open_first_page_locked(*c);
-            return true;
+            return go_locked(*c, space, e);
         });
     }
 
@@ -470,6 +469,7 @@ public:
             set(view_.presence, patch_.presence, {});
             set(view_.catching_up, patch_.catching_up, false);
             set(view_.read_only, patch_.read_only, false);
+            set(view_.locked, patch_.locked, false);
             set(view_.asking, patch_.asking, uint64_t{0});
             refresh_spaces_locked(*c);
             return true;
@@ -781,6 +781,27 @@ public:
         });
     }
 
+    Result<ui::Headings_response> headings(Invocation&, const ui::Headings_request&) override {
+        return answer<ui::Headings_response>([&](Err& e, auto& out) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Kb_headings_request q;
+            q.space = space_;
+            auto ok = ok_of(c->kb_headings(q), e);
+            if (!ok) return false;
+            out.headings.reserve(ok->headings.size());
+            for (const auto& h : ok->headings) {
+                ui::Heading u;
+                u.page = hex(h.page);
+                u.block = hex(h.block);
+                u.text = h.text;
+                out.headings.push_back(std::move(u));
+            }
+            return true;
+        });
+    }
+
     Result<ui::Agents_response> agents(Invocation&, const ui::Agents_request&) override {
         return answer<ui::Agents_response>([&](Err& e, auto& out) {
             auto c = hub_locked(e);
@@ -838,6 +859,18 @@ public:
             hw::Agents_set_request q;
             q.on = r.on;
             return ok_of(c->agents_set(q), e).has_value();
+        });
+    }
+
+    Result<ui::Agents_picture_response> agents_picture(Invocation&, const ui::Agents_picture_request& r) override {
+        return run<ui::Agents_picture_response>([&](Err& e) {
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Agents_picture_request q;
+            q.id = r.id;
+            q.bytes = r.data;
+            q.failure = r.failure;
+            return ok_of(c->agents_picture(q), e).has_value();
         });
     }
 
@@ -923,7 +956,18 @@ public:
                 u.chain = hex(r.chain);
                 u.name = r.name;
                 u.asked_ms = r.asked_ms;
+                u.reads = r.reads;
                 out.requests.push_back(std::move(u));
+            }
+            out.locked = ok->locked;
+            out.on_list = ok->on_list;
+            for (const auto& o : ok->offers) {
+                ui::Space_offer u;
+                u.channel = hex(o.channel);
+                u.by = o.by;
+                u.at_ms = o.at_ms;
+                u.line = o.line;
+                out.offers.push_back(std::move(u));
             }
             if (ok->role) out.role = role_name(*ok->role);
             if (!ok->members) return true;
@@ -951,14 +995,34 @@ public:
         });
     }
 
-    Result<ui::Guard_space_response> guard_space(Invocation&, const ui::Guard_space_request& r) override {
-        return listed<ui::Guard_space_response>([&](HubClient& c, Err& e) {
-            hw::Space_guard_request q;
+    Result<ui::Attach_list_response> attach_list(Invocation&, const ui::Attach_list_request&) override {
+        return run<ui::Attach_list_response>([&](Err& e) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Space_attach_request q;
             q.space = space_;
-            q.guarded = r.guarded;
-            q.shared = r.shared;
-            if (!handle_.empty()) q.name = handle_;
-            return ok_of(c.space_guard(q), e).has_value();
+            q.name = handle_;
+            auto made = ok_of(c->space_attach(q), e);
+            return made && go_locked(*c, made->line, e);
+        });
+    }
+
+    Result<ui::Merge_space_response> merge_space(Invocation&, const ui::Merge_space_request& r) override {
+        return answer<ui::Merge_space_response>([&](Err& e, auto& out) {
+            if (!need_space(e)) return false;
+            auto c = hub_locked(e);
+            if (!c) return false;
+            hw::Join_space_request j;  // it may be one that was left
+            j.space = r.from;
+            if (!ok_of(c->join_space(j), e)) return false;
+            hw::Space_merge_request q;
+            q.into = space_;
+            q.from = r.from;
+            auto ok = ok_of(c->space_merge(q), e);
+            if (!ok) return false;
+            out.changed = ok->changed;
+            return true;
         });
     }
 
@@ -966,7 +1030,8 @@ public:
         return listed<ui::Set_member_response>([&](HubClient& c, Err& e) {
             auto key = parse_id(r.member.key);
             if (!key) return fail(e, "invalid-argument", "not a key: it is 64 letters and digits, from the other person's People page");
-            if (r.member.role != "admin" && r.member.role != "editor") return fail(e, "invalid-argument", "no such role");
+            const auto role = role_named(r.member.role);
+            if (!role) return fail(e, "invalid-argument", "no such role");
             hw::Space_member_set_request q;
             q.space = space_;
             q.member.key = *key;
@@ -975,7 +1040,7 @@ public:
                 q.member.chain = parse_id(*r.member.chain);
                 if (!q.member.chain) return fail(e, "invalid-argument", "not a key");
             }
-            q.member.role = r.member.role == "admin" ? hw::Role::Admin : hw::Role::Editor;
+            q.member.role = *role;
             return ok_of(c.space_member_set(q), e).has_value();
         });
     }
@@ -1707,6 +1772,7 @@ public:
         q.scale = r.scale;
         q.ink = r.ink;
         q.since = r.since;
+        q.face = r.face;
         for (const auto& o : r.open) {
             const auto block = parse_id(o.object);
             if (!block) continue;
@@ -2238,7 +2304,34 @@ private:
         watched_space_ = space;
     }
 
-    static std::string role_name(hw::Role r) { return r == hw::Role::Admin ? "admin" : "editor"; }
+    static constexpr std::pair<const char*, hw::Role> ROLES[] = {
+        {"admin", hw::Role::Admin}, {"editor", hw::Role::Editor}, {"reader", hw::Role::Reader}};
+    static std::string role_name(hw::Role r) {
+        for (const auto& [name, role] : ROLES)
+            if (role == r) return name;
+        return "";
+    }
+    static std::optional<hw::Role> role_named(std::string_view s) {
+        for (const auto& [name, role] : ROLES)
+            if (s == name) return role;
+        return std::nullopt;
+    }
+
+    bool go_locked(HubClient& c, const std::string& space, Err& e) {
+        if (space == space_) return true;  // already here: keep the open page
+        hw::Join_space_request q;
+        q.space = space;
+        if (!ok_of(c.join_space(q), e)) return false;
+        close_page_locked();
+        set_space_locked(space);
+        set(view_.status_message, patch_.status_message, "Joined " + space.substr(0, space.find('~')));
+        set(view_.catching_up, patch_.catching_up, true);  // the hub says hello on a join
+        read_space_locked(c);
+        refresh_spaces_locked(c);
+        rebuild_pages_locked(c);
+        open_first_page_locked(c);
+        return true;
+    }
 
     // A change to who may edit the space, and what one may do in it after.
     template <class Resp, class F>
@@ -2680,6 +2773,7 @@ private:
         if (!ok) return;
         set(view_.catching_up, patch_.catching_up, ok->status.catching_up);
         set(view_.asking, patch_.asking, ok->status.asking);
+        set(view_.locked, patch_.locked, ok->status.locked);
         const bool reads = ok->status.access == hw::Access_mode::Read;
         if (reads == view_.read_only) return;
         set(view_.read_only, patch_.read_only, reads);
@@ -2698,6 +2792,7 @@ private:
             set(view_.presence, patch_.presence, {});
             set(view_.catching_up, patch_.catching_up, false);
             set(view_.read_only, patch_.read_only, false);
+            set(view_.locked, patch_.locked, false);
             set(view_.asking, patch_.asking, uint64_t{0});
             return;
         }

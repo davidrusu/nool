@@ -112,7 +112,7 @@ Rectangle {
             objectName: "readOnlyNote"
             visible: view.readOnly && view.joinedSpace !== ""
             Layout.leftMargin: 4
-            text: "read only"
+            text: view.locked ? "waiting to be let in" : "read only"
             color: readOnlyHover.hovered ? view.th.text : view.th.dim
             font.family: view.proseFont
             font.pixelSize: 12
@@ -120,14 +120,14 @@ Rectangle {
             TapHandler { onTapped: view.peoplePanel.ask() }
             ToolTip.visible: readOnlyHover.hovered
             ToolTip.delay: 600
-            ToolTip.text: "only this space's editors can change it; click to ask"
+            ToolTip.text: view.locked ? "click to see how that stands" : "only this space's editors can change it; click to ask"
         }
         // Someone waits for an answer from this user, an admin.
         Label {
             objectName: "askingNote"
             visible: view.asking > 0 && view.joinedSpace !== ""
             Layout.leftMargin: 4
-            text: view.asking === 1 ? "someone asks to edit" : view.asking + " people ask to edit"
+            text: view.asking === 1 ? "someone asks to join" : view.asking + " people ask to join"
             color: askingHover.hovered ? view.th.text : view.th.dim
             font.family: view.proseFont
             font.pixelSize: 12

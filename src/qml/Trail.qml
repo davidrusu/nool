@@ -13,9 +13,11 @@ QtObject {
     property string heading: ""
     // How far down a page to go once there is that much of it.
     property real down: -1
+    // The block to go to, wherever it is as the page grows.
+    property string block: ""
     property bool going: false
 
-    function forget() { past = []; ahead = []; heading = ""; down = -1 }
+    function forget() { past = []; ahead = []; heading = ""; down = -1; block = "" }
     function here() {
         if (view.canvasOpen) return { look: view.canvasView.looking() }
         var page = heading || view.currentPage
@@ -28,6 +30,7 @@ QtObject {
         return Math.abs(Math.log(a.look.z / z)) < 0.03 && near(a.look.x, b.look.x) && near(a.look.y, b.look.y)
     }
     function leave() {
+        block = ""
         var now = here()
         if (going || !now) return
         ahead = []
@@ -42,6 +45,7 @@ QtObject {
         do to = from.pop(); while (to && same(to, now))
         if (!to) return { from: from, onto: onto }
         going = true
+        block = ""
         show(to)
         going = false
         return { from: from, onto: now ? onto.concat([now]) : onto }
@@ -54,19 +58,27 @@ QtObject {
         down = to.down
         reach()
     }
+    function seek(obj) {
+        block = obj
+        giveUp.restart()
+        reach()
+    }
+    // Someone writes, or reads on by hand: the page is theirs now.
+    function stay() { down = -1; block = "" }
     // Called again as the page grows.
     function reach() {
+        if (block !== "") { view.bring(block); return }
         if (down < 0 || heading !== "") return
         var f = view.docScroll.contentItem, end = Math.max(0, f.contentHeight - f.height)
         f.contentY = Math.min(down, end)
         if (down <= end) down = -1
     }
     function arrived() { if (heading === view.currentPage) heading = ""; reach() }
-    property Timer giveUp: Timer { interval: 3000; onTriggered: { trail.down = -1; trail.heading = "" } }
+    property Timer giveUp: Timer { interval: 3000; onTriggered: { trail.stay(); trail.heading = "" } }
     property Connections growing: Connections {
         target: trail.view.docScroll.contentItem
         function onContentHeightChanged() { Qt.callLater(trail.reach) }
         // Someone scrolls: they know better.
-        function onMovementStarted() { trail.down = -1 }
+        function onMovementStarted() { trail.stay() }
     }
 }

@@ -19,30 +19,24 @@ Item {
                                   || view.hubStatus === "offline"
                                   || (wakeTimer.slow && view.session.ready
                                       && view.hubStatus === "initialising")
-    // A link (People page) is a name with a private space's secret, the channel of its editor list,
-    // or both.
+    // A link (People page) is a name with the space's secret; or, for one that goes by a list on the
+    // chain, with the id of the space it comes from and the list's channel.
     readonly property var link: {
-        var m = /^nool:([A-Za-z0-9._-]{1,64})(?:~([0-9a-f]{64}))?(?:#([0-9a-f]{64}))?$/.exec(spaceField.text.trim())
-        return m && (m[2] || m[3]) ? { name: m[1], secret: m[2] || "", channel: m[3] || "" } : null
+        var m = /^nool:([A-Za-z0-9._-]{1,64})~(?:([0-9a-f]{64})|([0-9a-f]{16})#([0-9a-f]{64}))$/.exec(spaceField.text.trim())
+        return !m ? null : m[2] ? { name: m[1], by: { secret: m[2] } } : { name: m[1], by: { origin: m[3], channel: m[4] } }
     }
     readonly property string spaceText: link ? link.name : spaceField.text.trim()
-    readonly property bool making: !link && priv.on
-    readonly property bool spaceValid: /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(spaceText)
-                                       && (spaceText.length <= 47 || !making && !(link && link.secret))
+    readonly property bool spaceValid: /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,46}$/.test(spaceText)
     function join(space, by) {
         if (!view.session.ready) return
         view.justJoined = true
         view.hub.joinSpace(space, by || {})
     }
     function go() {
-        var by = {}
-        if (making) by.private = true
-        if (link && link.secret) by.secret = link.secret
-        if (link && link.channel) by.channel = link.channel
-        join(spaceText, by)
+        join(spaceText, link ? link.by : {})
     }
     // The logo pops out of its knot each time the landing appears.
-    onVisibleChanged: if (visible) landingWord.open(); else { spaceField.text = ""; priv.on = false }
+    onVisibleChanged: if (visible) landingWord.open(); else spaceField.text = ""
 
     ColumnLayout {
         id: landing
@@ -80,7 +74,7 @@ Item {
             objectName: "spaceField"
             Layout.fillWidth: true
             Layout.topMargin: 6
-            placeholderText: "a name, or a link you were given"
+            placeholderText: "a link, or a name for a new one"
             enabled: landingPage.ready
             onAccepted: if (joinButton.enabled) joinButton.clicked()
         }
@@ -92,43 +86,14 @@ Item {
                   ? (landingPage.spaceText.indexOf("nool:") === 0 ? "this link is not whole. copy it again."
                      : spaceField.text.length > 47 ? "a shorter name, please" : "letters, numbers, dots and dashes only")
                   : landingPage.link ? "a link to " + landingPage.spaceText
-                      + (landingPage.link.channel ? ", whose admins choose who can edit." : ", a private space.")
-                  : priv.on ? "a new space. only people you give its link to can read it."
-                  : "anyone who knows the name can read and write here."
+                      + (landingPage.link.by.channel ? ". its admins see that you ask, and let you in." : ".")
+                  : landingPage.spaceText !== "" ? "a new space. only people with its link can find it."
+                  : "paste the link you were given, or name a space to start one."
             color: landingPage.spaceText !== "" && !landingPage.spaceValid
                    ? view.th.amber : view.th.dim
             wrapMode: Text.Wrap
             font.family: view.proseFont
             font.pixelSize: 12
-        }
-
-        // Who it is for. A link says so itself.
-        Row {
-            id: priv
-            property bool on: false
-            Layout.topMargin: 10
-            visible: !landingPage.link
-            spacing: 4
-            Repeater {
-                model: [["public", false], ["private", true]]
-                Rectangle {
-                    id: kind
-                    required property var modelData
-                    readonly property bool chosen: priv.on === modelData[1]
-                    objectName: "space " + modelData[0]
-                    width: kindLabel.implicitWidth + 20; height: 26; radius: 7
-                    color: chosen ? view.th.hover : "transparent"
-                    Label {
-                        id: kindLabel
-                        anchors.centerIn: parent
-                        text: kind.modelData[0]
-                        color: kind.chosen ? view.th.text : view.th.dim
-                        font.family: view.proseFont; font.pixelSize: 12
-                        font.weight: kind.chosen ? Font.Medium : Font.Normal
-                    }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: priv.on = kind.modelData[1] }
-                }
-            }
         }
 
         Label {
@@ -205,7 +170,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 24
             implicitHeight: 36
-            text: landingPage.making ? "make it" : landingPage.link || landingPage.recentSpaces.indexOf(landingPage.spaceText) >= 0 ? "open" : "join"
+            text: landingPage.link || landingPage.spaceText === "" ? "open" : "start it"
             enabled: landingPage.ready && landingPage.spaceValid
             onClicked: landingPage.go()
             font.family: view.proseFont
@@ -276,7 +241,6 @@ Item {
                         x: 24
                         anchors.verticalCenter: parent.verticalCenter
                         text: landingPage.view.spaceName(spaceChip.modelData, landingPage.recentSpaces)
-                              + (landingPage.view.isPrivate(spaceChip.modelData) ? "  private" : "")
                         color: chipArea.containsMouse ? view.th.accent : view.th.textMid
                         font.family: view.proseFont
                         font.pixelSize: 12

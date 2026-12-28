@@ -100,6 +100,8 @@ private:
     };
     using Event = QVariantMap;
     void openPictures(const QString& stateDir);
+    void readyPicture(const QString& path, std::function<void(QByteArray bytes, QString error)> then);
+    void agentPicture(const QVariantMap& ev);
     QVariantMap insertPicture(const QString& session, const QByteArray& bytes);
     void finishUpload(const QString& object, const QVariantMap& result);
     void withStorage(std::function<void(QString)> then);
