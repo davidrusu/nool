@@ -98,7 +98,7 @@
             iconsDir = ./src/icons;
             appMeta = {
               display_name = "Nool";
-              description = "Notes you write together, peer to peer and offline-first";
+              description = "Working it out together, peer to peer and offline-first";
               category = "documents";
               main_qml = "NoolView.qml";
               icon = "nool.png";

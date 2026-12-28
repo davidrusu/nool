@@ -54,7 +54,7 @@ Item {
         Label {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 14
-            text: "notes you write together."
+            text: "working it out together"
             color: view.th.dim
             font.family: view.proseFont
             font.pixelSize: 15
@@ -289,7 +289,9 @@ Item {
         Label {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: landingPage.ready ? 32 : 8
-            text: "works offline. syncs peer to peer."
+            horizontalAlignment: Text.AlignHCenter
+            lineHeight: 1.4
+            text: "works offline. syncs peer to peer.\npowered by λ"
             color: view.th.dimmer
             font.family: view.proseFont
             font.pixelSize: 12

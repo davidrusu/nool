@@ -5,7 +5,7 @@
   "type": "ui_qml",
   "interface": "universal",
   "category": "documents",
-  "description": "Notes you write together, peer to peer and offline-first",
+  "description": "Working it out together, peer to peer and offline-first",
   "author": "David Rusu",
   "main": "nool_plugin",
   "backend": "module",
