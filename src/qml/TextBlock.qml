@@ -56,15 +56,24 @@ FocusScope {
         id: leafHover
         enabled: !leafRoot.hidden
         onPointChanged: if (leafRoot.isSource) leafRoot.pointsAt()
-        onHoveredChanged: if (leafRoot.isSource) leafRoot.pointsAt()
+        onHoveredChanged: { leafRoot.pointing(); if (leafRoot.isSource) leafRoot.pointsAt() }
     }
-    // Beside it too, where its handle and its button are. Not above or below: that is another's.
+    // Beside it too, where its handle and its buttons are. Not above or below: that is another's.
+    // Between two it is of the one the pointer came from: Qt tells only the upper one of it.
     Item {
-        x: -24; z: -1
-        width: parent.width + 48; height: parent.height
-        HoverHandler { id: besideHover; enabled: !leafRoot.hidden }
+        readonly property int more: leafRoot.under || !view.pointed ? 1 : 0
+        x: -24 * more; z: -1
+        width: parent.width + 56 * more; height: parent.height
+        HoverHandler { id: besideHover; enabled: !leafRoot.hidden; onPointChanged: if (!view.pointed) leafRoot.pointing() }
     }
-    readonly property bool under: leafHover.hovered || besideHover.hovered  // the pointer
+    readonly property bool under: view.pointed === leafRoot
+    readonly property bool pointedAt: leafHover.hovered || besideHover.hovered || sideButtons.hovered || handleArea.containsMouse
+    onPointedAtChanged: pointing()
+    function pointing() {
+        if (leafHover.hovered || pointedAt && !view.pointed) view.pointed = leafRoot
+        else if (under && !pointedAt) Qt.callLater(leafRoot.pointedAway)
+    }
+    function pointedAway() { if (under && !pointedAt) view.pointed = null }
     // What the pointer rests on, in source, is told of.
     function pointsAt() {
         var pos = -1
@@ -1379,7 +1388,7 @@ FocusScope {
                 visible: !view.pageReadOnly && !leafRoot.hidden
                 text: "⠿"
                 parent: leafRoot
-                x: -20
+                x: leafRoot.paired ? -15 : -20  // in the frame, if there is one, not on its line
                 width: 16
                 height: 20
                 y: leafRoot.topGap + Math.max(0, (leafRoot.firstLineH - height) / 2)
@@ -1388,14 +1397,15 @@ FocusScope {
                 verticalAlignment: Text.AlignVCenter
                 color: handleArea.containsMouse || view.dragOrigin === leafRoot.origin
                        ? view.th.dim : view.th.handle
-                opacity: leafRoot.under || handleArea.containsMouse
-                         || view.dragOrigin === leafRoot.origin ? 1 : 0
+                opacity: leafRoot.under || view.dragOrigin === leafRoot.origin ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 120 } }
                 font.pixelSize: 12
                 MouseArea {
                     id: handleArea
                     anchors.fill: parent
-                    hoverEnabled: true
+                    // Unseen, it is in the way of what is beside the block before it.
+                    enabled: leafRoot.under || view.dragOrigin === leafRoot.origin
+                    hoverEnabled: enabled
                     cursorShape: Qt.OpenHandCursor
                     preventStealing: true
                     function track(mouse) {
@@ -1563,8 +1573,8 @@ FocusScope {
                     persistentSelection: leafRoot.chosen
                     background: null
                     leftPadding: leafRoot.isCodePanel ? 14 : 0
-                    // Code keeps clear of the language chip in the corner.
-                    rightPadding: leafRoot.isCode ? 64
+                    // Code keeps clear of the language chip in the corner, or of its buttons.
+                    rightPadding: leafRoot.isSource ? (sideButtons.inside ? 32 : 14) : leafRoot.isCode ? 64
                                 : leafRoot.isCodePanel ? 14 : 0
                     topPadding: 3; bottomPadding: 3
                     // The editor is the block's ONE face: marks are
@@ -2310,42 +2320,44 @@ FocusScope {
                     }
                 }
 
-                // In the margin, at the first line: something to say of the block, and its code.
-                Row {
+                // Beside it, at its first line, one under the other: something to say of the block, and
+                // its code. Between two blocks they have the gap to themselves.
+                Column {
                     id: sideButtons
                     objectName: "sideButtons"
                     readonly property bool can: !leafRoot.hidden && leafRoot.textNow.trim() !== ""
-                    readonly property bool hovered: sideHover.hovered
-                    readonly property bool of: can && (leafRoot.under || leafRoot.opened || hovered
-                                                       || blockEditor.activeFocus && selBar.chosen)
+                    readonly property bool of: can && (leafRoot.under || leafRoot.opened || !view.pointed && blockEditor.activeFocus && selBar.chosen)
                     readonly property var line: typstFace.visible && typstFace.lines[0] || null
-                    // Left of another there is only the gap between the two.
-                    readonly property bool column: leafRoot.width < view.blocksHost.width - 1
+                    // Another is to the right of it.
+                    readonly property bool followed: leafRoot.width < view.blocksHost.width - 1
                         && (leafRoot.under, leafRoot.mapToItem(view.blocksHost, leafRoot.width, 0).x) < view.blocksHost.width - 1
-                    readonly property real room: column ? 20 : view.typst.beyond
-                    // Beside the frame, where there is one; with no room there, in it.
+                    // The room there is, beside the frame if there is one. With too little they are in the
+                    // corner of its code.
                     readonly property real edge: leafRoot.paired ? 14 : 0
-                    readonly property bool brief: room - edge < 140
-                    HoverHandler { id: sideHover; enabled: sideButtons.can }
-                    spacing: brief ? 10 : 14
-                    x: parent.width + (edge > 0 && room - edge < width + 3 ? -width - 4 : edge + Math.min(10, room - edge - width - 3))
-                    y: line ? (line.y < 12 ? line.y + (line.h - height) / 2 : 0) : leafRoot.isSource ? blockEditor.y - 5 : 2
+                    readonly property real room: (followed ? 32 : view.typst.beyond) - edge
+                    readonly property bool inside: leafRoot.paired && room < 20
+                    // A button keeps it from what it is in.
+                    readonly property bool hovered: sideHover.hovered || commentButton.hovered || codeButton.hovered
+                    HoverHandler { id: sideHover; enabled: sideButtons.of }
+                    x: parent.width + edge + (inside ? -24 : (Math.min(room, 32) - 20) / 2)
+                    y: inside ? blockEditor.y - 8
+                        : line ? (line.y < 12 ? line.y + (line.h - 20) / 2 : 0)
+                        : leafRoot.isSource && !leafRoot.faceOnly && !leafRoot.paired ? blockEditor.y - 5 : 2
                     z: 5
-                    Parts.SideButton {
+                    SideButton {
+                        id: commentButton
                         objectName: "commentButton"
                         view: leafRoot.view
                         words: "comment"
-                        brief: sideButtons.brief
                         of: sideButtons.of && !view.pageReadOnly
                         onAct: leafRoot.comment()
                     }
-                    Parts.CodeButton {
+                    CodeButton {
                         id: codeButton
                         objectName: "codeButton"
                         view: leafRoot.view
                         leaf: leafRoot
                         enabled: leafRoot.typeset && sideButtons.can && (leafRoot.faceOnly || leafRoot.opened)
-                        brief: sideButtons.brief
                         of: enabled && sideButtons.of
                     }
                 }

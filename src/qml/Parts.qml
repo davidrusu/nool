@@ -34,47 +34,6 @@ QtObject {
         }
     }
 
-    // In the margin beside a block, while it is of use: a word, or with little room a sign.
-    component SideButton: Label {
-        id: sb
-        property var view
-        property string words
-        property string sign        // "" for a speech bubble
-        property bool of: true      // the pointer or the caret is in the block
-        property bool brief: false
-        readonly property alias hovered: sbArea.containsMouse
-        signal act()
-        textFormat: Text.PlainText
-        text: !brief ? words : sign !== "" ? sign : "  "
-        color: hovered ? view.th.text : view.th.dim
-        font.family: brief ? "Menlo" : view.proseFont
-        font.pixelSize: brief ? 11 : 12
-        height: 20
-        verticalAlignment: Text.AlignVCenter
-        opacity: of || hovered ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 120 } }
-        ToolTip.visible: brief && hovered
-        ToolTip.delay: 500
-        ToolTip.text: words
-        Bubble { view: sb.view; visible: sb.brief && sb.sign === ""; anchors.centerIn: parent; tint: sb.color }
-        MouseArea {
-            id: sbArea
-            anchors.fill: parent
-            anchors.margins: -4
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: sb.act()
-        }
-    }
-    // Shows the code of a block of Typst, or puts it away.
-    component CodeButton: SideButton {
-        property var leaf
-        words: leaf.opened ? "hide code" : "code"
-        sign: "</>"
-        onAct: leaf.turnCode()
-    }
-
     // Text input: page-coloured with a hairline, accent ring on focus.
     component NoolField: TextField {
         id: nf

@@ -191,19 +191,17 @@ Column {
 
     // One that shows nothing on the page has its button here.
     HoverHandler { id: over }
-    Parts.CodeButton {
+    CodeButton {
         parent: defs.leaf
         objectName: "defsCode"
         view: defs.view
         leaf: defs.leaf
         visible: opacity > 0 && defs.visible && defs.hidden
         of: over.hovered && !defs.turning
-        brief: defs.width < 200
         x: defs.x + defs.width - width
         y: defs.y - 2
         z: 2
-        leftPadding: 8
-        background: Rectangle { color: defs.view.th.bg }
+        Rectangle { z: -1; anchors.fill: parent; color: defs.view.th.bg }
     }
 
     // What it is at, when it runs: a wave at that line, or at the last, which then says it too.

@@ -1365,6 +1365,8 @@ Rectangle {
 
     // The block being dragged by its handle ("" = no drag in flight).
     property string dragOrigin: ""
+    // The block that has the pointer, or had it last while that is still beside it.
+    property Item pointed: null
     // The page being dragged in the sidebar ("" = none).
     property string pageDragObj: ""
     // Current drop-hover target: {kind:"leaf",origin,edge} or

@@ -698,7 +698,7 @@ Item {
             top.width = 640; wait(500); allSet()
             var n = leaf(2).mapToItem(top, 80, 8)
             mouseMove(top, n.x, n.y); wait(300)
-            verify(button(2).visible && button(2).brief); snap("offered narrow")
+            verify(button(2).visible); snap("offered narrow")
             press(button(2)); verify(leaf(2).opened); snap("code narrow")
             press(button(2)); verify(!leaf(2).opened)
             top.width = wide; wait(300)
@@ -711,6 +711,7 @@ Item {
             settled(); allSet()
             var l = leaf(1), f = l.ground, bar = findChild(l, "selBar"), code = l.plainText()
             var one = f.lines[0]
+            mouseMove(f, one.stops[1].x + 3, one.y + one.h / 2)
             mouseClick(f, one.stops[1].x, one.y + one.h / 2)
             settled()
             verify(!bar.visible && findChild(l, "codeButton").visible && !l.opened && !l.chosenCode)
@@ -1128,6 +1129,47 @@ Item {
             mousePress(top, q.x, q.y); mouseMove(top, q.x + 20, q.y + 20); mouseMove(top, to.x, to.y - 4); mouseMove(top, to.x, to.y); wait(50); mouseRelease(top, to.x, to.y); settled(); allSet()
             compare(v.leafIndex(pic), 3); compare(v.leafOf(pic).width, v.leafOf(two).width); inIt(pic, "back"); inIt(two, "text again"); snap("and back")
         }
+        // The buttons of a block that is beside another are in the gap, and stay while the pointer goes there.
+        function test_x_buttons_in_the_gap() {
+            var v = top.view
+            fresh(); type("one\ntwo\nthree\nfour\nlast"); settled(); allSet()
+            var at = leaves().slice(0, 4).map(function(l) { return l.object })
+            function l(i) { return v.leafOf(at[i]) }
+            function mid(it, x, y) { return it.mapToItem(top, x === undefined ? it.width / 2 : x, y === undefined ? it.height / 2 : y) }
+            function go(p) { mouseMove(top, p.x, p.y); wait(60) }
+            function signs(i) { return findChild(l(i), "sideButtons") }
+            function code(i) { return findChild(l(i), "codeButton") }
+            function on() { return at.map(function(_, i) { return code(i).visible ? i : "" }).join("") }
+            function rows(n) {
+                allSet(); settled(); wait(300)
+                for (var i = 0; i < n; i++) {
+                    go(mid(l(i))); wait(200); compare(on(), String(i))
+                    var s = signs(i), x = s.mapToItem(top, 0, 0).x
+                    verify(x >= mid(l(i), l(i).width).x, "not on it")
+                    if (i < n - 1) { verify(x + s.width <= mid(l(i + 1), 0).x, "nor on the next"); compare(s.width, 20) }
+                    // Straight there, a few pixels at a time, and down to the second.
+                    var from = mid(l(i)), to = mid(findChild(l(i), "commentButton"))
+                    for (var k = 1; k <= 10; k++) go({ x: from.x + (to.x - from.x) * k / 10, y: from.y + (to.y - from.y) * k / 10 })
+                    to = mid(code(i)); go({ x: to.x, y: to.y - 10 }); go(to); wait(200)
+                    compare(on(), String(i), "still its own"); verify(code(i).hovered)
+                    // The other way it is the next one's handle.
+                    if (i < n - 1) {
+                        go(mid(l(i + 1), 40)); go(mid(l(i + 1), 2)); go(mid(findChild(l(i + 1), "handle"))); wait(200)
+                        compare(on(), String(i + 1)); compare(findChild(l(i + 1), "handle").opacity, 1); compare(v.pointed, l(i + 1))
+                    }
+                }
+            }
+            for (var i = 1; i < 4; i++) { v.hub.dropBlock(l(i).origin, l(i - 1).origin, "right"); settled() }
+            tryVerify(function() { return l(3).width < 200 }); rows(4); go(mid(code(2))); go(mid(l(2))); go(mid(code(2))); wait(800); snap("four in a row")
+            // One under the other in a row: the second button passes the next line.
+            v.hub.dropBlock(l(1).origin, l(0).origin, "bottom"); settled(); allSet(); wait(300)
+            go(mid(l(0))); go(mid(findChild(l(0), "commentButton"))); go(mid(code(0))); wait(200); compare(on(), "0"); snap("stacked")
+            mouseClick(top, mid(code(0)).x, mid(code(0)).y); settled(); allSet(); wait(400)
+            verify(l(0).opened); var pair = findChild(l(0), "pair"), b = signs(0)
+            verify(b.inside && b.x + b.width <= pair.x + pair.width && b.y + b.height <= pair.y + pair.height, "in its code"); snap("code in a row")
+            mouseClick(top, mid(code(0)).x, mid(code(0)).y); settled(); verify(!l(0).opened)
+            go({ x: 5, y: 5 }); wait(300); compare(v.pointed, null); compare(on(), "")
+        }
         // A new picture is in the middle; a click takes it with what puts it there, so that it can be sized.
         function test_x_a_picture_in_the_middle() {
             fresh(); type("one"); settled(); allSet()
@@ -1142,11 +1184,10 @@ Item {
             verify(pic.chosenPicture && pic.chosenPicture.width === "35%")
             var t = g.things[0]; verify(Math.abs(t.x + t.w / 2 - g.width / 2) < 3, "in the middle: " + t.x + " " + t.w + " " + g.width); snap("picture in the middle")
             pic.shapePicture("60%"); settled(); allSet(); compare(pic.chosenPicture.width, "60%")
-            // Its code open, the words in the margin are beside the frame.
+            // Its code open, what is in the margin is beside the frame.
             pic.open(0, 0); settled(); wait(300)
             var b = findChild(pic, "sideButtons"), pair = findChild(pic, "pair")
-            verify(pair.visible)
-            verify(b.x >= pair.x + pair.width || b.x + b.width <= pair.x + pair.width, "beside the frame"); snap("words beside the frame")
+            verify(pair.visible && b.x >= pair.x + pair.width, "beside the frame"); snap("beside the frame")
         }
         // An address is copied: Basecamp opens none.
         function test_x_an_address() {

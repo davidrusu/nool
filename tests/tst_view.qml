@@ -167,6 +167,13 @@ Item {
         name: "view"
         when: windowShown
 
+        // By its handle, which is there for the pointer that is on the block.
+        function take(l) {
+            var h = top.handleOf(l)
+            mouseMove(l, 10, Math.min(8, l.height / 2)); mouseMove(l, 12, Math.min(8, l.height / 2)); wait(20)
+            mousePress(h, 3, 8)
+            return h
+        }
         function named(n) { return top.findBy(win.item, function(it) { return it.objectName === n }) }
 
         // Where the caret is goes out when it will.
@@ -638,7 +645,7 @@ Item {
             var low = before, high = before
             var see = function() { low = Math.min(low, scroll.contentY); high = Math.max(high, scroll.contentY) }
             scroll.contentYChanged.connect(see)
-            mousePress(top.handleOf(l42), 3, 8)
+            take(l42)
             var p = l45.mapToItem(top, l45.width * (data.how === "split" ? 0.95 : 0.5), l45.height - 2)
             mouseMove(top, p.x, p.y - 4); mouseMove(top, p.x, p.y)
             mouseRelease(top, p.x, p.y)
@@ -682,7 +689,7 @@ Item {
             var h = top.handleOf(l1)
             verify(h)
             var t0 = Date.now()
-            mousePress(h, 3, 8)
+            take(l1)
             compare(v().dragOrigin, top.gid("1"))
             var p3 = l3.mapToItem(top, l3.width / 2, l3.height - 2)
             mouseMove(top, p3.x, p3.y - 5); mouseMove(top, p3.x, p3.y)
@@ -696,7 +703,7 @@ Item {
             console.log(data.tag, "after release: dragOrigin", JSON.stringify(v().dragOrigin), "hover", JSON.stringify(v().hoverDrop), "calls", JSON.stringify(top.calls), "ms", Date.now() - t0)
             // can a new drag still start?
             var l2 = view.item.maps.leafRegistry[top.oid("2")]
-            if (l2) { var h2 = top.handleOf(l2); mousePress(h2, 3, 8); console.log(data.tag, "second drag origin", v().dragOrigin); mouseRelease(h2, 3, 8) }
+            if (l2) { var h2 = take(l2); console.log(data.tag, "second drag origin", v().dragOrigin); mouseRelease(h2, 3, 8) }
             console.log(data.tag, "final dragOrigin", JSON.stringify(v().dragOrigin), "pool", Object.keys(view.item.maps.leafPool).length)
         }
 
