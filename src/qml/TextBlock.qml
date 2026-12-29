@@ -1040,7 +1040,8 @@ FocusScope {
         }
         if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
             var by = event.key === Qt.Key_Tab ? 1 : -1
-            apply(Markup.nextCell(t, a, by, stood !== null && stood.last) || Markup.indent(t, p, by))
+            apply(Markup.nextCell(t, a, by, stood !== null && stood.last)
+                  || (t.substring(a, b).indexOf("\n") >= 0 ? Markup.indentAll(t, a, b, by) : Markup.indent(t, p, by)))
             return true
         }
         if (cmd !== "" || (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {

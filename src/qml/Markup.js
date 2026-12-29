@@ -763,6 +763,21 @@ function indent(t, p, by) {
     return n === 0 ? null : { pos: s, removed: n, inserted: "", caret: Math.max(s, p - n) }
 }
 
+// All the items from `a` to `b`, with where they are then.
+function indentAll(t, a, b, by) {
+    var s = t, from = a, tail = t.length - b, last = b > a && lineStart(t, b) === b ? b - 1 : b
+    for (var at = lineStart(t, last), stop = lineStart(t, a); at >= stop; at = lineStart(t, at - 1)) {
+        var e = indent(s, at === stop ? a : at, by)
+        if (e) { s = s.substring(0, e.pos) + e.inserted + s.substring(e.pos + e.removed); if (at === stop) from = e.caret }
+        if (at === 0) break
+    }
+    if (s === t) return null
+    var w = edit(t, { text: s, caret: from })
+    w.from = from
+    w.to = s.length - tail
+    return w
+}
+
 // ── bold and italic ── "b" or "i" on [a, b), or off when all of it has it.
 function letters(t, a, b) {
     return seen(t).filter(function(k) { return k.from < b && k.to > a && (k.kind === "c" || k.kind === "code") && !/^\s*$/.test(k.raw) })
