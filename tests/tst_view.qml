@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../src/qml/Emacs.js" as Emacs
+import "../src/qml/Blocks.js" as Blocks
 Item {
     id: top
     width: 1100; height: 800
@@ -76,7 +77,7 @@ Item {
         property var lastSaid: ({})
         function typeset(a) {
             rec("typeset", a)
-            var all = nodes.map(function(n) {
+            var all = Blocks.leaves(nodes).map(function(n) {
                 var text = v_text(n.obj), b = { object: n.obj, height: 6000, mistakes: [], defs: [], took: 4, waits: false,
                                                  limit: Number((n.kind || "typst:3").substring(6)) }
                 if (n.obj === slow) { if (!stuck) slow = ""; b.waits = true; b.took = 1200; b.doing = doing; return b }
@@ -1096,6 +1097,17 @@ Item {
             var y1 = l("m1").defs.mapToItem(v(), 0, 0).y, y2 = l("m2").defs.mapToItem(v(), 0, 0).y
             fuzzyCompare(y2 - y1, l("m1").defs.height + 7, 0.5)
             compare(l("m3").mapToItem(v(), 0, 0).y - l("m0").mapToItem(v(), 0, 0).y, 80)
+            // Side by side they share the one margin, as they come down the page.
+            reset([top.cont("w1", [top.leaf("w2", "= Left", 2), top.leaf("w3", "#let xs = 1", 2)]), top.leaf("w4", "#let many = 1 // fns")])
+            tryVerify(function() { return l("w3").made && l("w4").made && l("w3").defs.inset > 100 && l("w4").defs.visible && l("w4").defs.height > 0 })
+            wait(50)
+            var place = function(s) { return l(s).defs.mapToItem(v(), 0, 0) }
+            fuzzyCompare(place("w3").x, place("w4").x, 0.5)
+            verify(place("w3").x + l("w3").defs.width < l("w2").mapToItem(v(), 0, 0).x)
+            verify(place("w4").y >= place("w3").y + l("w3").defs.height)
+            reset([top.leaf("m0", "= Title"), top.leaf("m1", "#let xs = 1"), top.leaf("m2", "#let many = 1 // fns"), top.leaf("m3", "= End")])
+            v().titleField.forceActiveFocus()
+            tryVerify(function() { return l("m2") && l("m2").made && l("m2").hidden && l("m1").hidden && l("m3").faceOnly })
             // Functions have their parameters, and of many there are the first, helpers last.
             verify(says(l("m2"), "f1(a, b)") && says(l("m2"), "f3(a, b)") && !says(l("m2"), "_f0(a, b)") && !says(l("m2"), "f4(a, b)"))
             mouseClick(says(l("m2"), "3 more"))

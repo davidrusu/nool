@@ -1026,7 +1026,7 @@ Rectangle {
             property Item left: null
             function beside(leaf) {
                 var p = leaf.mapFromItem(root, at().x, at().y)
-                if (p.x < 0) return !typst.source
+                if (p.x < 0) return !typst.source || p.x < -32 && p.x > -leaf.defs.inset
                 if (leaf.onButtons) return false
                 return p.x > leaf.width || p.y < 0 || p.y > leaf.height
             }
@@ -3039,6 +3039,7 @@ Rectangle {
                 model: kidSlots
                 delegate: Loader {
                     onYChanged: typst.tidy()
+                    onXChanged: typst.tidy()
                     Layout.preferredHeight: item ? item.implicitHeight : -1
                     required property string key
                     readonly property var nodeData: (root.layoutRev, root.nodeByOrigin[key])

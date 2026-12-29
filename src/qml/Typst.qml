@@ -110,12 +110,12 @@ Item {
         var tie = function() { if (first) first.strand = names.join(", ") || "\u2026"; first = null; names = [] }
         // Behind the DAG or the canvas nothing has its place: it is done once the page is back.
         if (view.dagOpen || view.canvasOpen) return
-        view.leaves().forEach(function(l) {
-            var y = l.mapToItem(view.blocksHost, 0, l.defs.beside).y
-            if (roomy && l.defs.visible && l.defs.height > 0) {
-                l.slide = Math.max(0, end - y)
-                end = y + l.slide + l.defs.height + 7
-            } else l.slide = 0
+        var told = []
+        view.leaves().forEach(function(l, i) {
+            var at = l.mapToItem(view.blocksHost, 0, l.defs.beside)
+            l.defs.inset = at.x
+            if (roomy && l.defs.visible && l.defs.height > 0) told.push({ l: l, y: at.y, i: i })
+            else l.slide = 0
             if (l.hidden && !roomy) {
                 if (!first) first = l
                 else l.strand = ""
@@ -123,6 +123,11 @@ Item {
             } else { tie(); l.strand = "" }
         })
         tie()
+        // Those side by side share it too, as they come down the page.
+        told.sort(function(a, b) { return a.y - b.y || a.i - b.i }).forEach(function(d) {
+            d.l.slide = Math.max(0, end - d.y)
+            end = d.y + d.l.slide + d.l.defs.height + 7
+        })
         reach = end
     }
     function openRun(object) {

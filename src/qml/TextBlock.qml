@@ -31,7 +31,9 @@ FocusScope {
         made: leafRoot.made || null
         visible: !!made && view.typst.roomy
         width: Math.min(320, view.typst.margin)
-        x: -28 - width
+        // (One margin for all, also for a block that has others at its left.)
+        property real inset: 0
+        x: -28 - width - inset
         readonly property real beside: leafRoot.hidden || leafRoot.faceOnly ? 2 : leafRoot.topGap + 13
         y: beside + leafRoot.slide
         onHeightChanged: view.typst.tidy()
