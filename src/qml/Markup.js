@@ -907,8 +907,11 @@ function habit(t, p, c) {
     // Signs that are something else to Typst: about 5, an address of a mail, no comment.
     if (c !== "~" && /(^|[^\\~])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
     // Something to be done.
-    if (c === " " && (m = /^\s*(?:[-+] +)?(\\?\[([ xX]?)\\?\])$/.exec(line)) && !inside(t, p)) {
-        put = (/[-+]/.test(line) ? "" : "- ") + (/x/i.test(m[2]) ? "☑ " : "☐ ")
+    if (c === " " && (m = /^\s*(?:(?:[-+]|\d+\.) +([☐☑] +)?)?(\\?\[([ xX]?)\\?\])$/.exec(line)) && !inside(t, p)) {
+        // (It has a box already, as the one above it.)
+        if (m[1]) return { pos: p - m[2].length, removed: m[2].length, inserted: "", caret: p - m[2].length }
+        m.splice(1, 1)
+        put = (/^\s*([-+]|\d)/.test(line) ? "" : "- ") + (/x/i.test(m[2]) ? "☑ " : "☐ ")
         return { pos: p - m[1].length, removed: m[1].length, inserted: put, caret: p - m[1].length + put.length }
     }
     // A heading is no item.
@@ -919,7 +922,7 @@ function habit(t, p, c) {
         return { pos: p - m[0].length + m[1].length, removed: m[0].length - m[1].length, inserted: put, caret: p - m[0].length + m[1].length + put.length }
     }
     // An item has its sign already.
-    if (c === " " && /^\s*([-+]|\d+\.) +([-+]|\d+\.)$/.test(line)) { m = /\S+$/.exec(line)[0]; return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length } }
+    if (c === " " && /^\s*([-+]|\d+\.) +([☐☑] +)?([-+]|\d+\.)$/.test(line)) { m = /\S+$/.exec(line)[0]; return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length } }
     if (c === "@" && isWord(t[p - 1]) || c === "/" && t[p - 1] === "*" && t[p - 2] !== "\\" || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
         return { pos: p, removed: 0, inserted: "\\" + c, caret: p + 2 }
     return put ? { pos: p - m[0].length, removed: m[0].length, inserted: put, caret: p - m[0].length + put.length } : null
