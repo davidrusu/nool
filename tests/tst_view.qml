@@ -846,6 +846,26 @@ Item {
             console.log("20 block_updated echoes with", n, "blocks:", Date.now() - t4, "ms")
         }
 
+        // A space at the end of a line is not drawn: what is typed after it does not take the caret back over it.
+        function test_the_caret_only_goes_on_after_a_space() {
+            backend.pageKind = "typst"
+            reset([top.leaf("a1", "one two")])
+            var l = v().leafOf(top.oid("a1")), face = top.findBy(l, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            tryVerify(function() { return l.face && face.lines.length > 0 })
+            v().focusBlockAt(l.object, 7)
+            var before = face.cursorRectangle.x
+            // As it comes from Typst: the last place is before the space.
+            keyClick(" ")
+            face.picture = Object.assign({}, face.picture, { text: "one two ", lines: face.picture.lines.map(function(n) { return Object.assign({}, n, { stops: n.stops.filter(function(s) { return s.at <= 7 }) }) }) })
+            var on = face.cursorRectangle.x
+            verify(on > before, on)
+            var went = [], note = function() { went.push(face.cursorRectangle.x) }
+            face.cursorRectangleChanged.connect(note)
+            keyClick("m")
+            face.cursorRectangleChanged.disconnect(note)
+            verify(went.every(function(x) { return x >= on }), on + ": " + went)
+            backend.pageKind = ""
+        }
         // Those a thread was opened to are closed at once, and one writes on below them.
         function test_escape_closes_the_definitions_of_a_thread() {
             backend.pageKind = "typst"

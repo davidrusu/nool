@@ -130,9 +130,10 @@ Item {
             var first = lines[0]
             return first && first.stops.length ? { x: first.stops[0].x, y: first.y, h: first.h, line: 0 } : { x: 0, y: 0, h: lineHeight, line: 0 }
         }
-        // Spaces at the end of a line are not drawn.
-        var gap = text.substring(less, pos)
-        if (/^ +$/.test(gap)) best.x += gap.length * best.h * 0.25
+        // Spaces at the end of a line are not drawn; nor is what follows them, for a moment: the caret waits
+        // behind them, and does not go back.
+        var gap = /^ */.exec(text.substring(less, pos))[0]
+        best.x += gap.length * best.h * 0.25
         return best
     }
     function positionToRectangle(pos) {
