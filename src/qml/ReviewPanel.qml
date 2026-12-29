@@ -71,7 +71,9 @@ Panel {
     function html(c) {
         var out = ""
         for (var i = 0; i < c.parts.length; i++) {
-            var p = c.parts[i]
+            var p = Object.assign({}, c.parts[i])
+            // A numbered item, not something that was added.
+            p.text = p.text.replace(i === 0 ? /(^|\n)(\s*)\+ /g : /(\n)(\s*)\+ /g, "$1$2\u2022 ")
             if (p.op === "added")
                 out += "<span style=\"background-color:" + th.greenBg + "\">" + escaped(p.text) + "</span>"
             else if (p.op === "removed")

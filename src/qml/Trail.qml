@@ -11,6 +11,7 @@ QtObject {
     readonly property bool forward: ahead.length > 0
     // The page that is on its way.
     property string heading: ""
+    property string returning: ""
     // How far down a page to go once there is that much of it.
     property real down: -1
     // The block to go to, wherever it is as the page grows.
@@ -43,8 +44,8 @@ QtObject {
     function step(from, onto) {
         var now = here(), to = null
         from = from.slice()
-        // Not to where one is already.
-        do to = from.pop(); while (to && same(to, now))
+        // Not to where one is already, nor to a page that is deleted since.
+        do to = from.pop(); while (to && (same(to, now) || to.page && !view.titleOf(to.page)))
         if (!to) return { from: from, onto: onto }
         going = true
         block = ""
@@ -55,6 +56,7 @@ QtObject {
     function show(to) {
         if (to.look) { view.lookAgain(to.look); return }
         if (to.found) { view.showFound(to.found, to.onCanvas); return }
+        returning = to.page
         view.readPage(to.page)
         heading = to.page === view.currentPage ? "" : to.page
         giveUp.restart()
@@ -77,7 +79,14 @@ QtObject {
         f.contentY = Math.min(down, end)
         if (down <= end) down = -1
     }
-    function arrived() { if (heading === view.currentPage) heading = ""; reach() }
+    function arrived() {
+        if (heading === view.currentPage) heading = ""
+        reach()
+        // The caret is where it was left.
+        var back = returning === view.currentPage
+        returning = ""
+        if (back && view.maps.carets[view.currentPage]) view.goOn()
+    }
     property Timer giveUp: Timer { interval: 3000; onTriggered: { trail.stay(); trail.heading = "" } }
     property Connections growing: Connections {
         target: trail.view.docScroll.contentItem

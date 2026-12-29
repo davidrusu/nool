@@ -98,6 +98,7 @@ Item {
     // ── what is written ──
     // Where something is still to be filled in, by how far from the end of the text it is.
     property var stops: []
+    property string opened: ""  // the "(" that was put there, by what is chosen behind it
     function put(offer) {
         var leaf = target, p = leaf.caretPos(), out = "", at = [], rest = offer.put.replace(/\t/g, "  "), m
         while ((m = rest.match(/\$\{((?:\([^{}]*\)|[^{}])*)\}/))) {
@@ -118,6 +119,7 @@ Item {
         var start = from, first = at.shift()
         close()
         leaf.apply({ pos: start, removed: p - start, inserted: out, from: start + first.from, to: start + first.to })
+        opened = out[first.from - 1] === "(" ? leaf.object + ":" + (start + first.from) + ":" + (start + first.to) : ""
         var end = leaf.plainText().length
         stops = at.map(function(s) { return { from: end - start - s.from, to: end - start - s.to } }).concat(stops)
         look(leaf)

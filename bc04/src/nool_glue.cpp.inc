@@ -49,6 +49,7 @@ QVariant NoolBackend::open_block(QVariantMap args) { return forward(0, "open_blo
 QVariant NoolBackend::open_blocks(QVariantMap args) { return forward(0, "open_blocks", args); }
 QVariant NoolBackend::split_block(QVariantMap args) { return forward(0, "split_block", args); }
 QVariant NoolBackend::join_block(QVariantMap args) { return forward(0, "join_block", args); }
+QVariant NoolBackend::follow_caret(QVariantMap args) { return forward(0, "follow_caret", args); }
 QVariant NoolBackend::delete_block(QVariantMap args) { return forward(0, "delete_block", args); }
 QVariant NoolBackend::delete_blocks(QVariantMap args) { return forward(0, "delete_blocks", args); }
 QVariant NoolBackend::set_block_kinds(QVariantMap args) { return forward(0, "set_block_kinds", args); }

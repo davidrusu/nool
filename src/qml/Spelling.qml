@@ -7,7 +7,7 @@ import "Emacs.js" as Emacs
 Item {
     id: spelling
     property var view
-    readonly property bool on: view.whole.checksSpelling
+    readonly property bool on: view.whole.checksSpelling && view.typst.kind !== "formatting"  // that is code
     onOnChanged: again()
     // The blocks to look at, all at once when there is a moment.
     property var due: ({})

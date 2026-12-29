@@ -211,8 +211,10 @@ QtObject {
             var stands = (peer.at || peer.caret || 0) + ""
             // It has not heard of the last letters typed here.
             if (stands === standing && (view.hub.inflight || view.hub.queue.length > 0)) return
+            // Writing on is no news of where they are.
+            var moved = at !== (peer.caret || 0)
             at = peer.caret || 0
-            if (stands !== standing) { standing = stands; wake() }
+            if (stands !== standing) { if (moved || standing === "") wake(); standing = stands }
         }
         onTextChanged: {
             var now = text, from = 0
@@ -220,7 +222,9 @@ QtObject {
                 var old = was.length, end = now.length
                 while (from < old && from < end && was[from] === now[from]) from++
                 while (old > from && end > from && was[old - 1] === now[end - 1]) { old--; end-- }
-                if (at >= old && at > from) at += end - old
+                // What comes in at the caret is theirs, unless it was typed here.
+                var theirs = from === old && at === from && !(editor.activeFocus && editor.cursorPosition === end)
+                if ((at >= old && at > from) || theirs) at += end - old
                 else if (at > from) at = from
             }
             was = now

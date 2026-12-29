@@ -301,6 +301,13 @@ function cellAt(t, a, b) {
     var c = cells(k.raw).filter(function(c) { return k.from + c.from <= a && b <= k.from + c.to })[0]
     return c ? { from: k.from + c.from, to: k.from + c.to } : { code: true }
 }
+// What is written at the end of a link is behind it, and no part of it.
+function pastLink(t, p) {
+    if (t[p] !== "]") return p
+    var all = seen(t), n = all.findIndex(function(k) { return k.kind === "]" && k.from === p }), deep = 1, to = n < 0 ? p : all[n].to
+    while (deep > 0 && --n >= 0) deep += all[n].kind === "]" ? 1 : all[n].kind === "[" ? -1 : 0
+    return n >= 0 && /^#link\(/.test(all[n].raw) && all[n].to < p ? to : p
+}
 // What `f` does to it, done to all of `t`.
 function inCell(t, c, f) {
     var e = f(t.substring(c.from, c.to))
@@ -435,10 +442,10 @@ function plain(t, p, c) {
 // ── lines ──
 function lineStart(t, p) { return p <= 0 ? 0 : t.lastIndexOf("\n", p - 1) + 1 }
 function lineEnd(t, p) { var i = t.indexOf("\n", p); return i < 0 ? t.length : i }
-// What the line at `p` starts with, that makes it a heading or an item: { from, to, mark, indent }.
+// What the line at `p` starts with, that makes it a heading or an item: { from, to, mark, box, indent }, `box`: of what is to be done.
 function lineMark(t, p) {
-    var s = lineStart(t, p), m = /^([ \t]*)(=+[ \t]+|[-+][ \t]+|\d{1,3}\.[ \t]+)/.exec(t.substring(s, lineEnd(t, p)))
-    return m ? { from: s + m[1].length, to: s + m[0].length, mark: m[2].trim(), indent: m[1] } : null
+    var s = lineStart(t, p), m = /^([ \t]*)(=+[ \t]+|(?:[-+]|\d{1,3}\.)[ \t]+(?:([☐☑])(?:[ \t]+|$))?)/.exec(t.substring(s, lineEnd(t, p)))
+    return m ? { from: s + m[1].length, to: s + m[0].length, mark: m[3] ? m[2].replace(/\s*[☐☑]\s*$/, "") : m[2].trim(), box: m[3] || "", indent: m[1] } : null
 }
 // Nothing to see yet: no text, or only the start of a heading or a list.
 function bare(t) { return t.trim().length < 20 && /^\s*(=+|-|\+|\d{1,3}\.)?\s*$/.test(t) }
@@ -548,7 +555,7 @@ function enter(t, p) {
             var from = Math.max(0, lineStart(t, p) - 1)
             return { pos: from, removed: lineEnd(t, p) - from, inserted: "", caret: from, split: from }
         }
-        put = "\n" + m.indent + (/^\d/.test(m.mark) ? (parseInt(m.mark) + 1) + "." : m.mark) + " "
+        put = "\n" + m.indent + (/^\d/.test(m.mark) ? (parseInt(m.mark) + 1) + "." : m.mark) + " " + (m.box ? "☐ " : "")
         deep = true
     }
     if (!deep && m && p >= m.from && p <= m.to) return { pos: p, removed: 0, inserted: "", caret: p, split: m.from }
@@ -567,6 +574,11 @@ function setLine(t, p, mark) {
     var m = lineMark(t, p), s = m ? m.from : lineStart(t, p), n = m ? m.to - m.from : 0
     var put = m && m.mark === mark || mark === "" ? "" : mark + " "
     return { pos: s, removed: n, inserted: put, caret: Math.max(s + put.length, p + put.length - n) }
+}
+// The box at `p` ticked, or not any more; null if there is none.
+function ticked(t, p) {
+    var m = lineMark(t, p), i = m && m.box ? t.indexOf(m.box, m.from) : -1
+    return i >= 0 && (p === i || p === i + 1) ? { pos: i, removed: 1, inserted: m.box === "☐" ? "☑" : "☐" } : null
 }
 function indent(t, p, by) {
     var m = lineMark(t, p), s = lineStart(t, p)
@@ -723,7 +735,19 @@ function habit(t, p, c) {
     // Words in angle brackets are a label only behind what can have one.
     if (c === " " && (m = /[^\s\\$)\]] +<([\w:.-]+)>$/.exec(line)) && !/^\s*=/.test(line)) return { pos: p - m[1].length - 2, removed: m[1].length + 2, inserted: "\\<" + m[1] + "> ", caret: p + 2 }
     // Signs that are something else to Typst: about 5, an address of a mail, no comment.
-    if (/\d/.test(c) && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
+    if (/[^\s~]/.test(c) && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
+    // Something to be done.
+    if (c === " " && (m = /^\s*(?:[-+] +)?(\\?\[([ xX]?)\\?\])$/.exec(line)) && !inside(t, p)) {
+        put = (/[-+]/.test(line) ? "" : "- ") + (/x/i.test(m[2]) ? "☑ " : "☐ ")
+        return { pos: p - m[1].length, removed: m[1].length, inserted: put, caret: p - m[1].length + put.length }
+    }
+    // A heading is no item.
+    if (c === " " && (m = /^\s*(?:[-+]|\d+\.) +(?:[☐☑] )?(=+)$/.exec(line)) && !inside(t, p)) return { pos: s, removed: p - s, inserted: m[1] + " ", caret: s + m[1].length + 1 }
+    // Before a word that was there: *very* a.
+    if (c === " " && (m = /(^|[^\w\\])\\([*_])([^\s*_](?:[^*_]*[^\s*_\\])?)\\\2$/.exec(line)) && !inside(t, p) && !/[\[\]$`#]/.test(m[3])) {
+        put = m[2] + m[3] + m[2] + " "
+        return { pos: p - m[0].length + m[1].length, removed: m[0].length - m[1].length, inserted: put, caret: p - m[0].length + m[1].length + put.length }
+    }
     // An item has its sign already.
     if (c === " " && /^\s*([-+]|\d+\.) +([-+]|\d+\.)$/.test(line)) { m = /\S+$/.exec(line)[0]; return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length } }
     if (c === "@" && isWord(t[p - 1]) || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
@@ -769,6 +793,9 @@ function star(t, p, c) {
 }
 // Bold, italic or raw text that is to be written at `p`.
 function begin(t, p, c) {
+    var over = read(t, p).filter(function(k) { return k.kind === "at" })[0]
+    // It ends there.
+    if (c !== "`" && (t[p] === c || t[p] === "]") && (c === "*" ? over.b : over.i)) return { pos: p, removed: 0, inserted: "", caret: p + 1 }
     if (c !== "`" && isWord(t[p - 1])) {
         var call = c === "*" ? "#strong[" : "#emph["
         return { pos: p, removed: 0, inserted: call + "]", caret: p + call.length }
@@ -795,12 +822,13 @@ function literal(t) {
 }
 // What is copied to be pasted elsewhere: the words, without the marks.
 function bareText(t) {
-    var out = "", open = []
+    var out = "", open = [], nth = 0
     seen(t).forEach(function(k) {
         var r = k.raw, m
+        if (k.kind === "mark" && r.trim() !== "+") nth = 0
         if (k.kind === "c") out += r[0] !== "\\" ? r : r[1] === "\n" || r[1] === undefined ? "\n" : r[1] === " " ? "\n" : r[1]
         else if (k.kind === "end" || k.kind === "line") out += r
-        else if (k.kind === "mark") out += r.trim()[0] === "=" ? "" : r
+        else if (k.kind === "mark") out += r.trim()[0] === "=" ? "" : r.trim() === "+" ? r.replace("+", ++nth + ".") : r
         else if (k.kind === "[") {
             m = /^#link\("([^"]*)"\)/.exec(r)
             open.push(m ? { to: m[1], at: out.length } : { end: /^#footnote/.test(r) ? ")" : r === "[" ? "]" : "" })
@@ -814,6 +842,7 @@ function bareText(t) {
             if ((m = /^(`+)([^]*?)\1$/.exec(r))) out += m[1].length > 2 ? m[2].replace(/^\w*\n?|\n$/g, "") : m[2]
             else if (g) g.cells.forEach(function(c, i) { out += (i === 0 ? "" : i % g.wide ? "\t" : "\n") + bareText(r.substring(c.from, c.to)).replace(/\s+/g, " ") })
             else if (/^#(figure|image)\(/.test(r)) out += (m = /caption:\s*\[([^\]]*)\]/.exec(r)) ? bareText(m[1]) : ""
+            else if (/^#line\(/.test(r)) out += "---"
             else out += r
         }
     })

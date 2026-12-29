@@ -134,6 +134,8 @@ Item {
                           x: 10; anchors.verticalCenter: parent.verticalCenter }
                 property bool own: false  // typed, not rolled
                 onTextEdited: { own = true; view.whole.handle = text.trim() }
+                // Come to by Tab, a rolled name is typed over.
+                onActiveFocusChanged: if (activeFocus && !own && focusReason !== Qt.MouseFocusReason) selectAll()
                 onAccepted: if (joinButton.enabled) joinButton.clicked()
                 transform: Translate { id: handleShift }
                 // Roll a new name: the die spins, the old name slips up

@@ -18,6 +18,7 @@ Popup {
         { key: "H",  label: "heading",       hint: "=",  line: "=", also: "title h1" },
         { key: "•",  label: "bullet list",   hint: "-", line: "-" },
         { key: "1.", label: "numbered list", hint: "+", line: "+" },
+        { key: "☐",  label: "to-do list",    hint: "[ ]", line: "- ☐", also: "todo task check box" },
         { key: "∑",  label: "equation",      hint: "$",   text: "$ a^2 + b^2 = c^2 $", pick: "a^2 + b^2 = c^2", code: true, also: "math formula" },
         { key: "{}", label: "code block",    hint: "```",text: "```\ncode\n```", pick: "code", code: true, also: "code block raw" },
         { key: "#",  label: "typst code",    hint: "#",  text: "#", code: true, also: "code function compute" },
@@ -65,7 +66,15 @@ Popup {
     // Where the "/" was typed: the query runs from here to the caret,
     // and inline commands insert at this offset.
     property int startPos: 0
+    // Whether the pointer has moved, and not only what is under it.
+    property var pointer: null
+    function moved(p) {
+        var was = pointer
+        pointer = p
+        return was !== null && (was.x !== p.x || was.y !== p.y)
+    }
     function openFor(leaf, ed, at, by) {
+        pointer = null
         refs = by === "@" ? referable() : []
         if (by === "@" && refs.length === 0) return
         mark = by || "/"
@@ -76,23 +85,24 @@ Popup {
         active = 0
         var face = leaf.ground
         parent = face
-        var cr = face.cursorRectangle
+        var cr = spot
         // Below the line if it fits in the window, else above it; the
         // tiles line up with the text edge.
         var below = face.mapToItem(view, 0, cr.y + cr.height).y + 4
         var h = implicitHeight > 0 ? implicitHeight : allItems.length * 32 + 8
-        caretTop = cr.y
-        caretBottom = cr.y + cr.height
         above = below + h > view.height - 8
-        x = cr.x - 9
         open()
     }
     // Above the line, the menu's bottom edge stays on it as filtering
     // shrinks the list (it was placed once, for the full list's height).
     property bool above: false
-    property real caretTop: 0
-    property real caretBottom: 0
-    y: above ? caretTop - height - 4 : caretBottom + 4
+    // Where the "/" is: known for sure only once the page is set with it.
+    readonly property rect spot: {
+        var f = target ? target.ground : null
+        return f ? (f.lines, f.cursorRectangle, f.positionToRectangle(startPos)) : Qt.rect(0, 0, 0, 0)
+    }
+    x: spot.x - 9
+    y: above ? spot.y - height - 4 : spot.y + spot.height + 4
     function runActive() { if (filtered.length > 0) run(filtered[active]) }
     function run(it) {
         var del = target
@@ -196,7 +206,7 @@ Popup {
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    onEntered: slashMenu.active = slashRow.index
+                    onPositionChanged: function(m) { if (slashMenu.moved(mapToItem(null, m.x, m.y))) slashMenu.active = slashRow.index }
                     onClicked: slashMenu.run(parent.modelData)
                 }
             }

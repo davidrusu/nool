@@ -84,6 +84,7 @@ Item {
     function tells(leaf) {
         var all = leaf.made ? leaf.made.mistakes : [], names = missing[leaf.object] || []
         var m = all.filter(function(m) { return !noName.test(m.what) || names.indexOf(m.what.replace(noName, "")) >= 0 })[0]
+        m = all.filter(function(m) { return noName.test(m.what) && names.indexOf(m.what.replace(noName, "")) >= 0 })[0] || m
         return !m ? null : names.length > 1 && noName.test(m.what) ? Object.assign({}, m, { what: "unknown variables: " + names.join(", ") }) : m
     }
     onRoomyChanged: tidy()
@@ -216,8 +217,10 @@ Item {
         function onBlockUpdated() { typst.ask() }
         function onLayoutChanged() { typst.ask() }
         // What it starts with has changed, on another page.
-        function onFormattingChanged() { typst.ask() }
+        function onFormattingChanged() { typst.ask(); paused.restart() }
     }
+    // By somebody else: it counts once they have paused.
+    Timer { id: paused; interval: 2700; onTriggered: typst.ask() }
     // Not by a timer: those wait for the next frame.
     function ask() {
         if (source && column > 0) Qt.callLater(go)

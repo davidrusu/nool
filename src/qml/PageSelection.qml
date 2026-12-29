@@ -42,12 +42,12 @@ Item {
             // What there is no more to see of goes along: a note at the end, the sign of a heading.
             if (leaf.typeset && !leaf.isFigure) {
                 var t = leaf.plainText()
-                if (k === i && k < j && from <= Markup.edge(t, false)) from = 0
+                if (k === i && k < j && from === Markup.edge(t, false)) from = 0
                 if (k === j && k > i && to <= Markup.edge(t, false)) to = 0
                 else if (to >= Markup.seenTo(t)) to = n
             }
             out.push({ obj: obj, leaf: leaf, from: from, to: to,
-                       whole: leaf.isFigure || (leaf.isCodePanel && from <= leaf.edgeOf(false) && to >= leaf.edgeOf(true)) })
+                       whole: leaf.isFigure || (leaf.isCodePanel && (leaf.typeset ? from === 0 && to === n : from <= leaf.edgeOf(false) && to >= leaf.edgeOf(true))) })
         }
         return out
     }
@@ -200,11 +200,12 @@ Item {
         if (ps.length === 0) return null
         var a = ps[0], b = ps[ps.length - 1], caret = null
         page.together(function() {
-            // What is not on the page to be seen is not taken either.
-            var gone = ps.filter(function(p, i) { return !p.leaf.hidden && (p.whole || (i > 0 && i < ps.length - 1)) })
+            // What is not on the page to be seen is not taken either, but if it is copied, or there is nothing else.
+            var every = stay || ps.length === page.flatLeaves.length && a.from === 0 && b.to === page.leafOf(b.obj).plainText().length
+            var gone = ps.filter(function(p, i) { return (every || !p.leaf.hidden) && (p.whole || (i > 0 && i < ps.length - 1)) })
                          .map(function(p) { return p.obj })
             // A page keeps a block.
-            if (gone.length === page.leaves().filter(function(l) { return !l.hidden }).length) caret = { obj: page.openBlock(b.obj), pos: 0 }
+            if (gone.length === page.leaves().filter(function(l) { return every || !l.hidden }).length) caret = { obj: page.openBlock(b.obj), pos: 0 }
             else if (stay && a.whole && b.whole && a.leaf.typeset) caret = { obj: page.openBlock(b.obj), pos: 0 }
             else if (!a.whole) caret = { obj: a.obj, pos: a.from }
             else if (!b.whole) caret = { obj: b.obj, pos: 0 }

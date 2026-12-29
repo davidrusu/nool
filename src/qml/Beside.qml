@@ -104,6 +104,7 @@ QtObject {
     function open_blocks(args) { return ask("open_blocks", args) }
     function split_block(args) { return ask("split_block", args) }
     function join_block(args) { return ask("join_block", args) }
+    function follow_caret(args) { return ask("follow_caret", args) }
     function delete_block(args) { return ask("delete_block", args) }
     function delete_blocks(args) { return ask("delete_blocks", args) }
     function set_block_kinds(args) { return ask("set_block_kinds", args) }

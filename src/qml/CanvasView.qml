@@ -1149,6 +1149,7 @@ Item {
         var list = chain(), pick = null
         for (var i = 0; i < list.length; i++) if (list[i].level === lv) pick = list[i]
         if (lv === 1 && curBoard !== rootId) pick = { k: "board", id: curBoard }
+        if (!pick && lv === 1) pick = { k: "root" }   // a card of the space's own board
         if (pick) goTo(pick)
     }
     function fitCurrent() {
@@ -1301,7 +1302,7 @@ Item {
         if (w) {
             var bw = board ? 384 : cardW, bh = board ? 288 : cardH  // a board with nothing on it
             at = boardLocal(b.obj, w)
-            at = spotFor(b.obj, "", { x: at.x - bw / 2, y: at.y - bh / 2 }, bw, bh)
+            at = spotFor(b.obj, "", within(b, { x: at.x - bw / 2, y: at.y - bh / 2 }, bw, bh), bw, bh)
         } else at = freeCorner(board, b.kids, aspectOf(b.obj))
         var args = { parent: b.obj === rootId ? "" : b.obj }
         if (at) { args.x = Math.round(at.x); args.y = Math.round(at.y) }
@@ -1309,6 +1310,18 @@ Item {
         gesture(board ? "canvas_create_board" : "canvas_create_doc", args, function(r) {
             if (r && r.node) cv[board ? "pendingName" : "pendingOpen"] = r.node
         })
+    }
+    // Not out of reach of what is on board `b`: the view that fits it all would be ever wider.
+    function within(b, at, w, h) {
+        if (b.kids.length === 0) return at
+        var most = function(side) { return Math.max.apply(null, b.kids.map(side)) }
+        var clamp = function(v, a, z) { return Math.max(a, Math.min(z, v)) }
+        var left = -most(function(k) { return -k.x }), top = -most(function(k) { return -k.y })
+        var right = most(function(k) { return k.x + k.w }), foot = most(function(k) { return k.y + k.h })
+        var x = clamp(at.x, left - 2 * w, right + w), y = clamp(at.y, top - 2 * h, foot + h)
+        // Beside it, or above or below, but not off a corner.
+        if (x < left - w || x > right) y = clamp(y, top, Math.max(top, foot - h))
+        return { x: x, y: y }
     }
     // A page like `p`, beside it. The hub makes it, with all that is in it.
     function duplicate(p) {
@@ -1322,6 +1335,10 @@ Item {
     // Page-list mode: new_page opened the page already.
     function editorReachedSoon() { lensFull(); }
 
+    // The canvas of the other side under a place in this one: { cv, x, y }, the place in it.
+    property var across: null
+    property var host: null      // that, while what is dragged is over it
+    property bool guest: false   // what is dragged here comes from the other side
     function startDrag(key, root) {
         stopCam()
         snapTimer.stop()
@@ -1336,6 +1353,17 @@ Item {
     function moveDrag(dxScreen, dyScreen, sx, sy) {
         dragDx = dxScreen / zoom
         dragDy = dyScreen / zoom
+        // Over the canvas of the other side it is taken on there.
+        var far = guest || width < 1 || !across ? null : across(sx, sy)
+        if (host && host.cv !== (far && far.cv)) { host.cv.endDrag(false, 0, 0, true); host.cv.guest = false }
+        host = far
+        if (far) {
+            var from = toWorld(sx - dxScreen, sy - dyScreen), to = far.cv.toWorld(far.x, far.y), z = far.cv.zoom
+            if (far.cv.dragKey === "") { far.cv.startDrag(dragKey, dragRoot); far.cv.guest = true }
+            far.cv.moveDrag((to.x - from.x) * z, (to.y - from.y) * z, far.x, far.y)
+            dropTarget = ""
+            return
+        }
         var skip = dragRoot !== "" ? dragRoot : ""
         var t = boardAt(toWorld(sx, sy), skip)
         var id = t ? t.obj : ""
@@ -1344,6 +1372,13 @@ Item {
     function endDrag(alt, sx, sy, cancelled) {
         var key = dragKey, rootObj = dragRoot, dx = dragDx, dy = dragDy
         if (key === "") return
+        if (host) {
+            var far = host
+            host = null
+            far.cv.endDrag(alt, far.x, far.y, cancelled)
+            far.cv.guest = false
+            cancelled = true
+        }
         settling = true
         settleTimer.restart()
         dragKey = ""
@@ -2084,12 +2119,15 @@ Item {
                                  && (tab ? wide > 90 : inner ? wide > 64 : boardDel.lvl === 1 && wide > 44)
                         opacity: boardDel.opacity
                         width: tab ? Math.min(tabRow.implicitWidth + 20, wide / boardDel.tabFit) : wide
-                        height: tab ? 22 : inner ? 14 : 20
+                        // The room for a strip: the gap above the board, and its edge down to what it holds.
+                        readonly property real over: Math.max(0, cv.gap / boardDel.b.s * boardDel.px - 2)
+                        readonly property real edge: cv.pad * boardDel.px
+                        height: tab ? 22 : inner ? 14 : Math.max(14, Math.min(20, over + edge))
                         scale: (tab ? boardDel.tabFit : 1) / cv.zoom
                         transformOrigin: Item.TopLeft
                         x: boardDel.x
                         // The strip lies in the gap above the board as far as it can.
-                        y: boardDel.y - (tab ? height * scale : Math.max(0, Math.min(height - cv.pad * boardDel.px, cv.gap / boardDel.b.s * boardDel.px - 3)) / cv.zoom)
+                        y: boardDel.y - (tab ? height * scale : Math.max(0, Math.min(height - edge, over)) / cv.zoom)
                         Rectangle {
                             anchors.fill: parent
                             topLeftRadius: boardLabel.tab ? 8 : 30 * boardDel.px; topRightRadius: topLeftRadius

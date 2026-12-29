@@ -149,6 +149,7 @@ Rectangle {
         property alias lastPage: whole.lastPage
         property alias lastCaret: whole.lastCaret
         property alias places: whole.places
+        property alias listed: whole.listed
         property alias pagesWithCode: whole.pagesWithCode
         property alias checksSpelling: whole.checksSpelling
     }
@@ -158,6 +159,7 @@ Rectangle {
     property string lastPage: ""
     property string lastCaret: ""      // "<block> <where in it>", on that page
     property string pagesWithCode: ""
+    property bool listed: false        // the pages, in the list at the left
     property bool checksSpelling: true
     readonly property var themeLight: ({
         bg: "#fffefc", panel: "#fbf9f5", header: "#fffefc", card: "#f6f3ee", hover: "#efebe4", border: "#e8e3da",

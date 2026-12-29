@@ -210,6 +210,7 @@ Item {
                 TapHandler { onTapped: edgePop.opened ? edgePop.close() : edgePop.open() }
                 Popup {
                     id: edgePop
+                    Connections { target: dagView; function onVisibleChanged() { edgePop.close() } }
                     y: parent.height + 6
                     padding: 10
                     background: Rectangle { color: th.bg; radius: 8; border.color: th.border }

@@ -150,6 +150,7 @@ Rectangle {
     // in the last document. The old page list is a toggle.
     property bool canvasOpen: false
     property bool sidebarOpen: false
+    property string filling: ""  // the block that dropped notes go into: the caret is to be behind them
     function zoomOutToCanvas() {
         if (canvasOpen || joinedSpace === "")
             return
@@ -274,7 +275,7 @@ Rectangle {
         onTriggered: if (d.ready && d.hydrated) hub.setHandle(root.whole.handle)
     }
     Connections { target: root.whole; function onHandleChanged() { handleTimer.restart() } }
-    Component.onCompleted: if (d.ready) d.hydrate()
+    Component.onCompleted: { sidebarOpen = seat === 0 && whole.listed; if (d.ready) d.hydrate() }
 
 
     // Where the user was: rejoined on launch, and a joined space opens its
@@ -292,12 +293,21 @@ Rectangle {
             if (joinedSpace !== whole.lastSpace) {
                 whole.lastPage = wasAt = ""
                 if (!from) from = whole.placeIn(joinedSpace)
-            }
+            } else if (active && !from && (whole.placeIn(joinedSpace) || {}).look) from = whole.placeIn(joinedSpace)
             whole.lastSpace = joinedSpace
             restorePage = true
             Qt.callLater(maybeRestorePage)
             Qt.callLater(takeKeys)
         }
+    }
+    // A look at the boards is come back to after a restart, as a page is.
+    Timer { id: rested; interval: 600; onTriggered: if (root.active && root.joinedSpace !== "" && !root.restorePage) root.whole.keepPlace(root.canvasOpen ? trail.here() : null) }
+    Connections {
+        target: canvasView
+        function onZoomChanged() { rested.restart() }
+        function onTxChanged() { rested.restart() }
+        function onTyChanged() { rested.restart() }
+        function onActiveChanged() { rested.restart() }
     }
     function maybeRestorePage() {
         if (!restorePage || joinedSpace === "" || pageProbe.count === 0)
@@ -535,11 +545,16 @@ Rectangle {
     // Files that are to follow a block, or go into it if it is empty, one after another.
     property var filesDue: []
     function insertFiles(object, urls) {
+        if (urls.length > 1 && !several) { several = true; hub.call("undo_group", { on: true }) }
         filesDue = filesDue.concat(urls.map(function(u) { return { object: object, url: String(u) } }))
         if (!uploading) insertNext()
     }
+    property bool several: false  // several, to be undone as one
     function insertNext() {
-        if (filesDue.length === 0) return
+        if (filesDue.length === 0) {
+            if (several) { several = false; hub.call("undo_group", { on: false }) }
+            return
+        }
         var it = filesDue[0]
         filesDue = filesDue.slice(1)
         uploading = true
@@ -574,6 +589,10 @@ Rectangle {
         // Each goes right after the block, so the last is first; but an empty block is filled by the first.
         function put(object, urls) {
             var l = root.leafAt(object), into = l && l.plainText() === "" ? 1 : 0
+            // Seen from its top, however tall it is.
+            root.moved = { obj: "", at: 0 }
+            root.stands = { obj: object, at: Date.now() }
+            root.filling = into && /\.(md|markdown)$/i.test(String(urls[0])) ? object : ""
             root.insertFiles(object, urls.slice(0, into).concat(urls.slice(into).reverse()))
         }
         // Below all there is, once the empty block for them is there.
@@ -731,6 +750,7 @@ Rectangle {
             if (onOk) onOk()
         }, onErr)
     }
+    function putBackThis() { putBack(currentPage, d.backend.pageTitle, null, function(e) { reportError(errText(e)) }) }
     // A blank page's first line: one of a few, stable per page.
     readonly property var blankLines: [
         "type, or / for headings, lists and code",
@@ -763,7 +783,7 @@ Rectangle {
     function inkFor(origin) {
         for (var i = 0; i < presence.length; i++)
             if (presence[i].block === origin) return peerCaretTint(presence[i].name)
-        return th.accent
+        return th.dimmer  // who it was is not known yet
     }
     property double pageOpenedAt: 0
     // Latency instrumentation, off unless QT_LOGGING_RULES="nool.timing.debug=true":
@@ -932,41 +952,85 @@ Rectangle {
     // A page that has become shorter has no more to scroll to.
     Connections {
         target: docScroll.contentItem
-        function onContentHeightChanged() { Qt.callLater(root.stayOnPage) }
-        function onContentYChanged() { root.held = null; if (!root.keeping) root.arrived = 0; if (docScroll.contentItem.moving) holding.restart(); else Qt.callLater(root.hold) }
+        property real tall: 0
+        function onContentHeightChanged() { tall = docScroll.contentItem.contentHeight; Qt.callLater(root.stayOnPage) }
+        // (It is moved up to its end before it says that it is shorter: that is no scrolling.)
+        function onContentYChanged() { if (root.keeping || docScroll.contentItem.contentHeight !== tall) return; root.held = null; root.arrived = 0; if (docScroll.contentItem.moving) holding.restart(); else Qt.callLater(root.hold) }
     }
     // What is under the eye stays there when something above it grows or goes, here, on the other
     // side or by a peer: the block with the caret, if it is on the screen, or else the topmost.
-    property var held: null      // { obj, y }
+    property var held: null      // [{ obj, y }], the first of these that is still there
     property var moved: ({ obj: "", at: 0 })  // what was dropped last
+    property var stands: ({ obj: "", at: 0 }) // what is written into or below now
     onCaretInChanged: { writeAhead(); hold() }
-    Timer { id: holding; interval: 80; onTriggered: root.hold() }
+    // Not while the page is still growing: it is looked at once that is over.
+    Timer { id: holding; interval: 80; onTriggered: { root.keep(); root.hold() } }
     function hold() {
         var f = docScroll.contentItem
+        if (holding.running) return
         held = null
-        holding.stop()
         if (canvasOpen || dagOpen || !f) return
         function at(l) { return l && !l.hidden && l.parent !== leafStash ? l.mapToItem(docScroll, 0, 0).y : NaN }
         // What was just dropped is on its way.
         function seen(l) { var y = at(l); return !!l && !(l.object === moved.obj && Date.now() - moved.at < 1000) && y + l.height > 0 && y <= f.height }
-        var l = caretBlock()
+        var l = Date.now() - stands.at < 5000 && leafOf(stands.obj) || caretBlock()
         // At the top of the page one sees what comes there.
         for (var i = 0; f.contentY > 0 && !seen(l) && i < flatLeaves.length; i++) l = leafOf(flatLeaves[i].obj)
-        if (seen(l)) held = { obj: l.object, y: at(l) }
+        if (!seen(l)) return
+        // And what comes after it, for when it is that which goes.
+        held = [{ obj: l.object, y: at(l) }]
+        for (i = leafIndex(l.object) + 1; i > 0 && i < flatLeaves.length && seen(leafOf(flatLeaves[i].obj)); i++)
+            held.push({ obj: flatLeaves[i].obj, y: at(leafOf(flatLeaves[i].obj)) })
+    }
+    // Scrolls what is held back to where it was, as far as the page goes.
+    function keep() {
+        var f = docScroll.contentItem, by = 0
+        if (!f || f.moving) return
+        if (held) held.some(function(h) {
+            var l = leafOf(h.obj)
+            if (leafIndex(h.obj) < 0) return false
+            // (One that is only on its way to its place is waited for.)
+            if (l && !l.hidden && l.parent !== leafStash) by = l.mapToItem(docScroll, 0, 0).y - h.y
+            return true
+        })
+        keeping = true
+        f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, f.contentY + (Math.abs(by) > 0.5 ? by : 0)))
+        keeping = false
     }
     function stayOnPage() {
-        var f = docScroll.contentItem, was = f.contentY
+        var f = docScroll.contentItem
+        keep()
+        // Just arrived: the caret comes into view as the page gets its size.
+        var here = Date.now() - arrived < 5000 && !f.moving ? caretBlock() : null, was = f.contentY
         keeping = true
-        var here = Date.now() - arrived < 5000 && !f.moving ? caretBlock() : null
         if (here) revealRect(here.ground, here.ground.positionToRectangle(here.caretPos()))
-        if (f.contentY !== was) hold()
-        var l = held && !holding.running && !f.moving ? leafOf(held.obj) : null
-        var by = l && !l.hidden && l.parent !== leafStash ? l.mapToItem(docScroll, 0, 0).y - held.y : 0
-        if (Math.abs(by) > 0.5) f.contentY = Math.max(0, f.contentY + by)
-        else if (held && !holding.running) holding.restart()
-        var most = Math.max(0, f.contentHeight - f.height)
-        if (f.contentY > most && !f.moving) f.contentY = most
         keeping = false
+        if (f.contentY !== was) held = null
+        holding.restart()
+    }
+    // The page is in the trash: said above it, and here as long as that is scrolled away.
+    Rectangle {
+        objectName: "trashedPill"
+        parent: docScroll
+        visible: root.trashed.on && !root.canvasOpen && !!docScroll.contentItem && docScroll.contentItem.contentY > 40
+        z: 900
+        x: docColumn.x - 10; y: 12
+        width: pillRow.width + 20; height: 28; radius: 6
+        color: root.th.bg
+        border.color: root.th.border
+        Row {
+            id: pillRow
+            x: 10; anchors.verticalCenter: parent.verticalCenter
+            spacing: 12
+            Label { textFormat: Text.PlainText; text: (root.trashed.author || "someone") + " deleted this page"; color: root.th.text; font.family: root.proseFont; font.pixelSize: 12 }
+            Label {
+                visible: !root.readOnly
+                text: "put it back"
+                color: pillArea.containsMouse ? root.th.text : root.th.accent
+                font.family: root.proseFont; font.pixelSize: 12
+                MouseArea { id: pillArea; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.putBackThis() }
+            }
+        }
     }
     // What a Typst page is at, where the margin does not show it: that line is off the screen, or
     // there is no margin. A click goes to it.
@@ -1355,6 +1419,8 @@ Rectangle {
         else if (l0) {
             // A peer took the block the caret was in: on to the one now in its place.
             var was = leafIndex(l0.object), now = Blocks.leaves(layoutTree)
+            stray(l0.object, root.maps.tookRev[l0.object] || 0, l0.caretPos())
+            strayed.at = ""
             pendingFocusRestore = now.length > 0 ? { obj: now[Math.max(0, Math.min(was, now.length - 1))].obj, caret: 1e9 } : null
         }
         placing.restart()
@@ -1385,7 +1451,53 @@ Rectangle {
                 root.keepScroll = true
                 root.focusBlockAt(f.obj, f.caret)
                 root.keepScroll = false
+                root.strayedTo()
             })
+        if (strayed) Qt.callLater(followCaret)
+    }
+    // Somebody split the block the caret was in, or joined it to another: the hub knows where the
+    // text before the caret went, and takes what is written on here after it. Its word on the texts
+    // and on the blocks comes in any order, so it is asked again on each, until the caret goes there,
+    // or is moved. { object, base, caret: where it was; at, pos: where it is until then }
+    property var strayed: null
+    function stray(object, base, caret) {
+        if (strayed && strayed.at === object && strayed.pos === caret && Date.now() < strayed.since + 1000) return
+        strayed = { object: object, base: base, caret: caret, at: "", pos: 0, asked: 0, since: Date.now(), until: Date.now() + 3000 }
+    }
+    function strayedTo() {
+        var on = caretBlock()
+        if (!strayed || !on) return
+        strayed.at = on.object
+        strayed.pos = on.caretPos()
+        Qt.callLater(followCaret)
+    }
+    // Writing on is no moving of it.
+    function strayOn(object, pos, removed, inserted) {
+        var s = strayed
+        if (!s) return
+        if (s.at !== object || s.pos !== pos || removed > 0) { strayed = null; return }
+        s.pos += inserted.length
+        s.until = Date.now() + 3000
+    }
+    function followCaret() {
+        var s = strayed, on = caretBlock()
+        if (!s || !s.at || s.asked) return
+        if (Date.now() > s.until || !on || on.object !== s.at || on.caretPos() !== s.pos || on.selectionAnchor() !== s.pos) { strayed = null; return }
+        var seq = s.asked = editSeq
+        hub.call("follow_caret", { object: s.object, base: s.base, caret: s.caret }, function(r) {
+            s.asked = 0
+            if (strayed !== s || !r) return
+            s.base = r.now || s.base
+            if (!r.object) return
+            var to = leafOf(r.object)
+            if (editSeq !== seq) followCaret()   // more was written meanwhile
+            else if (to && to.plainText().length >= r.caret && (on = caretBlock()) && on.object === s.at && on.caretPos() === s.pos) {
+                strayed = null
+                keepScroll = true
+                focusBlockAt(r.object, r.caret)
+                keepScroll = false
+            }
+        }, function() { s.asked = 0 })
     }
     function caretBlock() {
         for (var o in root.maps.leafPool) {
@@ -1953,6 +2065,7 @@ Rectangle {
             var leaf = root.maps.leafRegistry[ev.object]
             if (leaf && leaf.node && leaf.node.obj === ev.object)
                 leaf.auth = root.maps.blockAuthority[ev.object]
+            if (root.strayed) Qt.callLater(root.followCaret)
             root.timing("update stall", Date.now() - t0, (ev.text || "").length + " chars")
         }
         function onFocusBlock(ev) {
@@ -2030,7 +2143,7 @@ Rectangle {
                 if ((find || (ctl && (event.key === Qt.Key_S || event.key === Qt.Key_R))) && !root.dagOpen) {
                     event.accepted = true
                     if (root.canvasOpen) { finder.ask(null); return }
-                    seeker.ask(event.key === Qt.Key_R ? -1 : 1)
+                    seeker.ask(event.key === Qt.Key_R ? -1 : 1, find)
                     return
                 }
                 if (event.key !== Qt.Key_K || !(event.modifiers & Qt.ControlModifier)) return
@@ -2063,6 +2176,12 @@ Rectangle {
             pageRows: d.pagesView
             formatting: root.formattingPage
             presence: root.presence
+            across: function(x, y) {
+                var o = root.whole.other === root ? root.whole.side : root.whole.other
+                if (!o || !o.canvasOpen) return null
+                var p = o.canvasView.mapFromItem(canvasView, x, y)
+                return p.x >= 0 && p.y >= 0 && p.x < o.canvasView.width && p.y < o.canvasView.height ? { cv: o.canvasView, x: p.x, y: p.y } : null
+            }
             tintFor: function(name) { return root.peerTint(name) }
             imageFor: function(artifact) { return root.maps.imageCache[artifact] || "" }
             imageRev: root.imageCacheRev
@@ -2318,7 +2437,7 @@ Rectangle {
                             font.pixelSize: 12
                             MouseArea { id: backArea; anchors.fill: parent; hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.putBack(root.currentPage, d.backend.pageTitle, null, function(e) { root.reportError(root.errText(e)) }) }
+                                        onClicked: root.putBackThis() }
                         }
                     }
 
@@ -2351,7 +2470,12 @@ Rectangle {
                         property string editedPage: ""
                         // Writes that come from the hub, not the keyboard.
                         property bool applying: false
-                        function show(t) { applying = true; text = t; applying = false }
+                        // The caret stays by its letters.
+                        function show(t) {
+                            if (t === text) return
+                            var at = KbText.moved(text, t, cursorPosition)
+                            applying = true; text = t; cursorPosition = Math.min(at, length); applying = false
+                        }
                         onBackendTitleChanged: if (!activeFocus || !edited || editedPage !== root.currentPage) show(backendTitle)
                         Component.onCompleted: show(backendTitle)
                         onActiveFocusChanged: if (!activeFocus) {

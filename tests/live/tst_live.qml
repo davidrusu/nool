@@ -215,7 +215,7 @@ Item {
             top.view.typst.patience = 1200
             go(get("canvas_create_doc", { parent: "", typst: true }).node)
             mouseClick(leaf(0), 60, 10)
-            type("= Broken\nSome text with @nowhere in it\n- an item with $alp + x$ in it\nand another\n\nThe end")
+            type("= Broken\nSome text with @eq:nowhere in it\n- an item with $alp + x$ in it\nand another\n\nThe end")
             wait(1500)
             snap("mistakes")
             leaves().forEach(function(l) { verify(l.face && l.faceOnly && !l.opened, l.plainText()) })
@@ -1272,11 +1272,11 @@ Item {
             // ── search ──
             put(0, 0)
             ctl(Qt.Key_S); type("table"); wait(50)
-            compare(v.seeker.at.i, 2, "neither code nor an address"); compare(count.text, "1 of 1"); compare(lit(2, "found"), 1)
+            compare(v.seeker.at.i, 2, "neither code nor an address"); compare(count.text, "1 of 1, 4 in code"); compare(lit(2, "found"), 1)
             verify(findChild(leaf(2).ground, "found").visible, "it is seen"); snap("search")
             keyClick(Qt.Key_Return); settled(); is(2, "for table|-size")
             put(0, 0)
-            ctl(Qt.Key_S); type("the"); wait(50); compare(v.seeker.at.i, 0); compare(count.text, "1 of 33")
+            ctl(Qt.Key_S); type("the"); wait(50); compare(v.seeker.at.i, 0); compare(count.text, "1 of 33, 1 in code")
             verify(lit(5, "alsoFound") === 2 && lit(5, "found") === 0, "so are the others")
             ctl(Qt.Key_S); compare(v.seeker.at.i, 5); compare(v.seeker.at.pos, 0); ctl(Qt.Key_S); compare(v.seeker.at.pos, 21); snap("search next")
             ctl(Qt.Key_R); compare(v.seeker.at.pos, 0)

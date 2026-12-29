@@ -12,6 +12,7 @@ Column {
     property var leaf
     property var made: null
     property Item writer: null
+    property Item from: null    // the block the caret was in
     property bool aside: false  // the caret came here from the block, and goes back
     readonly property int usual: 3
     readonly property bool hidden: leaf.hidden
@@ -24,7 +25,7 @@ Column {
     property bool all: false
     readonly property int few: 3
     readonly property var rows: {
-        var rows = made && mistake === "" ? leaf.defined : []
+        var rows = !made ? [] : mistake === "" ? leaf.defined : leaf.defined.filter(function(r) { return r.depth === 0 && Markup.settingOf(leaf.textNow, r.path) })
         var isFn = function(r) { return r.depth === 0 && r.name !== r.path }
         var fns = rows.filter(isFn)
         if (all || fns.length <= few + 1) return rows
@@ -118,6 +119,7 @@ Column {
     // The field, over the value it sets: not in its line, which is made anew as the page follows.
     function write(name) {
         aside = leaf.written
+        from = view.caretBlock() || view.caretIn
         if (!begin(name)) { aside = false; return }
         field.text = turned
         field.good = true
@@ -169,6 +171,7 @@ Column {
         // By a key: back to the block, or to the page.
         function leave() {
             if (defs.aside) defs.writer.forceActiveFocus()
+            else if (defs.from && defs.from.object && defs.view.leafOf(defs.from.object) === defs.from && !defs.from.hidden) defs.view.focusBlockAt(defs.from.object, defs.from.caretPos())
             else defs.view.leaveWriting()
         }
         Keys.onPressed: function(event) {
@@ -221,24 +224,6 @@ Column {
         visible: running
     }
 
-    Label {
-        visible: text !== ""
-        x: 12; width: defs.width - 12
-        textFormat: Text.PlainText
-        text: defs.mistake || defs.gist
-        wrapMode: defs.mistake !== "" ? Text.Wrap : Text.NoWrap
-        maximumLineCount: defs.mistake !== "" ? 4 : 1
-        elide: Text.ElideRight
-        color: defs.mistake !== "" ? defs.view.th.amber : toSource.containsMouse ? defs.view.th.text : defs.view.th.dimmer
-        font.family: "Menlo"; font.pixelSize: 11
-        MouseArea {
-            id: toSource
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: defs.leaf.focusAt(defs.mistake !== "" ? defs.made.mistakes[0].start : 0)
-        }
-    }
     Repeater {
         model: defs.rows
         Item {
@@ -314,6 +299,24 @@ Column {
                     }
                 }
             }
+        }
+    }
+    Label {
+        visible: text !== ""
+        x: 12; width: defs.width - 12
+        textFormat: Text.PlainText
+        text: defs.mistake || defs.gist
+        wrapMode: defs.mistake !== "" ? Text.Wrap : Text.NoWrap
+        maximumLineCount: defs.mistake !== "" ? 4 : 1
+        elide: Text.ElideRight
+        color: defs.mistake !== "" ? defs.view.th.amber : toSource.containsMouse ? defs.view.th.text : defs.view.th.dimmer
+        font.family: "Menlo"; font.pixelSize: 11
+        MouseArea {
+            id: toSource
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: defs.leaf.focusAt(defs.mistake !== "" ? defs.made.mistakes[0].start : 0)
         }
     }
     Item {

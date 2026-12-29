@@ -5,7 +5,7 @@ import "Markup.js" as Markup
 
 // Finds words in the open page. Each key looks on from where it began, and all there are of them
 // are lit. On the page of a Typst document it is what the page says that is looked through, and
-// only when it is not in that, its source.
+// after the last of those, or when there are none, its source.
 Rectangle {
     id: seeker
     property var view
@@ -17,6 +17,9 @@ Rectangle {
     property var texts: []       // of each block { said: { text, at }, source: the same of all of it }
     property var all: []         // the matches: { i, pos, end, k }, `k`: where in the text looked through
     property bool inSource: false
+    property int inCode: 0       // how many more there are in the source
+    property bool stays: false   // Return goes to the next match, and Esc stays there: it is not Emacs' search
+    property bool went: false    // to another one
     property string before: ""   // the last search
     readonly property bool missing: seekField.text !== "" && !at
     visible: false
@@ -36,7 +39,10 @@ Rectangle {
             return { said: typeset ? Markup.said(t) : source, source: source }
         })
     }
-    function ask(dir) {
+    // `stays`: with cmd+F.
+    function ask(dir, stays) {
+        seeker.stays = stays === true
+        went = false
         if (visible) { seekField.forceActiveFocus(); seekField.selectAll(); return }
         var p = view.picked, l = view.caretBlock()
         from = p.active ? { i: view.leafIndex(p.head.obj), pos: p.head.pos } : l ? { i: view.leafIndex(l.object), pos: l.caretPos() } : { i: 0, pos: 0 }
@@ -69,7 +75,10 @@ Rectangle {
     function look(begin, dir) {
         inSource = false
         all = find()
-        if (all.length === 0) { inSource = true; all = find() }
+        inSource = true
+        var source = find()
+        inCode = source.length - all.length
+        if (all.length === 0) all = source; else inSource = false
         var n = -1
         function past(m) { return m.i !== begin.i ? m.i > begin.i : m.pos >= begin.pos }
         if (dir > 0) n = Math.max(0, all.findIndex(past))
@@ -98,7 +107,15 @@ Rectangle {
     function next(dir) {
         if (seekField.text === "") { seekField.dir = dir; seekField.text = before; return }
         seekField.dir = dir
-        if (at) go((at.n + dir + all.length) % all.length)
+        went = true
+        if (!at) return
+        var to = at.n + dir
+        if (to < 0 || to >= all.length) {
+            // Round the end of what the page says, into its source, and back.
+            if (inSource || inCode > 0) { inSource = !inSource; all = find(); if (all.length === 0) { inSource = true; all = find() } }
+            to = dir > 0 ? 0 : all.length - 1
+        }
+        go(to)
     }
     // Where the caret goes: over the match, in the direction looked.
     function point() { return { obj: view.flatLeaves[at.i].obj, pos: seekField.dir > 0 ? at.end : at.pos } }
@@ -149,8 +166,8 @@ Rectangle {
             var shift = event.modifiers & Qt.ShiftModifier
             var again = event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)
             var cmd = view.emacsKeys && !Emacs.isModifier(event.key) ? Emacs.command(event.key, event.modifiers, false) : ""
-            if (event.key === Qt.Key_Escape || cmd === "cancel") seeker.done(false)
-            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) seeker.done(true)
+            if (event.key === Qt.Key_Escape || cmd === "cancel") seeker.done(seeker.stays && seeker.went)
+            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (seeker.stays) seeker.next(shift ? -1 : 1); else seeker.done(true) }
             else if (event.key === Qt.Key_Down || cmd === "search" || (again && !shift)) seeker.next(1)
             else if (event.key === Qt.Key_Up || cmd === "searchBack" || again) seeker.next(-1)
             else if (cmd === "yank") paste()
@@ -168,7 +185,7 @@ Rectangle {
         objectName: "seekCount"
         anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
         visible: seekField.text !== ""
-        text: seeker.at ? (seeker.at.n + 1) + " of " + seeker.all.length : "none"
+        text: seeker.at ? (seeker.at.n + 1) + " of " + seeker.all.length + (seeker.inSource ? " in code" : seeker.inCode > 0 ? ", " + seeker.inCode + " in code" : "") : "none"
         font.family: view.proseFont; font.pixelSize: 12
         color: view.th.dimmer
     }

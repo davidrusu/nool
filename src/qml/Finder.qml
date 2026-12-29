@@ -30,7 +30,15 @@ Popup {
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 70 } }
 
+    // Whether the pointer has moved, and not only what is under it.
+    property var pointer: null
+    function moved(p) {
+        var was = pointer
+        pointer = p
+        return was !== null && (was.x !== p.x || was.y !== p.y)
+    }
     function ask(linkTo) {
+        pointer = null
         if (view.joinedSpace === "" || opened) return
         link = linkTo || null
         chose = false
@@ -186,8 +194,8 @@ Popup {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    // Not on entering: the list moving under a still pointer is no choice.
-                    onPositionChanged: finder.active = foundRow.index
+                    // The list moving under a still pointer is no choice.
+                    onPositionChanged: function(m) { if (finder.moved(mapToItem(null, m.x, m.y))) finder.active = foundRow.index }
                     onClicked: function(m) { finder.choose(foundRow.index, (m.modifiers & Qt.ControlModifier) !== 0, (m.modifiers & Qt.ShiftModifier) !== 0) }
                 }
             }

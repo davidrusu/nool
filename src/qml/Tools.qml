@@ -22,7 +22,7 @@ Row {
         text: "pages"
         visible: !view.canvasOpen
         active: view.sidebarOpen
-        onClicked: view.sidebarOpen = !view.sidebarOpen
+        onClicked: view.whole.listed = view.sidebarOpen = !view.sidebarOpen
         ToolTip.visible: hovered
         ToolTip.delay: 600
         ToolTip.text: view.sidebarOpen ? "hide the page list" : "the page list"

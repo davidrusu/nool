@@ -140,6 +140,7 @@ QtObject {
     // ours it includes (view.editCaughtUp).
     function applyBlockEdit(object, pos, removed, inserted) {
         if (view.pageReadOnly) { view.sayReadOnly(); return }
+        view.strayOn(object, pos, removed, inserted)
         var seq = ++view.editSeq
         view.maps.lastEditSeq[object] = seq
         var last = queue.length > 0 ? queue[queue.length - 1] : null
