@@ -334,6 +334,16 @@ Item {
             Timer { interval: 60000; repeat: true; running: face.view.session.bc04; onTriggered: face.view.hub.requestOriginal(parent.artifact) }
         }
     }
+    // A picture, or a table with colours of its own, hides what is behind it: chosen, it shows on it.
+    Repeater {
+        model: face.from < face.to ? face.things.filter(function(t) { return t.from >= face.from && t.to <= face.to && !face.isFormula(t) }) : []
+        Rectangle {
+            required property var modelData
+            x: modelData.x - 1; y: modelData.y - 1; width: modelData.w + 2; height: modelData.h + 2
+            radius: 2
+            color: Qt.alpha(face.view.th.selDown, 0.25)
+        }
+    }
     Rectangle {
         id: caret
         objectName: "faceCaret"

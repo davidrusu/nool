@@ -647,7 +647,7 @@ nool_view.join_block_response = {} / { failure: nool_view.failure }
 ; Where `caret` of version `base` of a block is, when a peer split the block or joined it to
 ; another: with the text it stood after, and so is what was written there since. No `object` when it
 ; stays there, or nobody can say; `rev` is the version of that one it counts in. `now` is the version
-; asked about as the hub knows it, to ask again by.
+; asked about as the hub knows it, to ask again by. A `caret` without an `object` is where it stays.
 nool_view.follow_caret_request = {
   object: nool_view.hex,
   base: uint64,

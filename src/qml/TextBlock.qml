@@ -532,6 +532,8 @@ FocusScope {
         // (A key at the end of a long text needs none of that.)
         var steps = e.steps || (e.removed === 0 || e.inserted === "" ? [e] : Markup.least(e.pos, plainText().substring(e.pos, e.pos + e.removed), e.inserted))
         steps = steps.filter(function(s) { return s.removed > 0 || s.inserted !== "" })
+        typedAt = Date.now()
+        if (e.row) view.maps.rowed[object] = true
         view.hub.together(function() {
             steps.forEach(function(s) {
                 if (s.removed > 0) localRemove(s.pos, s.removed)
@@ -548,6 +550,23 @@ FocusScope {
         else blockEditor.cursorPosition = e.caret === undefined ? e.pos + e.inserted.length : e.caret
         stepping = false
         return true
+    }
+    // Somebody changed the rows or columns of a table that was being written in: what was on its way to a
+    // cell that is gone goes on below it, and a row that was new here gets the cells it misses.
+    property double typedAt: 0
+    function mendTable(within) {
+        var t = plainText(), p = blockEditor.cursorPosition, out = within && blockEditor.activeFocus ? Markup.outOfCells(t, p) : null
+        if (out) {
+            view.strayed = null
+            if (out.removed > 0) edit(out)
+            if (out.text === "" && Date.now() - typedAt > 1500) { moveTo(out.near); return }
+            view.openBlocks(object, [out.text])
+            var i = view.leafIndex(object)
+            if (i >= 0 && i + 1 < view.flatLeaves.length) view.focusBlockAt(view.flatLeaves[i + 1].obj, 1e9)
+            return
+        }
+        var e = view.maps.rowed[object] ? Markup.evened(t, p) : null
+        if (e) edit(e)
     }
     // Where a formula was begun whose end was not typed yet. Left with an amount in it, it is money.
     property int begun: -1
@@ -696,6 +715,11 @@ FocusScope {
     // Paragraphs are blocks of their own.
     // `whole`: with the ends of paragraphs it begins and ends with.
     function pasteText(t, whole) {
+        if (typeset || isSource) {
+            var chosen = [blockEditor.selectionStart, blockEditor.selectionEnd]
+            var here = view.leaves().map(function(l) { var s = l.plainText(); return l === leafRoot ? s.substring(0, chosen[0]) + s.substring(chosen[1]) : s }).join("\n")
+            t = Markup.relabel(t, function(name) { return here.indexOf("<" + name + ">") >= 0 })
+        }
         var before = whole && /^\s*\n\s*\n/.test(t), after = whole && /\n\s*\n\s*$/.test(t), now = plainText(), p = blockEditor.selectionStart
         var line = now.substring(Markup.lineStart(now, p), p), free = !Markup.inside(now, p) && !Markup.cellAt(now, p, p)
         if (free && Markup.begins(t)) {
@@ -705,7 +729,7 @@ FocusScope {
             // An item goes on the list it is pasted in.
             var item = /^\s*([-+]|\d+\.) /, on = item.test(t) && item.test(line)
             if (on && line.replace(item, "").trim() === "") t = t.replace(item, "")
-            else if (on && !/\n\s*\n/.test(t.trim())) t = "\n" + t.replace(/\s+$/, "")
+            else if (on && !/\n\s*\n/.test(t.trim())) t = "\n" + t.replace(/^\s*\n|\s+$/g, "")
             else if (line.trim() !== "") before = true
             if (!on && now.substring(blockEditor.selectionEnd).trim() !== "") after = true
         }
@@ -835,7 +859,7 @@ FocusScope {
             if (p > 0 && t[p] === t[p - 1] && "*_`$".indexOf(t[p]) >= 0 && t[p - 2] !== "\\") { edit({ pos: p - 1, removed: 2, inserted: "" }); return }
             // Of a name that is none, but a letter.
             var ref = !word && /(?:^|[\s(])@([\w:-]*[\w-])$/.exec(t.substring(0, p))
-            if (ref && says(p - ref[1].length - 1, p) === "") { edit({ pos: p - 1, removed: 1, inserted: "" }); return }
+            if (ref && ["", "@" + ref[1]].indexOf(says(p - ref[1].length - 1, p)) >= 0) { edit({ pos: p - 1, removed: 1, inserted: "" }); return }
             var m = Markup.lineMark(t, p)
             // What makes the line a heading or an item goes before the line does.
             if (m && p <= m.to) { apply(Markup.setLine(t, p, "")); return }
@@ -1591,6 +1615,7 @@ FocusScope {
         view.picked.shift(object, moved)
         if (view.slashMenu.visible && view.slashMenu.target === leafRoot)
             view.slashMenu.startPos = moved(view.slashMenu.startPos)
+        if (view.cellMenu.visible && view.cellMenu.leaf === leafRoot) view.cellMenu.at = moved(view.cellMenu.at)
         // Someone else wrote here: a short ink mark in the gutter.
         if (seeded && view.undoing === 0 && Date.now() - view.pageOpenedAt > 1500)
             inkBar.flash(view.inkFor(origin))
@@ -1612,10 +1637,16 @@ FocusScope {
             blockEditor.cursorPosition = Math.max(0, Math.min(c, blockEditor.length))
         applyingRemote = false
         // What is before the caret is not what it was: some may be in another block now.
-        if (blockEditor.activeFocus && a === b && view.undoing === 0 && !(auth && auth.forced) && !t.startsWith(old.substring(0, was))) {
+        if (view.undoing > 0 || auth && auth.forced) return
+        var grew = t.length - old.length, alone = blockEditor.activeFocus && a === b
+        // Or what came may be before it as well as behind it, for all the text tells.
+        var twin = grew > 0 && was > 0 && t[was - 1] === t[was + grew - 1] && t.startsWith(old.substring(0, was)) && t.endsWith(old.substring(was))
+        if (alone && (twin || !t.startsWith(old.substring(0, was)))) {
             view.stray(object, base, was)
+            view.strayed.twin = twin
             view.strayedTo()
         }
+        if (typeset && !view.pageReadOnly) Qt.callLater(mendTable, alone && Markup.inTable(old, was))
     }
 
     // drop-edge indicator lines (driven by view.hoverDrop)
@@ -2257,6 +2288,14 @@ FocusScope {
                             event.accepted = true
                             return
                         }
+                        // In a box of code, to the top or the foot of it.
+                        if (view.mac && !leafRoot.inPlace && (leafRoot.isCodePanel || leafRoot.opened) && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                                && (event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) === Qt.ControlModifier) {
+                            event.accepted = true
+                            var edge = event.key === Qt.Key_Up ? 0 : length
+                            if (event.modifiers & Qt.ShiftModifier) moveCursorSelection(edge); else cursorPosition = edge
+                            return
+                        }
                         if (view.emacsKeys && leafRoot.emacs(event)) {
                             event.accepted = true
                             return
@@ -2606,7 +2645,7 @@ FocusScope {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: if (view.session.ready)
-                                           view.hub.openPage(parent.modelData.target)
+                                           view.readPage(parent.modelData.target)
                         }
                     }
                 }
@@ -2886,7 +2925,7 @@ FocusScope {
                     }
                     MouseArea { id: pageEmbedArea; anchors.fill: parent; hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: view.hub.openPage(payload) }
+                                onClicked: view.readPage(payload) }
                 }
             }
             Component {

@@ -81,10 +81,10 @@ Rectangle {
         toEnter = flatLeaves.length === 0
         if (canvasOpen || dagOpen || !active || pageReadOnly || trail.heading !== "" || flatLeaves.length === 0) return
         if (titleField.text === "" && flatLeaves.length === 1 && blankPage) { titleField.forceActiveFocus(); writeAhead(); return }
-        // Where it was left, or at the start, and there only if that is text: code would open.
+        // Where it was left, or at the start, and there only if that is text: code would open. (A cell it was left in is written in as it stands.)
         var was = maps.carets[currentPage], leaf = was && leafIndex(was.obj) >= 0 ? leafOf(was.obj) : leafOf(flatLeaves[0].obj)
         toEnter = !!leaf && leaf.awaited
-        if (!leaf || !leaf.isText || leaf.isFigure) return
+        if (!leaf || leaf.isFigure || !leaf.isText && !(was && was.obj === leaf.object && leaf.inPlace)) return
         keepScroll = true
         leaf.focusAt(was && leaf.object === was.obj ? was.pos : 0)
         writeAhead()
@@ -93,7 +93,16 @@ Rectangle {
     property bool toEnter: false  // once it is there
     // What is typed while a page opens is written in it then.
     property string ahead: ""
+    property string aheadOn: ""  // the page it is for; none for one that is only being made
+    // Never in another page, nor when one has long gone on to something else.
+    Timer {
+        id: aheadLimit
+        interval: 1500; repeat: true; running: root.ahead !== ""
+        onTriggered: if (!canvasView.opening) root.ahead = ""
+    }
     function typeAhead(event) {
+        if (ahead === "") aheadOn = canvasView.opening ? "" : trail.heading || currentPage
+        aheadLimit.restart()
         if (event.text === "" || event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) return false
         if (event.key === Qt.Key_Backspace) ahead = ahead.slice(0, -1)
         else if (event.text >= " " && event.text !== "\u007f" || ahead !== "" && event.text === "\r") ahead += event.text.replace("\r", "\n")
@@ -110,6 +119,10 @@ Rectangle {
             else if (c === "\n") titleField.goDown()
             else titleField.insert(titleField.cursorPosition, c)
         }
+    }
+    Connections {
+        target: root.ahead !== "" ? root.Window.window : null
+        function onActiveFocusItemChanged() { root.writeAhead() }
     }
     // By keys, to be written in at once.
     function goOn() { if (!canvasOpen && !dagOpen && !spaceDagOpen && currentPage !== "" && !caretBlock() && !titleField.activeFocus) enterPage() }
@@ -1226,7 +1239,8 @@ Rectangle {
         var op = { do: "open", after: object, nodes: blocks.map(function(b) {
             return Blocks.leaf(b.origin, "", { text: b.text, spans: [{ text: b.text, marks: [] }], embeds: [] })
         }) }
-        gesture("open_blocks", { after: object, blocks: blocks }, op, op.nodes.map(function(n) { return n.obj }))
+        // New to everybody: there is no text of before for them to wait past.
+        gesture("open_blocks", { after: object, blocks: blocks }, op, [])
         pageState.make(op)
     }
     // Backspace at a block's start: a list item turns plain, as do empty code and equations, a picture goes, text goes to the
@@ -1585,6 +1599,12 @@ Rectangle {
         hub.call("follow_caret", { object: s.object, base: s.base, caret: s.caret }, function(r) {
             s.asked = 0
             if (strayed !== s || !r) return
+            // Two wrote the same where it stood: which is ours the hub tells.
+            if (!r.object && s.twin) {
+                strayed = null
+                if (!s.on && editSeq === seq && r.caret !== undefined && (on = caretBlock()) && on.object === s.at && on.caretPos() === s.pos && r.caret !== s.pos) on.moveTo(r.caret)
+                return
+            }
             s.base = r.now || s.base
             // Nowhere: it was not carried off, or the word of that is still to come.
             // Nor was it by now: from here on it goes with what has been written since.
@@ -1898,6 +1918,7 @@ Rectangle {
     property int imageCacheRev: 0
     onCurrentPageChanged: {
         pageOpenedAt = Date.now()
+        if (aheadOn !== "" && aheadOn !== currentPage) ahead = ""
         if (titleField.activeFocus) leaveWriting()
         Qt.callLater(trail.arrived)
         Qt.callLater(takeKeys)
@@ -2311,6 +2332,7 @@ Rectangle {
             faces: faces
             onOpenBeside: function(row) { root.whole.onOther({ found: row }) }
             onEnterDoc: function(obj) { root.visit(obj) }
+            alone: !root.catchingUp && root.plainList(root.presence).length === 0
             onLeaving: trail.leave()
             onTypedAhead: function(event) { root.typeAhead(event) }
             onEditorReached: {

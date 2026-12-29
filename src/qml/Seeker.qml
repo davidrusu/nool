@@ -109,9 +109,9 @@ Rectangle {
         for (var i = 0; i < view.flatLeaves.length; i++) { var l = leaf(i); if (l && (by[i] || l.found.length > 0)) l.found = by[i] || [] }
     }
     function next(dir) {
+        went = true
         if (seekField.text === "") { seekField.dir = dir; seekField.text = before; return }
         seekField.dir = dir
-        went = true
         if (!at) return
         var to = at.n + dir
         if (to < 0 || to >= all.length) {

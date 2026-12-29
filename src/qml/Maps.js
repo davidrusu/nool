@@ -14,6 +14,7 @@ function fresh(seat) { return all[seat] = make() }
 function make() { return {
     lastEditSeq: {},
     tookRev: {},
+    rowed: {},          // the tables that got a row here
     imagePending: {},
     imageCache: {},
     originals: {},

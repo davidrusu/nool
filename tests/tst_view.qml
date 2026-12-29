@@ -439,6 +439,22 @@ Item {
             tryVerify(function() { return top.calls.indexOf('commit_page {"version":"' + v("a") + '","note":"please"}') >= 0 })
             tryCompare(panel, "visible", false)
 
+            // What somebody writes meanwhile is shown before it is committed.
+            backend.review = { draft: true, commits: 1, committed: { version: v("a"), author: "ann", at_ms: Date.now(), note: "" } }
+            backend.changes = [{ change: "added", kind: "", gap: 0, parts: [{ op: "added", text: "one" }] }]
+            mouseClick(standing)
+            tryCompare(panel, "opened", true)
+            compare(panel.changes.length, 1)
+            backend.changes = backend.changes.concat([{ change: "added", kind: "", gap: 0, parts: [{ op: "added", text: "two" }] }])
+            top.calls = []
+            panel.commit()
+            tryCompare(panel.changes, "length", 2)
+            verify(panel.problem !== "" && panel.opened)
+            verify(!top.calls.some(function(c) { return /^commit_page/.test(c) }))
+            panel.commit()
+            tryVerify(function() { return top.calls.some(function(c) { return /^commit_page/.test(c) }) })
+            tryCompare(panel, "visible", false)
+
             // Committed: another version on screen takes no edits, and says how to get back.
             backend.review = { draft: false, commits: 1, committed: { version: v("a"), author: "ann", at_ms: Date.now(), note: "" } }
             compare(standing.text, "committed just now")

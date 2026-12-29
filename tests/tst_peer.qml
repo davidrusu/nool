@@ -426,6 +426,17 @@ Item {
             compare(called("canvas_rename").map(function(a) { return a.node + ":" + a.title }), ["p1:Home!!"])
             compare(backend.currentPage, "p2"); compare(t.text, "Specs")
         }
+        // What is typed where there is no caret does not come out on another page.
+        function test_letters_without_a_caret_stay_out_of_other_pages() {
+            top.show({ 1: "a" }); wait(100)
+            view.item.leaveWriting()
+            verify(view.item.typeAhead({ text: "s", key: Qt.Key_S, modifiers: 0 }))
+            wait(50); compare(view.item.ahead, "s")
+            backend.currentPage = "p2"; wait(300)
+            compare(view.item.ahead, "")
+            view.item.leaveWriting(); view.item.typeAhead({ text: "s", key: Qt.Key_S, modifiers: 0 })
+            tryCompare(view.item, "ahead", "", 2500)
+        }
         function test_the_keypads_enter_is_enter() {
             start({ 1: "headtail" }, 1, 4)
             keyClick(Qt.Key_Enter); wait(700)  // past the split's own wait for keys
@@ -443,6 +454,18 @@ Item {
             mouseClick(b[0]); wait(250); mouseClick(b[1]); wait(2000)
             compare(called("resolve_comment").length, 2)
             compare(backend.comments.length, 1)
+        }
+        function test_resolved_comments_are_reached_past_an_open_one() {
+            top.show({ 1: "t" })
+            backend.comments = ["a", "b"].map(function(x) {
+                return { tag: x.padEnd(64, "0"), thread_obj: "x", fragments: [], resolved: x === "b", messages: [{ author: "ana", text: x }] }
+            })
+            wait(200)
+            compare(view.item.threads.length, 1)
+            var more = top.all(view.item, function(it) { return it.objectName === "resolvedToo" }, [])[0]
+            compare(more.text, "1 resolved"); mouseClick(more)
+            tryCompare(view.item.threads, "length", 2)
+            mouseClick(more); compare(view.item.threads.length, 1)
         }
         function test_peer_text_is_never_markup() {
             top.show({ 1: "t" })

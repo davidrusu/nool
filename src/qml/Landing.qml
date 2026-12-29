@@ -178,8 +178,7 @@ Item {
         Label {
             Layout.fillWidth: true
             Layout.topMargin: 6
-            text: "a random name. roll for another."
-            opacity: handleField.own ? 0 : 1
+            text: "the name others see. type your own, or roll for another."
             color: view.th.dim
             wrapMode: Text.Wrap
             font.family: view.proseFont

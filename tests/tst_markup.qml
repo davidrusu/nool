@@ -119,6 +119,15 @@ TestCase {
         // Written in as it is, whatever it would be outside.
         compare(did("a $x$", Markup.change("a $x$", 4, 4, "*")), "a $x*$")
         compare(Markup.typed("a $x$", 4, "_"), null)
+        // A name of code keeps its underscore, in a cell as well.
+        var cell = "#table(\n  columns: 1,\n  [#speed],\n)", in_ = cell.indexOf("]")
+        compare(did(cell, Markup.typed(cell, in_, "_")), cell.replace("speed", "speed_"))
+        cell = cell.replace("speed", "speed_")
+        compare(did(cell, Markup.typed(cell, in_ + 1, "o") || Markup.change(cell, in_ + 1, in_ + 1, "o")), cell.replace("speed_", "speed_o"))
+        // What is pasted beside its like gets a label of its own.
+        var taken = function(n) { return ["a", "a-2", "b.c"].indexOf(n) >= 0 }
+        compare(Markup.relabel("#figure([x]) <a>\n\nSee @a. And @ab, #link(<b.c>)[there].", taken), "#figure([x]) <a-3>\n\nSee @a-3. And @ab, #link(<b.c>)[there].")
+        compare(Markup.relabel("$ x $ <new>", taken), "$ x $ <new>")
         var type = function(t) { var c = at(t), e = Markup.dollar(c.t, c.i); return did(c.t, e).substring(0, e.caret) + "|" + did(c.t, e).substring(e.caret) }
         compare(type("a |"), "a $|$")
         compare(type("$|$"), "$ | $")
@@ -152,17 +161,30 @@ TestCase {
         compare(does(at("A"), "row", false), t.replace("[B],", "[B],\n  [|], [],"))
         compare(does(at("A"), "row", true), "a\n#table(\n  columns: 2,\n  [|c], [d],\n)")
         compare(does(at("d]"), "row", true), "a\n#table(\n  columns: 2,\n  [A], [|B],\n)")
-        compare(does(at("A"), "column", false), "a\n#table(\n  columns: 3,\n  [A], [|], [B],\n  [c], [], [d],\n)")
-        compare(does(at("d]"), "column", true), "a\n#table(\n  columns: 1,\n  [A],\n  [|c],\n)")
+        compare(does(at("A"), "column", false), "a\n#table(\n  columns: (auto, auto, auto),\n  [A], [|], [B],\n  [c], [], [d],\n)")
+        compare(does(at("d]"), "column", true), "a\n#table(\n  columns: (auto,),\n  [A],\n  [|c],\n)")
         compare(does(at("d]"), "above", false), "a\n#table(\n  columns: 2,\n  [A], [B],\n  [|], [],\n  [c], [d],\n)")
         compare(does(at("B"), "above", false), "a\n#table(\n  columns: 2,\n  [|], [],\n  [A], [B],\n  [c], [d],\n)")
-        compare(does(at("d]"), "before", false), "a\n#table(\n  columns: 3,\n  [A], [], [B],\n  [c], [|], [d],\n)")
-        compare(does(at("c]"), "before", false), "a\n#table(\n  columns: 3,\n  [], [A], [B],\n  [|], [c], [d],\n)")
+        compare(does(at("d]"), "before", false), "a\n#table(\n  columns: (auto, auto, auto),\n  [A], [], [B],\n  [c], [|], [d],\n)")
+        compare(does(at("c]"), "before", false), "a\n#table(\n  columns: (auto, auto, auto),\n  [], [A], [B],\n  [|], [c], [d],\n)")
         t = "#table(\n  columns: 2,\n  table.header([A], [B]),\n  [c], [d],\n)"
         compare(does(at("A"), "row", false), "#table(\n  columns: 2,\n  table.header([A], [B]),\n  [|], [],\n  [c], [d],\n)")
         t = "#table(columns: (1fr, auto), [A], [B])"
         compare(does(at("B"), "column", true), "#table(columns: (1fr,), [|A])")
         compare(Markup.reshape(t, at("B"), "row", true), null)
+        // Two at once: both columns; a row gets the cell the other's column has in it; what was on its way
+        // to a cell that is gone is found.
+        t = "#table(\n  columns: (auto, auto),\n  [A], [B],\n  [c], [d],\n)"
+        var one = Markup.reshape(t, at("A"), "column").steps, two = Markup.reshape(t, at("d]"), "column").steps
+        compare(one[2].inserted + two[2].inserted, ", auto, auto"); verify(one[2].pos < two[2].pos && one[2].removed + two[2].removed === 0)
+        t = "#table(\n  columns: (auto, auto, auto),\n  [A], [], [B],\n  [e], [f],\n  [c], [], [d],\n)"
+        var even = Markup.evened(t, at("f]") + 1)
+        compare(even.steps.reduce(did, t), t.replace("[e], [f]", "[e], [], [f]")); compare(even.caret, at("f]") + 1 + 4)
+        compare(Markup.evened(t.replace("[e], [f]", "[e], [], [f]"), 0), null)
+        t = "#table(\n  columns: (auto, auto),\n  [A], [B] at the shop, so,\n  [c], [d],\n)"
+        var out = Markup.outOfCells(t, at("shop"))
+        compare(out.text, "at the shop, so"); compare(did(t, out), t.replace(" at the shop, so", " ")); compare(out.near, at("] at"))
+        compare(Markup.outOfCells(t, at("d]")), null)
         compare(Markup.tableAt("#table([a])", 0), null)
         // Taken out over cells, those stay.
         t = "#table(\n  columns: 2,\n  [*One*], [b],\n  [cc], [d],\n)"

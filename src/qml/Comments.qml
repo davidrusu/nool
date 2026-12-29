@@ -50,6 +50,19 @@ Rectangle {
                 color: view.th.dimmer
                 font.family: view.proseFont; font.pixelSize: 12
             }
+            Label {
+                objectName: "resolvedToo"
+                visible: view.resolvedCount > 0
+                text: view.showResolved ? "hide resolved" : view.resolvedCount + " resolved"
+                color: resolvedArea.containsMouse ? view.th.text : view.th.dimmer
+                font.family: view.proseFont; font.pixelSize: 12
+                MouseArea {
+                    id: resolvedArea
+                    anchors.fill: parent; anchors.margins: -6
+                    hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: view.showResolved = !view.showResolved
+                }
+            }
             Parts.KbTool {
                 view: commentsRail.view
                 objectName: "commentsShut"
@@ -233,6 +246,8 @@ Rectangle {
                                 commentsRail.rewording = ""
                                 if (text === null || text.trim() === modelData.text) return
                                 view.hub.rewordComment(tag, modelData.lead, text)
+                                // As a reply does: it is there to be read again.
+                                if (commentCard.thread.resolved && text.trim() !== "") view.hub.reopenComment(tag)
                                 if (text.trim() === "" && last) view.hub.resolveComment(tag)
                             }
                             Label {

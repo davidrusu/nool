@@ -53,8 +53,10 @@ Item {
     signal enterDoc(string obj)
     // A page is on its way: what is typed is for it.
     signal typedAhead(var event)
+    property bool alone: false  // nobody else is here
     property bool opening: false
-    Timer { interval: 3000; running: cv.opening; onTriggered: cv.opening = false }
+    // (However long that takes: this is for one that never comes.)
+    Timer { interval: 20000; running: cv.opening; onTriggered: cv.opening = false }
     signal openBeside(var row)  // with Shift: on the other side of the window
     // The lens has filled the view: show the editor.
     signal editorReached()
@@ -357,13 +359,16 @@ Item {
         return a.x >= b.x + size(b, boardFootW, b.w) + m || b.x >= a.x + size(a, boardFootW, a.w) + m
             || a.y >= b.y + size(b, boardFootH, b.h) + m || b.y >= a.y + size(a, boardFootH, a.h) + m
     }
-    // The first corner that is clear of all that stands on a board.
-    function freeCorner(board, stand, aspect) {
+    // The first corner that is clear of all that stands on a board. `search`, for many in a row
+    // while only more comes to stand there: the corners, and how many of them are taken.
+    function freeCorner(board, stand, aspect, search) {
+        search = search || { all: corners(board, 20 * stand.length + 20, aspect), taken: 0 }
         var it = { type: board ? "board" : "doc", w: board ? boardFootW : cardW, h: board ? boardFootH : cardH }
-        return corners(board, 20 * stand.length + 20, aspect).find(function(at) {
+        for (; search.taken < search.all.length; search.taken++) {
+            var at = search.all[search.taken]
             it.x = at.x; it.y = at.y
-            return stand.every(function(k) { return cv.apart(it, k, true) })
-        })
+            if (stand.every(function(k) { return cv.apart(it, k, true) })) return at
+        }
     }
 
     // Make `slots` show `items` in order, by `id`. Returns the entries by id; those of items
@@ -499,7 +504,7 @@ Item {
         // moved leaves the others where they are. Only where something was put by hand on
         // that corner does it go to another.
         function pack(ks, aspect) {
-            var lists = [], next = [0, 0], used = {}, stand = ks.filter(function(k) { return k.placed })
+            var lists = [], next = [0, 0], spare = [], used = {}, stand = ks.filter(function(k) { return k.placed })
             if (stand.length === ks.length) return
             function each(at, f) { for (var c = 0; c < at.w; c++) for (var r = 0; r < at.h; r++) if (f(at.c + c + " " + (at.r + r))) return true }
             for (var i = 0; i < ks.length; i++) {
@@ -510,7 +515,8 @@ Item {
                 if (k.placed) continue
                 k.x = at.x; k.y = at.y
                 if (!stand.every(function(o) { return cv.apart(k, o, false) })) {
-                    at = freeCorner(b === 1, stand, aspect)
+                    spare[b] = spare[b] || { all: corners(b === 1, 20 * ks.length + 20, aspect), taken: 0 }
+                    at = freeCorner(b === 1, stand, aspect, spare[b])
                     k.x = at.x; k.y = at.y
                 }
                 stand.push(k)
@@ -538,6 +544,7 @@ Item {
                     c.h = cardH
                 }
                 c.placed = isNum(c.x) && isNum(c.y)
+                c.own = c.placed ? { x: c.x, y: c.y } : null
             }
             pack(ks, bid === root ? 1.6 : boardFootW / boardFootH)
             unoverlap(ks)
@@ -612,14 +619,16 @@ Item {
         }
         place(root, 0, 0, 1, 0, [])
 
-        // The board in view stays put on screen, also when it grew and so is drawn smaller.
-        var was = boards[curBoard], now = bds[curBoard]
-        if (camSet && !camAnim.running && was && now && was.ws !== undefined && now.ws !== undefined
-                && (was.ws !== now.ws || was.ox !== now.ox || was.oy !== now.oy)) {
+        // The board in view stays put on screen, also when it grew and so is drawn smaller; and a card
+        // seen close up, wherever somebody moves it.
+        function at(o) { return o && o.ws !== undefined ? { ws: o.ws, x: o.ox !== undefined ? o.ox : o.wx, y: o.oy !== undefined ? o.oy : o.wy } : null }
+        var close = level === 2 && byKey[closeKey] && keys[closeKey]
+        var was = at(close ? byKey[closeKey] : boards[curBoard]), now = at(close ? keys[closeKey] : bds[curBoard])
+        if (camSet && !camAnim.running && was && now && (was.ws !== now.ws || was.x !== now.x || was.y !== now.y)) {
             settling = false
             var z = zoom * was.ws / now.ws
-            tx += was.ox * zoom - now.ox * z
-            ty += was.oy * zoom - now.oy * z
+            tx += was.x * zoom - now.x * z
+            ty += was.y * zoom - now.y * z
             zoom = z
         }
 
@@ -1317,7 +1326,7 @@ Item {
         if (at) { args.x = Math.round(at.x); args.y = Math.round(at.y) }
         if (kind === "typst") args.typst = true
         gesture(board ? "canvas_create_board" : "canvas_create_doc", args, function(r) {
-            if (!r || !r.node) return
+            if (!r || !r.node) { opening = false; return }
             // One stays where one is: the next may be to stand beside it.
             if (board) cv.pendingShow = r.node
             cv[board ? "pendingName" : "pendingOpen"] = r.node
@@ -1412,12 +1421,13 @@ Item {
             else dropCard(it, dx, dy, alt, sx, sy)
         })
     }
-    // Does `f`, which rearranges `on` (boards), and what stands there without a place of its own
-    // keeps the one it has: the layout would find it another. One step, to undo too.
+    // Does `f`, which rearranges `on` (boards), and what stands there without a place of its own, or
+    // made room for another, stays where it is: the layout would find it another place. One step, to
+    // undo too.
     function keeping(on, f) {
         var backend = live && hub && hub.view ? hub.view.session.backend : null
         var loose = !backend || typeof backend.canvas_keep !== "function" ? [] : on.filter(function(b, i) { return boards[b] && on.indexOf(b) === i }).map(function(b) {
-            return { board: b, at: boards[b].kids.filter(function(k) { return !k.placed && !k.notes }).map(function(k) { return { child: k.obj, x: Math.round(k.x), y: Math.round(k.y) } }) }
+            return { board: b, at: boards[b].kids.filter(function(k) { return !k.notes && !k.ref && (!k.own || k.own.x !== Math.ceil(k.x) || k.own.y !== Math.ceil(k.y)) }).map(function(k) { return { child: k.obj, x: Math.ceil(k.x), y: Math.ceil(k.y) } }) }
         }).filter(function(b) { return b.at.length > 0 })
         if (loose.length === 0) { f(); return }
         hub.together(function() {
@@ -2820,6 +2830,13 @@ Item {
             visible: cv.everLoaded
             text: cv.locked ? "it opens by itself once you are let in. its people page says how that stands."
                 : cv.readOnly ? "" : "double-click or press N for a page, B for a board: a board holds pages."
+            color: cv.muted
+            font.family: cv.proseFont; font.pixelSize: 13
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: cv.everLoaded && !cv.locked && cv.alone
+            text: "if somebody shared it with you, its pages come once one of them is online"
             color: cv.muted
             font.family: cv.proseFont; font.pixelSize: 13
         }

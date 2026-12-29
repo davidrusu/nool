@@ -24,10 +24,28 @@ Panel {
     // What is compared, as one string: a peer's commit changes it under an open panel.
     readonly property string subject: page + (committed ? committed.version : "") + (ready ? ready.version : "")
     onSubjectChanged: if (opened) read()
+    // The draft is written in while the panel is open: the list follows.
+    Connections {
+        target: rp.opened && !rp.ready ? rp.view.pageState : null
+        function onHubChanged() { follow.restart() }
+    }
+    Timer { id: follow; interval: 300; onTriggered: if (rp.opened) rp.read() }
+    // The list moved what is under it: a click meant for what was there is not taken.
+    property double movedAt: 0
+    property bool known: false
+    function moved() { return Date.now() - movedAt < 400 }
+    function take(changes) {
+        if (JSON.stringify(changes) === JSON.stringify(rp.changes)) return false
+        rp.changes = changes
+        if (known) movedAt = Date.now()
+        known = true
+        return true
+    }
 
     function ask() {
         note.text = ready && ready.note || ""
         changes = []
+        known = false
         commits = []
         open()
         read()
@@ -42,7 +60,7 @@ Panel {
         hub.direct("page_changes", args, function(r) {
             if (mine !== rp.asked) return
             rp.reading = false
-            rp.changes = r.changes || []
+            rp.take(r.changes || [])
         }, function(e) {
             if (mine !== rp.asked) return
             rp.reading = false
@@ -56,7 +74,19 @@ Panel {
         hub.call(method, args, function() { rp.view.toast.show(what, rp.th.accent); rp.close() },
                  function(e) { rp.problem = rp.said(e) })
     }
-    function commit() { act("commit_page", ready ? { version: ready.version } : {}, "committed") }
+    // What is committed is what the list shows: written in since it was read, it is shown first.
+    function commit() {
+        // (Of a first commit there is no list: it is all new.)
+        if (ready || !committed) { act("commit_page", ready ? { version: ready.version } : {}, "committed"); return }
+        var args = { from: committed.version }
+        asked++
+        reading = false
+        hub.direct("page_changes", args, function(r) {
+            if (!rp.opened) return
+            if (rp.take(r.changes || [])) rp.problem = "somebody wrote in it just now. look again, then commit."
+            else rp.act("commit_page", {}, "committed")
+        }, function(e) { rp.problem = rp.said(e) })
+    }
 
     function by(c) { return (c.author ? c.author + ", " : "") + when(c.at_ms) }
 
@@ -180,7 +210,10 @@ Panel {
             TextField {
                 id: note
                 objectName: "reviewNote"
-                visible: rp.canEdit && (rp.ready !== null || rp.review.draft)
+                // Kept in place when there is nothing to commit, so that nothing moves once there is.
+                visible: rp.canEdit
+                enabled: rp.ready !== null || rp.review.draft
+                opacity: enabled ? 1 : 0.4
                 width: parent.width
                 height: 34
                 maximumLength: 250
@@ -197,10 +230,12 @@ Panel {
             }
             Row {
                 visible: note.visible
+                enabled: note.enabled
+                opacity: note.opacity
                 spacing: 8
-                Act { objectName: "commitButton"; text: "commit"; strong: true; onClicked: rp.commit() }
+                Act { objectName: "commitButton"; text: "commit"; strong: true; onClicked: if (!rp.moved()) rp.commit() }
                 Act { objectName: "readyButton"; visible: rp.ready === null; text: "mark ready"
-                      onClicked: rp.act("mark_ready", {}, "ready to commit") }
+                      onClicked: if (!rp.moved()) rp.act("mark_ready", {}, "ready to commit") }
                 Act { objectName: "withdrawButton"; visible: rp.ready !== null; text: "take back"
                       onClicked: rp.act("withdraw_ready", {}, "back to a draft") }
             }
@@ -237,7 +272,7 @@ Panel {
                         MouseArea {
                             id: pastArea
                             anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: { rp.view.shownCommit = past.modelData; rp.hub.showVersion(past.modelData.version); rp.close() }
+                            onClicked: if (!rp.moved()) { rp.view.shownCommit = past.modelData; rp.hub.showVersion(past.modelData.version); rp.close() }
                         }
                     }
                 }

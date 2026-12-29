@@ -93,7 +93,7 @@ Rectangle {
         var board = { obj: obj, parents: true }
         if (beside) view.whole.onOther(isBoard(obj) ? { found: board } : { page: obj })
         else if (isBoard(obj)) view.showFound(board)
-        else view.hub.openPage(obj)
+        else view.readPage(obj)
     }
 
     // Where a page dropped at `at` in `row` goes: { target, zone } for the hub, and { obj, depth },

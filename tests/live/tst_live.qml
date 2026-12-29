@@ -113,7 +113,7 @@ Item {
             var tab = function(t) { for (var i = 0; i < t.length; i++) { keyClick(Qt.Key_Tab); type(t[i]) } }
             tab(["Left", "Right", "1", "0.5", "0.5", "2"])
             snap("table row")
-            compare(texts()[4], "#table(\n  columns: 3,\n  [*Steps*], [*Left*], [*Right*],\n  [1], [0.5], [0.5],\n  [2], [], [],\n)")
+            compare(texts()[4], "#table(\n  columns: (auto, auto, auto),\n  [*Steps*], [*Left*], [*Right*],\n  [1], [0.5], [0.5],\n  [2], [], [],\n)")
             // A picture, below the table.
             var table = leaf(4).object
             top.logos.ask("upload_image", { object: table, path: top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png") }).then(function(r) { up = r })
@@ -476,6 +476,32 @@ Item {
             type("Costs $5 and more, or $x$ of $10. No"); say("money")
             type("\n/tab"); keyClick(Qt.Key_Return); say("table")
             leaf(1).focusAt(1e9); type("/"); verify(top.view.slashMenu.visible); keyClick(Qt.Key_Escape); say("a menu after a table"); keyClick(Qt.Key_Backspace); say("and not")
+        }
+        // Through a page with find: the word that is lit is the one that is written over.
+        function test_x_find_again() {
+            fresh()
+            type("One apple here.\nTwo apple there.")
+            var find = function() { keyClick(Qt.Key_F, Qt.ControlModifier) }
+            find(); type("apple"); keyClick(Qt.Key_Return); keyClick(Qt.Key_Escape); type("pear")
+            find(); keyClick(Qt.Key_Return); keyClick(Qt.Key_Escape); type("fig")
+            settled()
+            compare(texts().join("|").indexOf("apple"), -1); compare(texts().join("|").match(/pear|fig/g).length, 2)
+        }
+        // A selection out of a table has all of it, and in a cell a name keeps its underscore.
+        function test_x_a_table_goes_as_one() {
+            fresh()
+            leaf(0).edit({ pos: 0, removed: 0, inserted: "#let half_of(a) = a / 2" })
+            var table = "#table(columns: 2, [One], [Two], [a], [b])"
+            top.view.openBlocks(leaf(0).object, [table, "The last line"])
+            settled(); allSet()
+            top.view.picked.set({ obj: leaf(1).object, pos: table.indexOf("b])") }, { obj: leaf(2).object, pos: 3 })
+            compare(top.view.picked.markdown(), table + "\n\nThe")
+            keyClick(Qt.Key_Backspace); settled()
+            compare(texts().slice(1).join("|"), " last line")
+            keyClick(Qt.Key_Z, Qt.ControlModifier); settled(); allSet()
+            compare(leaf(1).plainText(), table)
+            leaf(1).focusAt(table.indexOf("b])")); type("#half_of(8)"); settled()
+            compare(leaf(1).plainText(), table.replace("[b]", "[#half_of(8)b]"))
         }
         function test_x_paste() {
             at = "paste"

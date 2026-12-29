@@ -324,14 +324,14 @@ function inCell(t, c, f) {
 }
 // The table `p` is in, or that begins there: { from, raw, wide, columns, cells }, with where its cells
 // are in `t`, row after row. None if they do not fill their rows.
-function tableAt(t, p) {
+function tableAt(t, p, uneven) {
     var k = callAt(t, p, p) || callAt(t, p + 1, p + 1)
     if (!k || !/^#(figure\(\s*)?(table|grid)\(/.test(k.raw)) return null
     var m = /columns:\s*(\d+|\(([^()]|\([^()]*\))*\))/.exec(k.raw), all = cells(k.raw).filter(function(c) { return !/caption:\s*\[$/.test(k.raw.substring(0, c.from)) })
     if (!m) return null
     var each = m[1][0] === "(" ? m[1].slice(1, -1).split(/,(?![^(]*\))/).map(function(s) { return s.trim() }).filter(function(s) { return s !== "" }) : null
     var wide = each ? each.length : Number(m[1])
-    if (!wide || all.length === 0 || all.length % wide) return null
+    if (!wide || all.length === 0 || !uneven && all.length % wide) return null
     return { from: k.from, raw: k.raw, wide: wide, each: each, columns: { from: k.from + m.index + m[0].length - m[1].length, to: k.from + m.index + m[0].length },
              cells: all.map(function(c) { return { from: k.from + c.from, to: k.from + c.to } }) }
 }
@@ -357,14 +357,14 @@ function reshape(t, p, what, out) {
     if (what === "above") {
         var top = g.cells[0].from - 1, heads = /table\.header\(\s*$/.exec(t.substring(g.columns.to, top))
         if (heads) return null  // nothing is over the heading
-        return { steps: [step(top, top, new Array(g.wide + 1).join("[], ").slice(0, -1) + "\n  ")], caret: top + 1 }
+        return { steps: [step(top, top, new Array(g.wide + 1).join("[], ").slice(0, -1) + "\n  ")], caret: top + 1, row: true }
     }
     if (what === "row" && !out) {
         var q = g.cells[row * g.wide + g.wide - 1].to + 1, put = ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2)
         // Under a heading, and not in it.
         var closed = row === 0 && /table\.header\([^)]*$/.test(t.substring(g.columns.to, g.cells[0].from)) && /^\s*,?\s*\)/.exec(t.substring(q))
         if (closed) q += closed[0].length
-        return { steps: [step(q, q, put)], caret: q + 5 }
+        return { steps: [step(q, q, put)], caret: q + 5, row: true }
     }
     if (what === "row") {
         if (high < 2) return null
@@ -381,14 +381,61 @@ function reshape(t, p, what, out) {
         else if (!out) steps.push(step(c.to, c.to, ", []"))
         else steps.push(col === 0 ? step(first, g.cells[i + 1].from - 1, "") : step(c.from, c.to, ""))
     }
-    var wide = g.wide + (out ? -1 : 1), each = g.each && g.each.slice()
-    if (each && out) each.splice(col, 1)
-    else if (each) each.splice(what === "before" ? col : col + 1, 0, "auto")
-    steps.push(step(g.columns.from, g.columns.to, each ? "(" + each.join(", ") + (each.length === 1 ? ",)" : ")") : String(wide)))
+    // The columns are listed and not counted: of two who add one at once, both are there then.
+    var wide = g.wide + (out ? -1 : 1), each = g.each || new Array(g.wide).fill("auto"), list = "("
+    var ends = each.map(function(s, n) { list += (n > 0 ? ", " : "") + s; return list.length })
+    list += each.length === 1 ? ",)" : ")"
+    if (t.substring(g.columns.from, g.columns.to) !== list || wide === 1) {
+        each = each.slice()
+        if (out) each.splice(col, 1); else each.splice(what === "before" ? col : col + 1, 0, "auto")
+        steps.push(step(g.columns.from, g.columns.to, "(" + each.join(", ") + (each.length === 1 ? ",)" : ")")))
+    }
+    else if (what === "before") steps.push(step(g.columns.from + 1, g.columns.from + 1, "auto, "))
+    else if (!out) steps.push(step(g.columns.from + ends[col], g.columns.from + ends[col], ", auto"))
+    else if (col === 0) steps.push(step(g.columns.from + 1, g.columns.from + ends[0] + 2, ""))
+    else steps.push(step(g.columns.from + ends[col - 1], g.columns.from + ends[col], ""))
     // Where that is after all this: the same row, beside it.
     var then = tableAt(taken(t, steps), g.from + 1)
     var to = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : what === "before" ? col : col + 1)]
     return { steps: steps, caret: to ? to.from : g.from }
+}
+// Whether `p` is in a cell of a table.
+function inTable(t, p) { var g = tableAt(t, p); return !!g && g.cells.some(function(c) { return c.from <= p && p <= c.to }) }
+// `p` is in a table, and in none of its cells: { pos, removed, inserted }, what stands around it that no
+// table has there, `text`, what it says, and `near`, the end of the cell before. Or null.
+function outOfCells(t, p) {
+    var g = tableAt(t, p, true)
+    if (!g || g.cells.some(function(c) { return c.from <= p && p <= c.to })) return null
+    var n = g.cells.findIndex(function(c) { return c.from > p }), next = n < 0 ? g.from + g.raw.length : g.cells[n].from - 1
+    var last = g.cells[(n < 0 ? g.cells.length : n) - 1], a = last ? last.to + 1 : g.columns.to, gap = t.substring(a, next)
+    var m = /^([\s,]*)([^\s,)](?:[\s\S]*[^\s,)])?)[\s,)]*$/.exec(gap)
+    if (m && /table\.|\w+:/.test(m[2])) return null
+    var from = m ? a + m[1].length : p
+    return { pos: from, removed: m ? m[2].length : 0, inserted: "", text: m ? m[2] : "", near: last ? last.to : g.cells[0].from }
+}
+// A row of a table has as many cells as the others, each on a line of its own: what makes it so, with
+// the caret still where it is in the text. Or null.
+function evened(t, p) {
+    var g = tableAt(t, p, true)
+    if (!g) return null
+    var rows = []
+    g.cells.forEach(function(c, i) {
+        if (i === 0 || t.substring(g.cells[i - 1].to, c.from).indexOf("\n") >= 0) rows.push([])
+        rows[rows.length - 1].push(c)
+    })
+    var full = rows.filter(function(r) { return r.length === g.wide }), short = rows.filter(function(r) { return r.length < g.wide })
+    if (short.length === 0 || short.length + full.length < rows.length || full.length < short.length) return null
+    // Where the others have nothing yet is the new column.
+    var none = function(c) { return c.from === c.to }, steps = []
+    var bare = full[0].map(function(c, i) { return i }).filter(function(i) { return full.every(function(r) { return none(r[i]) }) })
+    short.reverse().forEach(function(r) {
+        for (var k = g.wide - r.length; k > 0; k--) {
+            var at = bare.length >= k ? bare[k - 1] - (k - 1) : r.length, to = at <= 0 ? r[0].from - 1 : r[Math.min(at, r.length) - 1].to + 1
+            steps.push({ pos: to, removed: 0, inserted: at <= 0 ? "[], " : ", []" })
+        }
+    })
+    steps.sort(function(x, y) { return y.pos - x.pos })
+    return { steps: steps, caret: steps.reduce(function(q, s) { return s.pos < p ? q + s.inserted.length : q }, p) }
 }
 function taken(t, steps) { return steps.reduce(function(s, e) { return s.substring(0, e.pos) + e.inserted + s.substring(e.pos + e.removed) }, t) }
 // `was` at `pos` made `put`, without touching what is in both: what others write there meanwhile stays
@@ -418,12 +465,12 @@ function nextCell(t, p, by) {
         var m = /^([*_]?)[^*_]*\1$/.exec(k.raw.substring(to.from, to.to)), in_ = m ? m[1].length : 0
         return { pos: p, removed: 0, inserted: "", caret: p, from: k.from + to.from + in_, to: k.from + to.to - in_ }
     }
-    var wide = /columns:\s*(\d+)/.exec(k.raw)
-    if (by < 0 || !wide) return { pos: p, removed: 0, inserted: "", caret: p }
+    var g = tableAt(t, p)
+    if (by < 0 || !g) return { pos: p, removed: 0, inserted: "", caret: p }
     var row = [], end = k.from + all[n].to + 1
-    for (var i = 0; i < Number(wide[1]); i++) row.push("[]")
+    for (var i = 0; i < g.wide; i++) row.push("[]")
     var put = ",\n  " + row.join(", ")
-    return { pos: end, removed: 0, inserted: put, caret: end + 5 }
+    return { pos: end, removed: 0, inserted: put, caret: end + 5, row: true }
 }
 function without(tokens, a, b) {
     var open = [], keep = tokens.map(function(k) { return k.kind === "at" || k.to <= a || k.from >= b })
@@ -822,6 +869,8 @@ function typed(t, p, c) {
     if (n >= 0 && n < g.wide && g.cells.slice(0, g.wide).some(function(k) { return /^\*[^*]+\*$/.test(t.substring(k.from, k.to)) }))
         return { pos: p, removed: 0, inserted: "*" + c + "*", caret: p + 1 + c.length }
     if (into) return into.code ? null : inCell(t, into, function(s) { return typed(s, p - into.from, c) })
+    // In a name of code: #speed_of.
+    if ((c === "_" || isWord(c)) && /(^|[^\\\w])#[A-Za-z_][\w.-]*$/.test(t.substring(lineStart(t, p), p))) return { pos: p, removed: 0, inserted: c, caret: p + c.length }
     // Nothing starts with a space: 5 * 3.
     if (c === " " && (t[p] === "*" || t[p] === "_") && t[p - 1] === t[p] && t[p - 2] !== "\\")
         return { pos: p - 1, removed: 2, inserted: "\\" + t[p] + " ", caret: p + 2 }
@@ -836,6 +885,19 @@ function within(t, p, c) {
     while (n > 0 && before[n - 1].i) n--
     var from = before[n].from - 1
     return t[from] === "_" ? { pos: from, removed: p - from, inserted: "\\_" + t.substring(from + 1, p - 1) + "\\_" + c, caret: p + 3 } : null
+}
+// `t` for a page where `taken(name)` labels are given already: what brings one along gets a name of its
+// own, and what refers to it in `t` goes with it.
+function relabel(t, taken) {
+    var given = {}
+    t.replace(/[^\s(,\\][ \t\n]*<([A-Za-z][\w:.-]*)>/g, function(all, name) { given[name] = true; return all })
+    Object.keys(given).filter(taken).forEach(function(name) {
+        var n = 2, stem = name.replace(/-\d+$/, "")
+        while (taken(stem + "-" + n) || given[stem + "-" + n]) n++
+        var is = name.replace(/\./g, "\\."), to = stem + "-" + n
+        t = t.replace(new RegExp("<" + is + ">", "g"), "<" + to + ">").replace(new RegExp("@" + is + "(?![\\w:-]|\\.\\w)", "g"), "@" + to)
+    })
+    return t
 }
 // A star, or an underscore, is one until another ends what it began: _private, my_var, 2 *3.
 function star(t, p, c) {

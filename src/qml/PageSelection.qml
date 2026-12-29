@@ -33,21 +33,27 @@ Item {
         var i = at(anchor), j = at(head), a = anchor, b = head
         if (i < 0 || j < 0) return []
         if (i > j || (i === j && a.pos > b.pos)) { var t = i; i = j; j = t; a = head; b = anchor }
-        var out = []
+        var out = [], one = false
         for (var k = i; k <= j; k++) {
             var obj = page.flatLeaves[k].obj, leaf = page.leafOf(obj)
             if (!leaf) continue
+            one = false
             var n = leaf.plainText().length
             var from = k === i ? Math.min(a.pos, n) : 0, to = k === j ? Math.min(b.pos, n) : n
             // What there is no more to see of goes along: a note at the end, the sign of a heading.
             if (leaf.typeset && !leaf.isFigure) {
                 var t = leaf.plainText()
+                // A table is taken as one: a part of its code is no part of it.
+                var first = k === i && k < j ? Markup.tableAt(t, from) : null, last = k === j && k > i ? Markup.tableAt(t, to) : null
+                one = !!first || !!last
+                if (first && first.from < from) from = first.from
+                if (last && last.from < to) to = last.from + last.raw.length
                 if (k === i && k < j && from === Markup.edge(t, false)) from = 0
                 if (k === j && k > i && to <= Markup.edge(t, false)) to = 0
                 else if (to >= Markup.seenTo(t)) to = n
             }
             out.push({ obj: obj, leaf: leaf, from: from, to: to,
-                       whole: leaf.isFigure || (leaf.isCodePanel && (leaf.typeset ? from === 0 && to === n : from <= leaf.edgeOf(false) && to >= leaf.edgeOf(true))) })
+                       whole: leaf.isFigure || one && from === 0 && to === n || (leaf.isCodePanel && (leaf.typeset ? from === 0 && to === n : from <= leaf.edgeOf(false) && to >= leaf.edgeOf(true))) })
         }
         return out
     }

@@ -13,6 +13,8 @@ Item {
     function after(ms, f) { later.createObject(top, { interval: ms, f: f }) }
     function find(o) { for (var i = 0; i < nodes.length; i++) if (nodes[i].obj === o) return nodes[i]; return null }
     QtObject { id: mock
+        property var view: null
+        function together(f) { f() }
         function requestImage(a) {}
         function call(m, a, ok, err) { top.calls.push(m); top.after(top.lat, function() {
             if (m === "undo") {
@@ -20,6 +22,7 @@ Item {
                 if (to) { (a.redo ? top.done : top.undone).push({ id: to.id, was: JSON.stringify(top.find(to.id)) }); Object.assign(top.find(to.id), JSON.parse(to.was)) }
                 ok(to ? { did: true, node: to.id } : { did: false }); top.after(50, function() { cv.requestRefresh() }); return
             }
+            if (m === "canvas_keep") a.at.forEach(function(k) { Object.assign(top.find(k.child), { x: k.x, y: k.y, placed: true }) })
             var n = top.find(a.child || a.node)
             if (n && m.indexOf("canvas_") === 0) top.done.push({ id: n.obj, was: JSON.stringify(n) })
             if (n && (m === "canvas_set_pos" || m === "canvas_reparent")) { n.x = a.x; n.y = a.y; n.placed = true; if (m === "canvas_reparent") n.parent = a.board }
@@ -188,6 +191,31 @@ Item {
             verify(cv.zoom < z * 0.7, "and zooming out already")
             wait(400)
             verify(!cv.lensBusy)
+        }
+        // The card that is seen close up is still seen when somebody else moves it.
+        function test_somebody_moves_the_card_in_view() {
+            cv.goTo({ k: "card", key: "L1" }); wait(700)
+            compare(cv.closeKey, "L1")
+            var was = JSON.stringify(at("L1"))
+            Object.assign(top.find("L1"), { x: 5000, y: 3000, placed: true })
+            cv.requestRefresh(); wait(400)
+            compare(cv.byKey["L1"].lx, 5000); compare(JSON.stringify(at("L1")), was); compare(cv.closeKey, "L1")
+            Object.assign(top.find("L1"), { parent: "B3", x: 40, y: 2000 })
+            cv.requestRefresh(); wait(400)
+            compare(cv.byKey["L1"].board, "B3"); compare(JSON.stringify(at("L1")), was); compare(cv.closeKey, "L1")
+        }
+        // Two were put on one spot, and one made room: it stays there when the other goes.
+        function test_what_made_room_stays_when_the_other_goes() {
+            mock.view = { session: { backend: { canvas_keep: function() {} } } }
+            top.nodes = top.nodes.concat(["T1", "T2"].map(function(o) { return Object.assign(node(o, "doc", "r"), { x: 6000, y: 100, placed: true }) }))
+            cv.requestRefresh(); wait(400)
+            cv.goTo({ k: "root" }); wait(700)
+            var other = cv.byKey["T1"].lx === 6000 && cv.byKey["T1"].ly === 100 ? "T2" : "T1", goes = other === "T1" ? "T2" : "T1"
+            var is = cv.byKey[other], x = is.lx, y = is.ly
+            verify(x !== 6000 || y !== 100)
+            drop(goes, 0, 330, other)
+            compare(cv.byKey[other].lx, Math.ceil(x)); compare(cv.byKey[other].ly, Math.ceil(y))
+            mock.view = null
         }
         function test_remote() { var d = del("B1d2"); top.nodes = top.nodes.map(function(n) { return n.obj === "B1d2" ? Object.assign({}, n, { title: "new title" }) : n }); cv.requestRefresh(); wait(300); compare(del("B1d2"), d); compare(d.p.title, "new title"); top.nodes = top.nodes.filter(function(n) { return n.obj !== "B1d2" }); cv.requestRefresh(); wait(300); verify(!del("B1d2")) }
     }
