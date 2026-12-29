@@ -579,6 +579,7 @@ FocusScope {
     }
     property var torn: null       // how it was before that: { old, within }, the caret in a cell of it
     function mendTable() {
+        if (!torn) return   // done already, by who could not wait
         var old = torn.old, within = torn.within
         torn = null
         var t = plainText(), p = blockEditor.cursorPosition, out = within && blockEditor.activeFocus ? Markup.outOfCells(t, p) : null
