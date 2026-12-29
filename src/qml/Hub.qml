@@ -109,9 +109,9 @@ QtObject {
         direct("announce_presence", object ? based(args) : args)
     }
     // `by`: what a link had beside the name, { secret } or { origin, channel }. A name without is a new space's.
-    function joinSpace(space, by) {
+    function joinSpace(space, by, onErr) {
         view.titleField.commit()
-        call("join_space", Object.assign({ space: space }, by))
+        call("join_space", Object.assign({ space: space }, by), null, onErr)
     }
     function leaveSpace() { view.titleField.commit(); call("leave_space", {}) }
     function setOffline(off) { call("set_offline", { offline: off }) }

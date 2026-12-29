@@ -119,7 +119,8 @@ Item {
         function attach_list(a) { return rec("attach_list", a) }
         function merge_space(a) { rec("merge_space", a); return { result: { changed: true } } }
         function connect_chain(a) { return rec("connect_chain", a) }
-        function join_space(a) { return rec("join_space", a) }
+        property string shut: ""   // why no space opens
+        function join_space(a) { var r = rec("join_space", a); return shut ? { result: { failure: { code: "failed", detail: shut } } } : r }
         function set_member(a) { return rec("set_member", a) }
         function remove_member(a) { return rec("remove_member", a) }
         function ask_to_edit(a) { return rec("ask_to_edit", a) }
@@ -414,6 +415,14 @@ Item {
                 .forEach(function(t) { field.text = t; verify(!landing.spaceValid, t) })
             field.text = "lab"; landing.go()
             sent('join_space {"space":"lab"}')
+            // One that does not open says why, here, until something else is written.
+            var hint = findChild(win.item, "spaceHint"), was = hint.text
+            backend.shut = "this link is damaged"
+            landing.go()
+            tryCompare(hint, "text", "this link is damaged")
+            landing.refused = ""
+            compare(hint.text, was)
+            backend.shut = ""
             var name = view.item.spaceName, open = "lab~" + id
             compare(name(open), "lab")
             compare(name(open, [open, "labs~fedc456789abcdef"]), "lab")

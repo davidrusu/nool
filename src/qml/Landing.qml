@@ -35,16 +35,19 @@ Item {
     // Blanks in a name become dashes.
     readonly property string spaceText: link ? link.name : spaceField.text.trim().replace(/\s+/g, "-")
     readonly property bool spaceValid: /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,46}$/.test(spaceText)
+    // Why the last one did not open: the bar for errors is with the pages, not to be seen from here.
+    property string refused: ""
     function join(space, by) {
         if (!view.session.ready) return
         view.whole.justJoined = true
-        view.hub.joinSpace(space, by || {})
+        refused = ""
+        view.hub.joinSpace(space, by || {}, function(e) { landingPage.refused = view.errText(e) })
     }
     function go() {
         join(known || spaceText, link ? link.by : {})
     }
     // The logo pops out of its knot each time the landing appears.
-    onVisibleChanged: if (visible) { landingWord.open(); start() } else spaceField.text = ""
+    onVisibleChanged: if (visible) { landingWord.open(); start() } else { spaceField.text = ""; refused = "" }
     onReadyChanged: start()
     function start() { if (visible && ready && !handleField.activeFocus) spaceField.forceActiveFocus() }
 
@@ -87,6 +90,7 @@ Item {
             placeholderText: "a link, or a name for a new one"
             enabled: landingPage.ready
             onTextEdited: {
+                landingPage.refused = ""
                 if (!/\S\s/.test(text) || /nool:/i.test(text)) return
                 var at = cursorPosition
                 text = text.replace(/^\s+/, "").replace(/\s/g, "-")
@@ -98,7 +102,8 @@ Item {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: 6
-            text: landingPage.spaceText !== "" && !landingPage.spaceValid
+            text: landingPage.refused !== "" ? landingPage.refused
+                  : landingPage.spaceText !== "" && !landingPage.spaceValid
                   ? (/nool:/i.test(spaceField.text) || /[0-9a-f]{24}$/.test(landingPage.spaceText) ? "this link is not whole. copy it again."
                      : spaceField.text.length > 47 ? "a shorter name, please" : "letters, numbers, dots and dashes only")
                   : landingPage.link ? "a link to " + landingPage.spaceText
@@ -106,7 +111,8 @@ Item {
                   : landingPage.known !== "" ? "you have a space of this name: this opens it."
                   : landingPage.spaceText !== "" ? "a new space. only people with its link can find it."
                   : "paste the link you were given, or name a space to start one."
-            color: landingPage.spaceText !== "" && !landingPage.spaceValid
+            objectName: "spaceHint"
+            color: landingPage.refused !== "" || landingPage.spaceText !== "" && !landingPage.spaceValid
                    ? view.th.amber : view.th.dim
             wrapMode: Text.Wrap
             font.family: view.proseFont
