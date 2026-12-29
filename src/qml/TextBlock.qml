@@ -952,7 +952,6 @@ FocusScope {
         if (Emacs.isModifier(event.key) || view.emacsPrefix) return false
         var ed = blockEditor, t = plainText(), a = ed.selectionStart, b = ed.selectionEnd, p = ed.cursorPosition
         var cmd = view.emacsKeys ? Emacs.command(event.key, event.modifiers, false) : "", m = view.picked.motion(event)
-        if (!m && view.picked.moves(cmd)) m = { cmd: cmd, extend: false }
         if (m) {
             view.emacsLast = ""
             moveInPlace(m.cmd, m.extend || marking)
@@ -984,7 +983,7 @@ FocusScope {
             view.yanked = { obj: object, pos: blockEditor.cursorPosition, len: 0 }
             return true
         }
-        if (event.matches(StandardKey.Cut) || event.matches(StandardKey.Copy)) {
+        if (view.picked.standard(event, StandardKey.Cut) || view.picked.standard(event, StandardKey.Copy)) {
             if (a === b) return true
             // To be put elsewhere: ⌘K then goes there.
             view.seeker.chosen = { obj: object, from: a, to: b }
@@ -1000,7 +999,7 @@ FocusScope {
         }
         // With shift, as nothing but text.
         var bare = event.key === Qt.Key_V && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)
-        if (bare || event.matches(StandardKey.Paste)) {
+        if (bare || view.picked.standard(event, StandardKey.Paste)) {
             var text = view.fromClipboard(!bare)
             if (text === "") return false
             if (bare) pasteText(f || Markup.cellAt(t, a, b) && Markup.cellAt(t, a, b).code ? text : Markup.literal(text))

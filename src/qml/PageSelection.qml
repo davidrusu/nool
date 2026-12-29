@@ -161,12 +161,18 @@ Item {
         ["lineStart", StandardKey.SelectStartOfLine, StandardKey.MoveToStartOfLine], ["lineEnd", StandardKey.SelectEndOfLine, StandardKey.MoveToEndOfLine],
         ["docStart", StandardKey.SelectStartOfDocument, StandardKey.MoveToStartOfDocument], ["docEnd", StandardKey.SelectEndOfDocument, StandardKey.MoveToEndOfDocument],
         ["blockUp", StandardKey.SelectStartOfBlock, StandardKey.MoveToStartOfBlock], ["blockDown", StandardKey.SelectEndOfBlock, StandardKey.MoveToEndOfBlock]]
+    function emacs(event) { return page.emacsKeys && !Emacs.isModifier(event.key) ? Emacs.command(event.key, event.modifiers, false) : "" }
+    // Whether it is the standard key `key`, and no Emacs key, some of which Qt takes for others on a Mac.
+    function standard(event, key) { return event.matches(key) && emacs(event) === "" }
     function moves(cmd) { return cmd !== "" && motions.some(function(m) { return m[0] === cmd }) }
     // { cmd, extend } for a key that moves the caret; null for any other.
     function motion(event) {
         // (Which keys those are on a Mac not every platform plugin says.)
         if (page.mac && (event.key === Qt.Key_Up || event.key === Qt.Key_Down) && (event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) === Qt.ControlModifier)
             return { cmd: event.key === Qt.Key_Up ? "docStart" : "docEnd", extend: (event.modifiers & Qt.ShiftModifier) !== 0 }
+        // (On a Mac control+E is the end of the line here, and of the block to Qt.)
+        var em = emacs(event)
+        if (moves(em)) return { cmd: em, extend: (event.modifiers & Qt.MetaModifier) !== 0 && (event.modifiers & Qt.ShiftModifier) !== 0 }
         for (var i = 0; i < motions.length; i++) {
             if (event.matches(motions[i][1])) return { cmd: motions[i][0], extend: true }
             if (event.matches(motions[i][2])) return { cmd: motions[i][0], extend: false }
@@ -353,10 +359,10 @@ Item {
         if (event.matches(StandardKey.Undo) || em === "undo") { collapseToHead(); page.undo(false); return true }
         if (event.matches(StandardKey.Redo) || em === "redo") { collapseToHead(); page.undo(true); return true }
         if (event.matches(StandardKey.SelectAll)) { all(); return true }
-        if (event.matches(StandardKey.Copy)) { copy(); return true }
+        if (standard(event, StandardKey.Copy)) { copy(); return true }
         if (em === "copyRegion") { copy(); collapseToHead(); return true }
-        if (event.matches(StandardKey.Cut) || em === "killRegion") { cut(); return true }
-        if (event.matches(StandardKey.Paste) || em === "yank") {
+        if (standard(event, StandardKey.Cut) || em === "killRegion") { cut(); return true }
+        if (standard(event, StandardKey.Paste) || em === "yank") {
             var t = page.fromClipboard(true)
             if (t !== "") typeOver(t, t !== page.fromClipboard() || t === page.kills[0])
             return true

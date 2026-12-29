@@ -208,6 +208,21 @@ Item {
             top.calls = []
         }
 
+        // On a Mac Qt has control+E and control+A at the ends of a block, control+K as cut and control+Y
+        // as paste. The tests run where it does not, so the event says it here.
+        function test_emacs_keys_come_before_those_of_the_mac() {
+            function ctl(key, standard, shift) {
+                return { key: key, modifiers: Qt.MetaModifier | (shift ? Qt.ShiftModifier : 0), text: "", matches: function(k) { return k === standard } }
+            }
+            var p = v().picked
+            compare(p.motion(ctl(Qt.Key_E, StandardKey.MoveToEndOfBlock)), { cmd: "lineEnd", extend: false })
+            compare(p.motion(ctl(Qt.Key_A, StandardKey.MoveToStartOfBlock)), { cmd: "lineStart", extend: false })
+            compare(p.motion(ctl(Qt.Key_E, StandardKey.SelectEndOfBlock, true)), { cmd: "lineEnd", extend: true })
+            compare(p.motion(ctl(Qt.Key_K, StandardKey.Cut)), null)
+            verify(!p.standard(ctl(Qt.Key_K, StandardKey.Cut), StandardKey.Cut))
+            verify(!p.standard(ctl(Qt.Key_Y, StandardKey.Paste), StandardKey.Paste))
+            verify(p.standard({ key: Qt.Key_V, modifiers: Qt.ControlModifier, matches: function(k) { return k === StandardKey.Paste } }, StandardKey.Paste))
+        }
         function test_an_admin_keeps_the_list_of_people() {
             reset([top.leaf("1", "alpha")])
             var bob = "bb".repeat(32), eve = "cc".repeat(32), all = onPeople
