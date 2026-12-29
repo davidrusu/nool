@@ -846,6 +846,20 @@ Item {
             console.log("20 block_updated echoes with", n, "blocks:", Date.now() - t4, "ms")
         }
 
+        // Those a thread was opened to are closed at once, and one writes on below them.
+        function test_escape_closes_the_definitions_of_a_thread() {
+            backend.pageKind = "typst"
+            reset([top.leaf("a1", "First"), top.leaf("a2", "#let hidden = 1"), top.leaf("a3", "#let hidden = 2"), top.leaf("a4", "Last")])
+            var l = function(o) { return v().leafOf(top.oid(o)) }
+            tryVerify(function() { return l("a1").face && l("a4").face && l("a2").hidden && l("a3").hidden })
+            v().typst.openRun(top.oid("a2"))
+            compare(v().typst.run.length, 2)
+            tryVerify(function() { return l("a2").editorFocused })
+            keyClick(Qt.Key_Escape)
+            compare(v().typst.run.length, 0)
+            tryVerify(function() { return l("a2").hidden && l("a3").hidden && l("a4").editorFocused })
+            backend.pageKind = ""
+        }
         // The comment on words that are clicked is there beside them; of two clicks it is not opened.
         function test_a_click_on_words_shows_their_comment() {
             backend.pageKind = "typst"

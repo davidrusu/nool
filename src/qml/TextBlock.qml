@@ -2315,8 +2315,10 @@ FocusScope {
                             leafRoot.turnCode()
                             return
                         }
-                        if (event.key === Qt.Key_Escape && leafRoot.opened) {
+                        var among = view.typst.run.indexOf(leafRoot.object) >= 0  // those a thread was opened to
+                        if (event.key === Qt.Key_Escape && (leafRoot.opened || among)) {
                             event.accepted = true
+                            if (among) view.typst.run = []
                             leafRoot.shut()
                             return
                         }
