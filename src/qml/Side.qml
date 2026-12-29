@@ -2692,6 +2692,15 @@ Rectangle {
                         // What it was when the writing began, or was last sent.
                         property string began: ""
                         property var sent: ({ from: "", text: "", at: 0 })
+                        // Those that were sent and are not back yet: an older one says nothing new.
+                        property var out: []
+                        function ours(t) {
+                            out = out.filter(function(o) { return Date.now() - o.at < 3000 })
+                            var i = out.map(function(o) { return o.text }).lastIndexOf(t)
+                            if (i < 0) return false
+                            out = out.slice(i + 1)
+                            return out.length > 0
+                        }
                         // What was written here done to `theirs`, which somebody wrote meanwhile.
                         function both(from, mine, theirs) {
                             if (mine === from) return theirs
@@ -2699,6 +2708,7 @@ Rectangle {
                             return theirs.substring(0, at) + e.inserted + theirs.substring(at + (theirs.substr(at, e.removed) === was ? e.removed : 0))
                         }
                         onBackendTitleChanged: {
+                            if (ours(backendTitle) && activeFocus && editedPage === root.currentPage) return
                             if (!activeFocus || !edited || editedPage !== root.currentPage) show(backendTitle)
                             else { var t = both(began, text, backendTitle); began = backendTitle; show(t) }
                         }
@@ -2741,13 +2751,15 @@ Rectangle {
                             if (edited && d.ready && editedPage !== ""
                                     && (t !== backendTitle || editedPage !== root.currentPage)) {
                                 sent = { from: began, text: t, at: Date.now() }
+                                out = out.concat([{ text: t, at: Date.now() }])
                                 hub.renamePage(editedPage, t)
                             }
                             edited = false
                         }
                         Timer {
                             id: titleDebounce
-                            interval: 350
+                            // While it is written, and not only at a pause: one may quit right after.
+                            interval: 120
                             onTriggered: titleField.commit()
                         }
                         onTextChanged: if (!applying) {
@@ -2768,7 +2780,7 @@ Rectangle {
                                 else hub.pasteMarkdown(first.obj, 0, rest)
                                 return
                             }
-                            titleDebounce.restart()
+                            if (!titleDebounce.running) titleDebounce.start()
                         }
                         // Enter goes to the page's first block: an empty one
                         // takes the caret, otherwise a new block opens above it.
@@ -2936,6 +2948,8 @@ Rectangle {
                         MouseArea {
                             objectName: "pageTail"
                             anchors.fill: parent
+                            // From the last block on, with the room between.
+                            anchors.topMargin: Math.min(0, blocksHost.y + blocksHost.height - parent.y)
                             cursorShape: Qt.IBeamCursor
                             onClicked: {
                                 if (root.unbuilt) root.build(0)

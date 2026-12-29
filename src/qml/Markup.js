@@ -129,7 +129,8 @@ function seen(t) {
 // The text as it is on the page, without the markup: { text, at }, with where each of its letters is
 // in `t`, and the end. What code comes to is not known here, only that it is something (\uFFFC).
 // `prose`: without the formulas and raw text.
-function said(t, prose) {
+// `says(from, to)`: what the page makes of the code there, Figure 1; without it that is one sign.
+function said(t, prose, says) {
     var text = "", at = []
     function put(c, p) { text += c; at.push(p) }
     function all(raw, p) { for (var i = 0; i < raw.length; i++) put(raw[i] === "\n" ? " " : raw[i], p + i) }
@@ -147,8 +148,11 @@ function said(t, prose) {
             if (prose || !m) put("\uFFFC", k.from)
             else all(m[2], k.from + m[1].length)
         } else {
-            var into = cells(r)
-            if (into.length === 0) put("\uFFFC", k.from)
+            var into = cells(r), come = (says ? says(k.from, k.to) : "").replace(/\u00a0/g, " ")
+            // (Of a figure its number: what else it says is written in it.)
+            if (into.length > 0) come = (/(?:^|\n)([^\n:]+ [\d.]+: )[^\n]*$/.exec(come) || ["", ""])[1]
+            for (var n = 0; n < come.length; n++) put(come[n] === "\n" ? " " : come[n], n === 0 ? k.from : k.to - 1)
+            if (into.length === 0 && come === "") put("\uFFFC", k.from)
             into.forEach(function(c) {
                 var s = said(r.substring(c.from, c.to), prose)
                 for (var i = 0; i < s.text.length; i++) put(s.text[i], k.from + c.from + s.at[i])
@@ -191,6 +195,12 @@ function first(s) { return s[0] === HERE ? s[1] : s[0] }
 function last(s) { return s[s.length - 1] === HERE ? s[s.length - 2] : s[s.length - 1] }
 
 // `tokens` as text, and where "at" ends in it: { text, caret }.
+// A stroke beside a star would begin or end a comment: */mnt/data*.
+function marked(mark, body) {
+    if (mark === "*" && body[0] === "/") body = "\\" + body
+    if (mark === "*" && /(^|[^\\])\/$/.test(body)) body = body.slice(0, -1) + "\\/"
+    return mark + body + mark
+}
 function write(tokens) {
     // Bold does not begin or end with a space.
     ["b", "i"].forEach(function(s) {
@@ -227,7 +237,7 @@ function write(tokens) {
                          // The end of an address would take the mark with it.
                          || /^https?:/.test(tokens[end - 1].raw))
                     out += (strong ? "#strong[" : "#emph[") + body + (/^[(\[.;]/.test(next) ? "];" : "]")
-                else out += mark + body + mark
+                else out += marked(mark, body)
                 i = end
             } else if (k.kind === "[" || k.kind === "][") {
                 end = shut(i, to)
@@ -441,7 +451,11 @@ function evened(t, p, old) {
     if (short.length === 0 || short.length + full.length < rows.length || full.length < short.length) return null
     // Where the others have nothing yet is the new column.
     var none = function(c) { return c.from === c.to }
-    var bare = full[0].map(function(c, i) { return i }).filter(function(i) { return full.every(function(r) { return none(r[i]) }) })
+    // (Or the one that was not in the table before.)
+    var text = function(s, c) { return s.substring(c.from, c.to) }
+    var fresh = was && was.from === g.from && was.wide === g.wide - 1 && rows[0].length === g.wide
+              ? rows[0].findIndex(function(c, i) { return i === was.wide || text(t, c) !== text(old, was.cells[i]) }) : -1
+    var bare = fresh >= 0 ? [fresh] : full[0].map(function(c, i) { return i }).filter(function(i) { return full.every(function(r) { return none(r[i]) }) })
     short.reverse().filter(mine).forEach(function(r) {
         for (var k = g.wide - r.length; k > 0; k--) {
             var at = bare.length >= k ? bare[k - 1] - (k - 1) : r.length, to = at <= 0 ? r[0].from - 1 : r[Math.min(at, r.length) - 1].to + 1
@@ -833,8 +847,10 @@ function raw(t, a, b) {
     return { pos: a, removed: b - a, inserted: "`" + s + "`", from: a + 1, to: b + 1 }
 }
 
-// Behind an equation it is behind its label.
-function pastLabel(t, p) { return t[p - 1] === "$" ? behindLabel(t, p) : p }
+// Behind an equation, or a figure, it is behind its label.
+function pastLabel(t, p) {
+    return t[p - 1] === "$" || t[p - 1] === ")" && seen(t).some(function(k) { return k.to === p && /^#(figure|align)\(/.test(k.raw) }) ? behindLabel(t, p) : p
+}
 function behindLabel(t, p) { var m = /^\s*<[\w:.-]+>/.exec(t.substring(p)); return m ? p + m[0].length : p }
 // Where `a` to `b` ends with its label, if it is a figure or an equation: that goes along.
 function withLabel(t, a, b) {
@@ -866,7 +882,7 @@ function habit(t, p, c) {
     if (c === ")" && (m = /\[([^\[\]]+)\]\(((https?:\/\/|mailto:)[^\s()"]+)$/.exec(line))) put = '#link("' + m[2] + '")[' + m[1] + "]"
     if (c === "~" && (m = /~~([^~\s](?:[^~]*[^~\s])?)~$/.exec(line))) put = "#strike[" + m[1] + "]"
     // Raw text on lines of its own.
-    if (c === "`" && line.trim() === "``" && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
+    if (c === "`" && /^\s*((?:[-+]|\d+\.) +)?``$/.test(line) && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
     // Less than, and no label: that has only letters, and is behind what can have one.
     var open = put ? null : /(^|[^\\#])<([^\s<>]*)$/.exec(line), name = open ? open[2] : ""
     if (open && (c === ">" ? !labels(line.slice(0, -name.length - 1)) : !/[\w:.-]/.test(c) || name === "" && /\d/.test(c))) {
@@ -889,7 +905,7 @@ function habit(t, p, c) {
     }
     // An item has its sign already.
     if (c === " " && /^\s*([-+]|\d+\.) +([-+]|\d+\.)$/.test(line)) { m = /\S+$/.exec(line)[0]; return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length } }
-    if (c === "@" && isWord(t[p - 1]) || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
+    if (c === "@" && isWord(t[p - 1]) || c === "/" && t[p - 1] === "*" && t[p - 2] !== "\\" || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
         return { pos: p, removed: 0, inserted: "\\" + c, caret: p + 2 }
     return put ? { pos: p - m[0].length, removed: m[0].length, inserted: put, caret: p - m[0].length + put.length } : null
 }
@@ -954,7 +970,7 @@ function star(t, p, c) {
     var s = lineStart(t, p), at = t.lastIndexOf("\\" + c, p - 1), mid = t.substring(at + 2, p)
     if (!on && at >= s && t[at - 1] !== "\\" && !isWord(t[at - 1]) && /^\S([^]*\S)?$/.test(mid) && !/[\[\]]/.test(mid) && !isWord(t[p])
             && !inside(t.substring(at + 2), p - at - 2) && mid.split("$").length % 2 === 1 && mid.split("`").length % 2 === 1)
-        return { pos: at, removed: p - at, inserted: c + mid + c, caret: p }
+        return { pos: at, removed: p - at, inserted: marked(c, mid), caret: at + marked(c, mid).length }
     return change(t, p, p, "\\" + c)
 }
 // Bold, italic or raw text that is to be written at `p`.

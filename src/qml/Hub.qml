@@ -86,10 +86,11 @@ QtObject {
     }
     // What `f` does is one step to undo (with `really` false, no more than itself).
     property bool grouped: false
-    function together(f, really) {
+    // `mend`: they are part of the step that wrote what they are put beside.
+    function together(f, really, mend) {
         if (grouped || really === false) { f(); return }
         grouped = true
-        call("undo_group", { on: true })
+        call("undo_group", mend ? { on: true, mend: true } : { on: true })
         f()
         call("undo_group", { on: false })
         grouped = false

@@ -1713,6 +1713,7 @@ public:
             hw::Kb_undo_group_request q;
             q.space = space_;
             q.on = r.on;
+            q.mend = r.mend;
             return ok_of(c->kb_undo_group(q), e).has_value();
         });
     }

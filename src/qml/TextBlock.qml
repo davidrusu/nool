@@ -580,7 +580,7 @@ FocusScope {
             return
         }
         var e = view.maps.rowed[object] ? Markup.evened(t, p, old) : null
-        if (e) edit(e)
+        if (e) view.hub.together(function() { edit(e) }, true, true)
     }
     // The menu, if what was just typed asks for it.
     // Where the page is gone on with, when it is come back to.
@@ -589,6 +589,8 @@ FocusScope {
         if (view.active && view.whole.lastPage === view.currentPage) view.whole.lastCaret = object + " " + blockEditor.cursorPosition
     }
     function offer() { blockEditor.updateSlash() }
+    // Just there, also before a space that is not to be seen.
+    function standAt(p) { stepping = true; blockEditor.cursorPosition = p; stepping = false }
     function moveTo(p) {
         // A formula on its own line begins after its space.
         var t = faceOnly && !marking ? plainText() : "", f = t[p - 1] === "$" && t[p] === " " ? Markup.formulaAt(t, p, p) : null
@@ -643,7 +645,7 @@ FocusScope {
     }
     function toLink() {
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd
-        // (What find left chosen was not chosen to be linked.)
+        // (What find left chosen, or was copied, was not chosen to be linked.)
         var hit = view.seeker.chosen
         if (hit && hit.obj === object && hit.from === a && hit.to === b) return null
         return a < b && !view.pageReadOnly ? view.hub.based({ object: object, pos: a, end: b }) : null
@@ -975,6 +977,8 @@ FocusScope {
         }
         if (event.matches(StandardKey.Cut) || event.matches(StandardKey.Copy)) {
             if (a === b) return true
+            // To be put elsewhere: ⌘K then goes there.
+            view.seeker.chosen = { obj: object, from: a, to: b }
             var all = Markup.whole(t, a, b)
             // A part of it is but words; to its end it is that with what is there.
             b = all.to

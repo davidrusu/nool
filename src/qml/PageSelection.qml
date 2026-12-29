@@ -243,6 +243,8 @@ Item {
             // First of all, so that nothing the page does looks for a caret meanwhile.
             page.focusBlockAt(caret.obj, caret.pos)
             if (!a.whole && a.from < a.to) a.leaf.take(a.from, a.to)
+            // (A figure goes whole, wherever in it that begins.)
+            if (!a.whole) caret.pos = Math.min(caret.pos, a.leaf.plainText().length)
             if (b !== a && !b.whole && b.to > 0) b.leaf.take(0, b.to)
             if (gone.length > 0) page.deleteBlocks(gone)
             if (a !== b && !a.whole && !b.whole && a.leaf.isText && b.leaf.isText) page.joinInto(b.obj, a.obj)
@@ -263,7 +265,7 @@ Item {
             if (!leaf) return
             if (leaf.isFigure) { c = { obj: page.openBlock(c.obj), pos: 0 }; leaf = page.leafOf(c.obj) }
             var pos = Math.min(c.pos, leaf.plainText().length)
-            if (leaf.typeset) { page.focusBlockAt(c.obj, pos); leaf.pasteText(t) }
+            if (leaf.typeset) { page.focusBlockAt(c.obj, pos); leaf.standAt(pos); leaf.pasteText(t) }
             else if (t.indexOf("\n") >= 0 && !leaf.isCodePanel) page.pasteAt(c.obj, pos, t)
             else { leaf.edit({ pos: pos, removed: 0, inserted: t }); page.focusBlockAt(c.obj, pos + t.length) }
         })

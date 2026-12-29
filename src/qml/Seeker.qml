@@ -12,7 +12,7 @@ Rectangle {
     objectName: "seeker"
     property var from: null      // { i, pos }: where the caret was, and with C-Space
     property var mark: null      // { obj, pos }: what is chosen from
-    property var chosen: null    // what it left chosen: { obj, from, to }
+    property var chosen: null    // what it left chosen, or was copied: no words to make a link of
     property real scrolled: 0    // and how far down
     property var at: null        // the match shown: { i, pos, end, n }, the n-th
     property var texts: []       // of each block { said: { text, at }, source: the same of all of it }
@@ -36,7 +36,7 @@ Rectangle {
             var t = l && l.seeded ? l.plainText() : au ? au.text : n.text || ""
             var typeset = l ? l.typeset && (!l.opened || l === lit) : view.typst.document && !view.typst.code
             var source = { text: t, at: null }
-            return { said: typeset ? Markup.said(t) : source, source: source }
+            return { said: typeset ? Markup.said(t, false, l && l.faceOnly ? l.says : null) : source, source: source }
         })
     }
     // `stays`: with cmd+F.

@@ -22,7 +22,7 @@ Popup {
         { key: "∑",  label: "equation",      hint: "$",   text: "$ a^2 + b^2 = c^2 $", pick: "a^2 + b^2 = c^2", code: true, also: "math formula" },
         { key: "{}", label: "code block",    hint: "```",text: "```\ncode\n```", pick: "code", code: true, also: "code block raw" },
         { key: "#",  label: "typst code",    hint: "#",  text: "#", code: true, also: "code function compute" },
-        { key: "▦",  label: "table",         hint: "",  text: "#table(\n  columns: (auto, auto, auto),\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)", pick: "One" },
+        { key: "▦",  label: "table",         hint: "",  text: "#table(\n  columns: (auto, auto, auto),\n  [*One*], [*Two*], [*Three*],\n  [], [], [],\n)", pick: "One" },
         { key: "❝",  label: "quote",         hint: "",    text: "#quote(block: true)[Quote]", pick: "Quote" },
         { key: "◐",  label: "picture or data", hint: "",act: "image", also: "image figure file csv json table" },
         { key: "→",  label: "page link",     hint: "",   act: "pagelink", also: "link" },

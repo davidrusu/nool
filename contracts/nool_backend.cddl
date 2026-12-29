@@ -908,8 +908,8 @@ nool_view.undo_response =
   { did: bool, overruled: bool, ? node: nool_view.hex } /
   { failure: nool_view.failure }
 
-; What is done from `on` true to `on` false is one step to undo.
-nool_view.undo_group_request = { on: bool }
+; What is done from `on` true to `on` false is one step to undo. `mend`: part of the one beside it.
+nool_view.undo_group_request = { on: bool, ? mend: bool }
 nool_view.undo_group_response = {} / { failure: nool_view.failure }
 
 ; kb.js addBlockAtEnd.

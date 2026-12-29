@@ -60,8 +60,17 @@ QtObject {
 
     // Menus: a soft card, rounded rows, lowercase.
     component NoolMenu: Menu {
+        id: menu
         property var view
         padding: 4
+        // Who had the keys has them again, and not a reply that is only near.
+        property Item was: null
+        onAboutToShow: was = view.Window.activeFocusItem
+        onClosed: {
+            var it = view.Window.activeFocusItem
+            if (was && was.visible && it && it !== was && it.objectName === "replyField") was.forceActiveFocus()
+            was = null
+        }
         background: Rectangle {
             implicitWidth: 180
             color: view.th.bg; radius: 8; border.color: view.th.border

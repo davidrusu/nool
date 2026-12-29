@@ -190,6 +190,9 @@ TestCase {
         var one = Markup.reshape(t, at("A"), "column").steps, two = Markup.reshape(t, at("d]"), "column").steps
         compare(one[2].inserted + two[2].inserted, ", auto, auto"); verify(one[2].pos < two[2].pos && one[2].removed + two[2].removed === 0)
         t = "#table(\n  columns: (auto, auto, auto),\n  [A], [], [B],\n  [e], [f],\n  [c], [], [d],\n)"
+        // The new column is where it is new, also when something is in it already.
+        var before = "#table(\n  columns: (auto, auto),\n  [a], [b],\n  [1], [2],\n  [3], [4],\n)", now = "#table(\n  columns: (auto, auto, auto),\n  [a], [], [b],\n  [1], [5], [2],\n  [3], [4],\n)"
+        compare(Markup.taken(now, Markup.evened(now, 60, before).steps), now.replace("[3], [4]", "[3], [], [4]"))
         var even = Markup.evened(t, at("f]") + 1)
         compare(even.steps.reduce(did, t), t.replace("[e], [f]", "[e], [], [f]")); compare(even.caret, at("f]") + 1 + 4)
         compare(Markup.evened(t.replace("[e], [f]", "[e], [], [f]"), 0), null)
@@ -286,6 +289,9 @@ TestCase {
         compare(write("``|", "`"), "```\n```")
         // What is only text to its writer.
         compare(write("takes ~|", "5"), "takes \\~5")
+        compare(write("*|*", "/"), "*\\/*"); compare(Markup.pastLabel("#figure(a) <l>", 10), 14); compare(Markup.pastLabel("so (a) <l>", 6), 6)
+        compare(did("a /b", Markup.mark("a /b", 2, 4, "b")), "a *\\/b*")
+        compare(write("- ``|", "`").indexOf("- ```\n```"), 0)
         compare(write("T~|", "4"), "T\\~4"); compare(write("see https://x.org/~|", "a"), "see https://x.org/~a"); compare(write("see https://x.org/a|", "_"), "see https://x.org/a_")
         // A price is closed by a second dollar, and is a formula then.
         function dollar(t) { var p = at(t); return did(p.t, Markup.dollar(p.t, p.i)) }
