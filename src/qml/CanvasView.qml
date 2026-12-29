@@ -1900,8 +1900,7 @@ Item {
         var cmd = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
         if (event.key === Qt.Key_Escape) {
             if (historyOpen) historyOpen = false
-            else if (pick !== "") stepOut()
-            else zoomStep(-1)
+            else stepOut()
         } else if (cmd && (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore)) {
             zoomStep(-1)
         } else if (cmd && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) {
