@@ -3229,8 +3229,11 @@ Item {
         readonly property var under: visible && target.board ? (cv.model.nodes.filter(function(n) { return n.obj !== target.obj && cv.inside(cv.boards[n.obj] ? n.obj : n.parent, target.obj) })) : []
         function commit(all) {
             var title = target.title, also = all ? under : []
-            var it = cv.boards[target.obj] || cv.byKey[cv.homeKeys[target.obj]]
-            cv.keeping([it ? it.key ? it.board : it.parent : ""], function() {
+            var it = cv.boards[target.obj] || cv.byKey[cv.homeKeys[target.obj]], on = it ? it.key ? it.board : it.parent : ""
+            // The keyboard goes on from what is beside it.
+            var items = cv.itemsOn(on), i = it ? cv.indexOfItem(items, cv.pick) : -1
+            if (i >= 0 && cv.pick === (it.key ? "card:" + it.key : "board:" + it.obj)) cv.setPick((items[i + 1] || items[i - 1] || { id: "" }).id)
+            cv.keeping([on], function() {
                 cv.hub.together(function() {
                     also.forEach(function(n) { cv.gesture("canvas_delete", { node: n.obj }) })
                     cv.gesture("canvas_delete", { node: target.obj }, function() {
