@@ -31,6 +31,13 @@ Rectangle {
         if (now.join(" ") !== tags.join(" ")) tags = now
     }
 
+    // Return says what is written in `field`; with shift it is a new line.
+    function enter(field, event, say) {
+        if (!(event.modifiers & Qt.ShiftModifier)) { say(); return }
+        field.remove(field.selectionStart, field.selectionEnd)
+        field.insert(field.cursorPosition, "\n")
+    }
+
     // What is commented on, in a line: a figure by its caption, and not by its code.
     function brief(quote) {
         var caption = /^#figure\([^]*\bcaption:\s*\[([^\]]+)/.exec(quote)
@@ -266,7 +273,7 @@ Rectangle {
                                 var tag = commentCard.thread.tag, last = commentCard.thread.messages.length === 1
                                 commentsRail.rewording = ""
                                 if (text === null || text.trim() === modelData.text) return
-                                view.hub.rewordComment(tag, modelData.lead, text)
+                                view.hub.rewordComment(tag, modelData.lead, text.trim())
                                 // As a reply does: it is there to be read again.
                                 if (commentCard.thread.resolved && text.trim() !== "") view.hub.reopenComment(tag)
                                 if (text.trim() === "" && last) view.hub.resolveComment(tag)
@@ -300,8 +307,8 @@ Rectangle {
                                     leftPadding: 8; rightPadding: 8; topPadding: 5; bottomPadding: 5
                                     background: Rectangle { radius: 6; color: view.th.bg; border.color: view.th.accent }
                                     onTextChanged: view.maps.replyDrafts[msg.key] = text
-                                    Keys.onReturnPressed: msg.finish(text)
-                                    Keys.onEnterPressed: msg.finish(text)
+                                    Keys.onReturnPressed: function(event) { commentsRail.enter(rewordField, event, function() { msg.finish(text) }) }
+                                    Keys.onEnterPressed: function(event) { commentsRail.enter(rewordField, event, function() { msg.finish(text) }) }
                                     Keys.onEscapePressed: msg.finish(null)
                                     Keys.onPressed: function(event) { event.accepted = view.fields.press(rewordField, event) }
                                     Component.onCompleted: {
@@ -365,7 +372,7 @@ Rectangle {
                         }
                         function send() {
                             if (view.session.ready && text.trim() !== "") {
-                                view.hub.replyComment(commentCard.thread.tag, text)
+                                view.hub.replyComment(commentCard.thread.tag, text.trim())
                                 if (commentCard.thread.resolved) view.hub.reopenComment(commentCard.thread.tag)
                                 text = ""
                             }
@@ -376,8 +383,8 @@ Rectangle {
                             if (activeFocus) { view.replyFocusTag = commentCard.thread.tag; Qt.callLater(commentCard.keepIn) }
                             else Qt.callLater(view.dropReplyFocusIfGone)
                         }
-                        Keys.onReturnPressed: send()
-                        Keys.onEnterPressed: send()
+                        Keys.onReturnPressed: function(event) { commentsRail.enter(replyField, event, send) }
+                        Keys.onEnterPressed: function(event) { commentsRail.enter(replyField, event, send) }
                         // Back to the text it is about.
                         Keys.onEscapePressed: {
                             var f = commentCard.thread.fragments[0]

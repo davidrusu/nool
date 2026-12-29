@@ -576,6 +576,8 @@ Rectangle {
                 root.commentBuffer = root.commentBuffer.slice(0, -1)
             } else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32) {
                 root.commentBuffer += event.text
+            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ShiftModifier)) {
+                root.commentBuffer += "\n"
             } else {
                 return
             }

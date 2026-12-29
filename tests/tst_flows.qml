@@ -1078,6 +1078,24 @@ Item {
             compare(f.text, "half a thought")
             backend.comments = []
         }
+        // Return sends a comment, and with shift begins a new line in it.
+        function test_shift_return_is_a_new_line_in_a_comment() {
+            backend.comments = [{ tag: "c".padEnd(64, "0"), thread_obj: "c".padEnd(64, "0"), fragments: [], messages: [{ author: "ana", text: "first" }] }]
+            startAt(["text"], "1", 0)
+            wait(100)
+            var field = findChild(win.item, "replyField")
+            field.forceActiveFocus()
+            typeStr("one")
+            keyClick(Qt.Key_Return, Qt.ShiftModifier)
+            typeStr("two")
+            compare(field.text, "one\ntwo")
+            compare(called("reply_comment").length, 0)
+            keyClick(Qt.Key_Return)
+            tryVerify(function() { return called("reply_comment").length === 1 })
+            verify(called("reply_comment")[0].indexOf('"text":"one\\ntwo"') > 0, called("reply_comment")[0])
+            compare(field.text, "")
+            backend.comments = []
+        }
         // The first comment by somebody else takes no room from who writes; it is told above the page.
         function test_a_first_comment_waits_while_one_writes() {
             backend.comments = []
