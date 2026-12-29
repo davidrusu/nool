@@ -150,7 +150,9 @@ Item {
             return rec("follow_caret", a, function() {
                 var rev = top.base(a), seen = (top.versions[rev] || { els: [] }).els, here = top.docs[a.object]
                 function on(e) { for (var o in top.docs) if (top.docs[o].indexOf(e) >= 0) return { object: o, at: top.docs[o].indexOf(e) } }
-                var late = [], to = null, stays = { now: rev }
+                var late = [], to = null, stays = { now: rev, rev: here ? top.revOf(a.object) : 0, caret: 0 }
+                // After the nearest to its left that is still here, in the text as it is by now.
+                for (var j = here ? a.caret - 1 : -1; j >= 0 && !stays.caret; j--) stays.caret = here.indexOf(seen[j]) + 1
                 for (var i = a.caret - 1; i >= 0 && !to; i--) {
                     var at = on(seen[i])
                     if (at && at.object === a.object && top.mine[seen[i].id]) late.unshift(seen[i])
@@ -266,6 +268,20 @@ Item {
             verify(m.visible)
             keyClick(Qt.Key_Return); settle()
             compare(top.text(1), "PEER hello ")
+        }
+        // Where the hub says the caret stands it counts in its text, which may be further than the one shown.
+        function test_the_caret_stays_by_its_letters_while_a_peer_types_before_it() {
+            var e = start({ 1: "soft. fast." }, 1, 11)
+            top.lat = 40
+            top.peer(1, 5, 0, " A"); wait(10);
+            top.edit(top.oid(1), top.revOf(top.oid(1)), 7, 0, "BCDE")   // told only later
+            wait(100)
+            compare([e.cursorPosition, e.length], [13, 13])
+            e.cursorPosition = 8; top.peer(1, 0, 0, "x"); wait(10)
+            top.edit(top.oid(1), top.revOf(top.oid(1)), 1, 0, "yz"); wait(100)
+            typeStr("Q"); settle()
+            compare(top.text(1), "xyzsoft. ABCDE Qfast.")
+            compare(e.getText(0, e.cursorPosition), "xyzsoft. ABCDE Q")
         }
         // What a peer splits off or joins comes as a push for each text and one for the blocks.
         function split(n, at, into, textFirst) {

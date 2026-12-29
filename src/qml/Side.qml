@@ -1629,11 +1629,11 @@ Rectangle {
             s.asked = 0
             if (strayed !== s || !r) return
             // Two wrote the same where it stood, or in several places at once: where it is the hub tells.
-            if (!r.object && !s.on && s.at === s.object && editSeq === seq && r.caret !== undefined && (on = caretBlock()) && on.object === s.at && on.caretPos() === s.pos && r.caret !== s.pos) {
+            if (!r.object && !s.on && s.at === s.object && editSeq === seq && r.caret !== undefined && r.rev && root.maps.tookRev[s.object] === r.rev && (on = caretBlock()) && on.object === s.at && on.caretPos() === s.pos && r.caret !== s.pos) {
                 on.moveTo(r.caret)
                 s.pos = r.caret
             }
-            if (!r.object && s.twin) { strayed = null; return }
+            if (!r.object && s.twin && root.maps.tookRev[s.object] === r.rev) { strayed = null; return }
             s.base = r.now || s.base
             // Nowhere: it was not carried off, or the word of that is still to come.
             // Nor was it by now: from here on it goes with what has been written since.

@@ -1317,10 +1317,10 @@ public:
             if (ok->focus) {
                 out.object = hex(ok->focus->block);
                 out.caret = ok->focus->caret;
-                out.rev = ok->rev;
             } else {
                 out.caret = ok->stays;
             }
+            out.rev = ok->rev;
             return true;
         });
     }
