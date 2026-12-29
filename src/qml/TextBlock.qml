@@ -468,10 +468,15 @@ FocusScope {
             var to = off + spansParsed[i].text.length
             var tags = view.plainList(spansParsed[i].marks).map(function(m) { var k = String(m.kind || m.k || m); return k.indexOf("comment:") === 0 ? k.substring(8) : "" })
             if (tags.some(function(t) { return view.threadTags[t] }))
-                out.push({ on: tags.indexOf(view.threadLit) >= 0, from: ch ? KbText.shift(ch, off) : off, to: ch ? KbText.shift(ch, to) : to })
+                out.push({ tag: tags.filter(function(t) { return view.threadTags[t] })[0], on: tags.indexOf(view.threadLit) >= 0, from: ch ? KbText.shift(ch, off) : off, to: ch ? KbText.shift(ch, to) : to })
             off = to
         }
         return out
+    }
+    // The comment on the words at `pos`, or "".
+    function threadAt(pos) {
+        var on = noted.filter(function(n) { return n.from <= pos && pos <= n.to })[0]
+        return on ? on.tag : ""
     }
     // Whether a marked span of the authority starts or ends at `pos`.
     function atMarkEdge(pos) {
@@ -2510,6 +2515,7 @@ FocusScope {
                             var near = typstFace.hint && Math.abs(typstFace.hint.x - x) + Math.abs(typstFace.hint.y - mouse.y) < 8
                             typstFace.hint = { x: x, y: mouse.y }
                             view.picked.column = -1
+                            view.showThread("")
                             presses = near && Date.now() - last < Qt.styleHints.mouseDoubleClickInterval ? presses + 1 : 1
                             last = Date.now()
                             var focused = blockEditor.activeFocus, thing = typstFace.thingAt(x, mouse.y)
@@ -2550,8 +2556,12 @@ FocusScope {
                             var pos = typstFace.positionAt(mouse.x - 6, mouse.y)
                             if (pos !== anchor) { formula = null; leafRoot.pick(anchor, pos) }
                         }
-                        // A click on a formula is to write in it.
-                        onClicked: if (formula && blockEditor.selectionStart === blockEditor.selectionEnd) leafRoot.intoFormula(formula)
+                        // A click on a formula is to write in it; on words that are commented on, to read that too.
+                        onClicked: {
+                            if (blockEditor.selectionStart !== blockEditor.selectionEnd) return
+                            view.showThread(leafRoot.threadAt(anchor))
+                            if (formula) leafRoot.intoFormula(formula)
+                        }
                     }
                 }
                 MouseArea {

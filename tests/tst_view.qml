@@ -846,6 +846,30 @@ Item {
             console.log("20 block_updated echoes with", n, "blocks:", Date.now() - t4, "ms")
         }
 
+        // The comment on words that are clicked is there beside them; of two clicks it is not opened.
+        function test_a_click_on_words_shows_their_comment() {
+            backend.pageKind = "typst"
+            reset([Object.assign(top.leaf("a1", "one two three four"), { spans: [{ text: "one ", marks: [] }, { text: "two three", marks: [{ kind: "comment:T1", value: "on" }] }, { text: " four", marks: [] }] })])
+            var l = v().leafOf(top.oid("a1")), face = top.findBy(l, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            tryVerify(function() { return l.face && face.lines.length > 0 })
+            backend.comments = [{ tag: "T1", resolved: false, fragments: [{ obj: top.oid("a1"), quote: "two three" }], messages: [{ text: "which?", author: "bob", at_ms: 1 }] }]
+            v().whole.commentsShut = true
+            function at(pos) { var r = face.positionToRectangle(pos); return { x: r.x + 6, y: r.y + r.height / 2 } }
+            tryVerify(function() { return l.threadAt(6) === "T1" })
+            compare([l.threadAt(2), l.threadAt(16)], ["", ""])
+            mouseClick(face, at(16).x, at(16).y); wait(300)
+            verify(v().commentsShut)
+            wait(500)
+            mouseDoubleClickSequence(face, at(6).x, at(6).y); wait(300)
+            verify(v().commentsShut)
+            wait(500)
+            mouseClick(face, at(6).x, at(6).y)
+            tryVerify(function() { return !v().commentsShut })
+            compare(v().threadLit, "T1")
+            verify(l.editorFocused, "and one writes on")
+            backend.comments = []
+            backend.pageKind = ""
+        }
         function test_typst_is_written_on_its_page() {
             backend.pageKind = "typst"
             reset([top.leaf("a1", "Some *bold* words"), top.leaf("a2", "#let hidden = 1"), top.leaf("a3", "x $y^2$ z")])

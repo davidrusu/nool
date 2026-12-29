@@ -808,6 +808,15 @@ Rectangle {
         return c.resolved ? showResolved || stayed[c.tag] : c.messages.length > 0 || c.tag === newComment
     })
     readonly property var threadTags: { var on = {}; threads.forEach(function(c) { if (!c.resolved) on[c.tag] = true }); return on }
+    // The one with this tag, beside the page; "" for none. Not at once, where the page makes room for
+    // it: the click may be the first of two.
+    property string threadAsked: ""
+    function showThread(tag) {
+        threadLit = threadAsked = tag
+        if (tag !== "" && commentsShut) opening.restart()
+        else opening.stop()
+    }
+    Timer { id: opening; interval: 250; onTriggered: whole.commentsShut = commentsWait = false }
     // They come back, or those that are resolved are there too, if there is nothing else to show.
     function askComments() {
         var open = comments.length > resolvedCount

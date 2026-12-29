@@ -89,9 +89,17 @@ Rectangle {
         }
 
         ListView {
+            id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
             model: commentsRail.tags
+            // What was asked for on the page is in view.
+            function goThere() {
+                var i = commentsRail.tags.indexOf(view.threadAsked)
+                if (i >= 0 && commentsRail.visible) { forceLayout(); positionViewAtIndex(i, ListView.Contain) }
+            }
+            readonly property var asked: [view.threadAsked, commentsRail.visible]
+            onAskedChanged: Qt.callLater(goThere)
             clip: true
             spacing: 8
             leftMargin: 10
