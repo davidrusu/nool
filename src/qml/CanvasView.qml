@@ -1621,6 +1621,7 @@ Item {
         goTo({ k: "board", id: next.board })
         notify("the same page, on " + (next.board === rootId ? rootName : boards[next.board].title))
     }
+    property var whoIsIn: function(obj) { return "" }
     function peersOn(obj) {
         var out = []
         var ps = presence || []
@@ -3229,7 +3230,7 @@ Item {
                 textFormat: Text.PlainText
                 width: Math.min(implicitWidth, cv.width - 80)
                 wrapMode: Text.Wrap
-                text: "delete “" + (deleter.target.title || "") + "”? it goes to the trash."
+                text: "delete “" + (deleter.target.title || "") + "”? it goes to the trash." + cv.whoIsIn(deleter.target.obj)
                       + (deleter.under.length > 0 ? " what is on it stays, on " + cv.rootName + ", unless you delete that too." : "")
                       + (deleter.target.formatting ? " every page is then shown without it." : "")
                 color: cv.fg

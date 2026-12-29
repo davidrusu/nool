@@ -900,8 +900,9 @@ nool_view.drop_to_end_response = {} / { failure: nool_view.failure }
 ; (focus_block) or to the title (focus_title); else `node` is the block, or the page or board,
 ; that did.
 nool_view.undo_request = { redo: bool, canvas: bool }
+; `overruled`: somebody else has changed it since, and nothing was undone.
 nool_view.undo_response =
-  { did: bool, ? node: nool_view.hex } /
+  { did: bool, overruled: bool, ? node: nool_view.hex } /
   { failure: nool_view.failure }
 
 ; What is done from `on` true to `on` false is one step to undo.

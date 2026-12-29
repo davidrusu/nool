@@ -193,7 +193,21 @@ Rectangle {
     // on every screen.
     // No orange, red, teal or purple: those mean the accent, a warning, or a flag.
     readonly property var peerTints: ["#3b82d6", "#5a9e3a", "#d9468f", "#66707f", "#2f63b0", "#7d8c2a", "#b3487f", "#4d6f8f"]
+    // Which of them can be told apart at a glance: blue, green, pink, grey.
+    readonly property var hues: [0, 1, 2, 3, 0, 1, 2, 0]
+    property var tintOf: ({})    // by name, of those met in this space
+    // Their own, unless one of that hue is here before them.
     function peerTint(name) {
+        var own = peerTints.indexOf(tint(name))
+        if (!name) return peerTints[own]
+        if (tintOf[name] === undefined) {
+            var taken = Object.keys(tintOf).map(function(n) { return hues[tintOf[n]] }), at = own
+            for (var i = 0; i < hues.length && taken.indexOf(hues[at]) >= 0; i++) at = (own + i + 1) % hues.length
+            tintOf[name] = at
+        }
+        return peerTints[tintOf[name]]
+    }
+    function tint(name) {
         var h = 0
         name = name || ""
         for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
@@ -219,7 +233,7 @@ Rectangle {
     property var seenPeers: ({})
     readonly property string space: side ? side.joinedSpace : ""
     onSpaceChanged: {
-        seenPeers = ({}); joinedAt = Date.now()
+        seenPeers = ({}); tintOf = ({}); joinedAt = Date.now()
         if (space !== "") keepPlace(placeIn(space))
     }
     function greetPeer(name) {

@@ -181,8 +181,27 @@ Rectangle {
         onTriggered: root.leaving = 0
     }
     // A peer's page: the canvas zooms to it; the editor just opens it.
+    property var awaitedPeer: null
+    Timer { id: peerDue; interval: 8000; onTriggered: root.awaitedPeer = null }
+    Connections {
+        target: pageProbe
+        function onCountChanged() { if (root.awaitedPeer && root.titleOf(root.awaitedPeer.page) !== "") Qt.callLater(root.followPeer, root.awaitedPeer) }
+    }
+    // Who is in a page that is about to be deleted, in words.
+    function whoIsIn(obj) {
+        var all = presence.filter(function(p) { return p.page === obj }).map(function(p) { return p.name || "somebody" })
+        return all.length === 0 ? "" : " " + all.join(" and ") + (all.length > 1 ? " are" : " is") + " in it right now."
+    }
     function followPeer(peer) {
         if (!peer || !peer.page) return
+        if (titleOf(peer.page) === "") {
+            // They made it only just: there as soon as it is here.
+            awaitedPeer = peer
+            peerDue.restart()
+            toast.show((peer.name || "their") + "’s page is still on its way", peerTint(peer.name))
+            return
+        }
+        awaitedPeer = null
         if (canvasOpen) { canvasView.follow(peer); return }
         if (peer.page !== currentPage) { hub.openPage(peer.page); return }
         // On this page: to where they write.
@@ -1108,7 +1127,7 @@ Rectangle {
         listed = { at: editSeq, done: listed.done + by, undone: listed.undone - by }
         findRows().forEach(function(r) { had[r.obj] = r.title })
         hub.call("undo", { redo: redo, canvas: true }, function(r) {
-            if (!r || !r.did) { toast.show(redo ? "nothing to redo" : "nothing to undo", root.th.faint); return }
+            if (!r || !r.did) { toast.show(r && r.overruled ? "that has been changed since: nothing was undone" : redo ? "nothing to redo" : "nothing to undo", root.th.faint); return }
             toast.show((redo ? "done again" : "taken back") + (had[r.node] ? ": “" + had[r.node] + "”" : ""), root.th.accent)
             // The open page was made there, and is gone.
             Qt.callLater(function() { if (currentPage === "") trail.goBack() })
@@ -1125,7 +1144,7 @@ Rectangle {
         var over = function() { Qt.callLater(function() { root.undoing-- }) }
         hub.call("undo", { redo: redo, canvas: false }, function(r) {
             over()
-            if (!r || !r.did) toast.show(redo ? "nothing to redo" : "nothing to undo", root.th.faint)
+            if (!r || !r.did) toast.show(r && r.overruled ? "that has been changed since: nothing was undone" : redo ? "nothing to redo" : "nothing to undo", root.th.faint)
             else if (r.node && root.undoneAt === root.editSeq && !(root.maps.leafRegistry[r.node] || { editorFocused: false }).editorFocused)
                 root.landAt(r.node, 1e9)
         }, function(e) { over(); root.reportError(root.errText(e)) })
@@ -1142,6 +1161,7 @@ Rectangle {
     function splitBlock(object, caret) {
         var l = leafOf(object)
         if (!l || !mayEdit()) return
+        if (l.atEnd && caret === l.caretPos()) caret = l.plainText().length
         // On an empty list item it ends the list instead.
         if (l.listItem && l.plainText() === "") { setKind(object, ""); return }
         var all = l.content(), origin = Blocks.newOrigin()
@@ -2236,6 +2256,7 @@ Rectangle {
                 return p.x >= 0 && p.y >= 0 && p.x < o.canvasView.width && p.y < o.canvasView.height ? { cv: o.canvasView, x: p.x, y: p.y } : null
             }
             tintFor: function(name) { return root.peerTint(name) }
+            whoIsIn: root.whoIsIn
             imageFor: function(artifact) { return root.maps.imageCache[artifact] || "" }
             imageRev: root.imageCacheRev
             faces: faces
@@ -2550,7 +2571,27 @@ Rectangle {
                             var at = KbText.moved(text, t, cursorPosition)
                             applying = true; text = t; cursorPosition = Math.min(at, length); applying = false
                         }
-                        onBackendTitleChanged: if (!activeFocus || !edited || editedPage !== root.currentPage) show(backendTitle)
+                        // What it was when the writing began, or was last sent.
+                        property string began: ""
+                        property var sent: ({ from: "", text: "", at: 0 })
+                        // What was written here done to `theirs`, which somebody wrote meanwhile.
+                        function both(from, mine, theirs) {
+                            if (mine === from) return theirs
+                            var e = KbText.diff(from, mine), at = KbText.moved(from, theirs, e.pos), was = from.substr(e.pos, e.removed)
+                            return theirs.substring(0, at) + e.inserted + theirs.substring(at + (theirs.substr(at, e.removed) === was ? e.removed : 0))
+                        }
+                        onBackendTitleChanged: {
+                            if (!activeFocus || !edited || editedPage !== root.currentPage) show(backendTitle)
+                            else { var t = both(began, text, backendTitle); began = backendTitle; show(t) }
+                        }
+                        // Two names at once: who wrote the one that is not shown puts it into the other.
+                        readonly property var names: root.titleConflicts
+                        onNamesChanged: {
+                            if (names.length < 2 || edited || Date.now() - sent.at > 8000 || sent.text === backendTitle || names.indexOf(sent.text) < 0) return
+                            var t = both(sent.from, sent.text, backendTitle)
+                            sent = { from: backendTitle, text: t, at: Date.now() }
+                            hub.renamePage(root.currentPage, t)
+                        }
                         Component.onCompleted: show(backendTitle)
                         onActiveFocusChanged: if (!activeFocus) {
                             commit()
@@ -2580,8 +2621,10 @@ Rectangle {
                             titleDebounce.stop()
                             var t = root.clipUtf8(text.replace(/\n/g, " "), 1024)  // the contract's cap
                             if (edited && d.ready && editedPage !== ""
-                                    && (t !== backendTitle || editedPage !== root.currentPage))
+                                    && (t !== backendTitle || editedPage !== root.currentPage)) {
+                                sent = { from: began, text: t, at: Date.now() }
                                 hub.renamePage(editedPage, t)
+                            }
                             edited = false
                         }
                         Timer {
@@ -2590,7 +2633,7 @@ Rectangle {
                             onTriggered: titleField.commit()
                         }
                         onTextChanged: if (!applying) {
-                            if (!edited) editedPage = root.currentPage
+                            if (!edited) { editedPage = root.currentPage; began = Date.now() - sent.at < 3000 ? sent.text : backendTitle }
                             edited = true
                             // Return never reaches the text, so a line break is a paste:
                             // its first line is the title and the rest is the page.
@@ -3018,7 +3061,7 @@ Rectangle {
             }
             Label {
                 textFormat: Text.PlainText
-                text: "delete “" + deleteConfirm.title + "”? it goes to the trash." + (deleteConfirm.board ? " what is on it stays, on " + canvasView.rootName + "." : "")
+                text: "delete “" + deleteConfirm.title + "”? it goes to the trash." + root.whoIsIn(deleteConfirm.obj) + (deleteConfirm.board ? " what is on it stays, on " + canvasView.rootName + "." : "")
                       + (deleteConfirm.obj === root.formattingPage ? " every page is then shown without it." : "")
                 color: root.th.text
                 font.family: root.proseFont

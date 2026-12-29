@@ -323,6 +323,8 @@ FocusScope {
     // A document of Typst is written on the page it makes (Face.qml, Markup.js). Its source shows
     // for what has nothing on the page, or when asked for: `opened`, until something else is written.
     readonly property bool busy: typing.running
+    // The caret was put behind all there was; what is behind it now somebody else is writing.
+    property bool atEnd: false
     readonly property bool typeset: isSource && view.typst.document && !view.typst.code
     property bool opened: false
     property int sign: -1         // where a "#" was just written that opened it
@@ -1019,6 +1021,9 @@ FocusScope {
     function lineEdge(pos, end) {
         var r = ground.positionToRectangle(pos), cell = faceOnly ? Markup.cellAt(textNow, pos, pos) : null
         if (cell && !cell.code) return Math.max(cell.from, Math.min(cell.to, ground.positionAt(end ? r.x + 1e5 : r.x - 1e5, r.y + r.height / 2)))
+        // The end of the last line is behind what is not drawn: a space, or letters that are on their way.
+        var low = end && faceOnly ? typstFace.lines[typstFace.lines.length - 1] : null
+        if (low && r.y > low.y - 4) return typstFace.last
         // A full stop may hang over the end.
         var to = ground.positionAt(end ? ground.width + 50 : 0, r.y + r.height / 2), box = faceOnly && !end ? Markup.lineMark(textNow, to) : null
         return box && box.box && to < box.to && pos > to ? Math.min(pos, box.to) : to
@@ -1828,6 +1833,8 @@ FocusScope {
                     onCursorPositionChanged: if (activeFocus) {
                         leafRoot.keepPlace()
                         if (!leafRoot.applyingRemote) {
+                            // (Or all there was to see of it, as the last letters are still being drawn.)
+                            leafRoot.atEnd = cursorPosition === length || leafRoot.faceOnly && cursorPosition === typstFace.last
                             leafRoot.pendingCaret = -1  // moved on by hand
                             if (!leafRoot.stepping) leafRoot.marking = false
                         }

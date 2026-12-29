@@ -267,7 +267,7 @@ QtObject {
                                   duration: 180; easing.type: Easing.OutBack }
             }
             PauseAnimation { duration: 1600 }
-            NumberAnimation { target: tag; property: "opacity"; to: 0; duration: 300 }
+            NumberAnimation { target: tag; property: "opacity"; to: 0; duration: 120 }
         }
         HoverHandler { margin: 4; onHoveredChanged: if (hovered) pc.wake() }
     }

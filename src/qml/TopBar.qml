@@ -48,7 +48,7 @@ Rectangle {
             implicitHeight: 24
             // The space's thread: it waves while the space catches up.
             Parts.Wave { view: topBar.view; x: 5; anchors.verticalCenter: parent.verticalCenter
-                         tint: view.peerTint(view.joinedSpace); running: view.catchingUp }
+                         tint: view.whole.tint(view.joinedSpace); running: view.catchingUp }
             radius: 12
             color: spaceChipArea.containsMouse ? view.th.hover : view.th.card
             Behavior on color { ColorAnimation { duration: 120 } }

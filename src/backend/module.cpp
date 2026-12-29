@@ -32,7 +32,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -1681,6 +1680,7 @@ public:
             auto ok = ok_of(c->kb_undo(q), e);
             if (!ok) return false;
             out.did = ok->did;
+            out.overruled = ok->overruled;
             if (!ok->did) return true;
             if (ok->node) out.node = hex(*ok->node);
             rebuild_pages_locked(*c);
@@ -2833,27 +2833,9 @@ private:
 
     // -- presence --
 
-    static constexpr const char* kPalette[] = {"#e0564f", "#4ec97b", "#d8a03d", "#6a9fe8", "#c586c0", "#3fbfb0"};
-    std::string own_color() const { return kPalette[std::hash<std::string>{}(sid_) % std::size(kPalette)]; }
-
-    // Each their own color as far as they go; who has one here keeps it.
-    void tell_apart(std::vector<ui::Peer>& peers) const {
-        std::set<std::string> taken{own_color()};
-        std::vector<ui::Peer*> rest;
-        for (auto& p : peers) {
-            auto was = std::find_if(view_.presence.begin(), view_.presence.end(), [&](const ui::Peer& w) { return w.sid == p.sid; });
-            if (was != view_.presence.end() && taken.insert(was->color).second) p.color = was->color;
-            else rest.push_back(&p);
-        }
-        for (auto* p : rest) {
-            if (taken.insert(p->color).second) continue;
-            auto free = std::find_if(std::begin(kPalette), std::end(kPalette), [&](const char* c) { return !taken.count(c); });
-            if (free != std::end(kPalette)) taken.insert(p->color = *free);
-        }
-    }
-
     std::string presence_state() const {
-        const auto color = own_color();
+        static constexpr const char* kPalette[] = {"#e0564f", "#4ec97b", "#d8a03d", "#6a9fe8", "#c586c0", "#3fbfb0"};
+        const auto color = kPalette[std::hash<std::string>{}(sid_) % std::size(kPalette)];
         std::string s = "{\"sid\":";
         json_escape_into(s, sid_);
         s += ",\"name\":";
@@ -2953,7 +2935,6 @@ private:
             }
             peers.push_back(std::move(p));
         }
-        tell_apart(peers);
         set(view_.presence, patch_.presence, std::move(peers));
     }
 

@@ -250,7 +250,7 @@ Item {
                     radius: 13
                     Parts.Wave { view: landingPage.view; x: 7
                                  anchors.verticalCenter: parent.verticalCenter
-                                 tint: landingPage.view.peerTint(spaceChip.modelData) }
+                                 tint: landingPage.view.whole.tint(spaceChip.modelData) }
                     color: chipArea.containsMouse ? view.th.accentSoft : view.th.card
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Label {
