@@ -965,9 +965,13 @@ FocusScope {
             var to = a !== b && !line ? b : within(line ? lineEdge(p, true) : wordBeside(p, cmd === "killWord" ? 1 : -1)), from = a !== b && !line ? a : p
             if (to < 0 || to === from) {
                 if (!line) return true
-                // The end of a line is killed too, and comes back with it.
-                if (textBelow() !== "" && !Markup.cellAt(t, p, p)) { view.kill("\n\n", false); view.emacsLast = "kill"; view.yanked = { obj: object, pos: p, len: 0 } }
+                // The end of a line is killed too, and comes back with it: of an item, with the sign of the next.
+                var next = t[p] === "\n" ? Markup.lineMark(t, p + 1) : null
+                var ends = Markup.cellAt(t, p, p) ? "" : t[p] === "\n" ? t.substring(p, next ? next.to : p + 1) : textBelow() !== "" ? "\n\n" : ""
+                if (ends !== "") view.kill(ends, false, true)
                 eraseInPlace(1, false)
+                var on = view.caretBlock()
+                if (ends !== "" && on) { view.emacsLast = "kill"; view.yanked = { obj: on.object, pos: on.caretPos(), len: 0 } }
                 return true
             }
             if (view.yanked && (view.yanked.obj !== object || view.yanked.pos !== p)) view.emacsLast = ""
