@@ -117,8 +117,9 @@ Column {
         }
     }
 
-    // By a key: to the block it was in, or to the page.
+    // By a key: to the block it was in, or to the page, which stays where it is: that block may be far away.
     function back() {
+        view.stayPut()
         if (aside) writer.forceActiveFocus()
         else if (from && from.object && view.leafOf(from.object) === from && !from.hidden) view.focusBlockAt(from.object, from.caretPos())
         else view.leaveWriting()
