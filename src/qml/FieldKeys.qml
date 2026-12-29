@@ -23,7 +23,8 @@ QtObject {
         if (view.whole.command(cmd)) return true
         if (cmd === "" && mark >= 0 && (event.modifiers & ~Qt.KeypadModifier) === 0)
             cmd = event.key === Qt.Key_Left ? "left" : event.key === Qt.Key_Right ? "right" : ""
-        var a = f.selectionStart, b = f.selectionEnd
+        // Only what wraps has another line.
+        var a = f.selectionStart, b = f.selectionEnd, wraps = f.lineCount !== undefined
 
         function go(to) {
             if (mark < 0) f.cursorPosition = to
@@ -61,11 +62,12 @@ QtObject {
         case "bracketRight": go(Emacs.bracket(t, p, 1)); break
         case "bracketLeft": go(Emacs.bracket(t, p, -1)); break
         case "indentStart": go(Emacs.indentStart(t, p)); break
-        case "lineStart": case "docStart": go(0); break
-        case "lineEnd": case "docEnd": go(t.length); break
+        case "lineStart": go(wraps ? Emacs.seenStart(f, t, p) : 0); break
+        case "lineEnd": go(wraps ? Emacs.seenEnd(f, t, p) : t.length); break
+        case "docStart": go(0); break
+        case "docEnd": go(t.length); break
         case "down": case "up":
-            // Only what wraps has another line.
-            if (f.lineCount === undefined) return false
+            if (!wraps) return false
             var r = f.positionToRectangle(p)
             if (prev !== "vertical") column = r.x
             q = f.positionAt(column, cmd === "down" ? r.y + r.height * 1.5 : r.y - r.height * 0.5)
@@ -86,7 +88,7 @@ QtObject {
         case "killRegion": kill(a, b); break
         case "killWord": kill(p, Emacs.wordRight(t, p)); break
         case "killWordBack": kill(Emacs.wordLeft(t, p), p, true); break
-        case "killLine": kill(p, t.length); break
+        case "killLine": kill(p, wraps ? Emacs.killLineEnd(f, t, p) : t.length); break
         case "delete": if (a !== b) edit({ pos: a, removed: b - a, inserted: "" }); else edit({ pos: p, removed: Emacs.right(t, p) - p, inserted: "" }); break
         case "yank":
             var s = view.fromClipboard()

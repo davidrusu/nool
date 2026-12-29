@@ -1229,8 +1229,8 @@ FocusScope {
                 moveTo(q)
             }
             break
-        case "lineStart": moveTo(Emacs.lineStart(t, p)); break
-        case "lineEnd": moveTo(Emacs.lineEnd(t, p)); break
+        case "lineStart": moveTo(Emacs.seenStart(ed, t, p)); break
+        case "lineEnd": moveTo(Emacs.seenEnd(ed, t, p)); break
         case "indentStart": moveTo(Emacs.indentStart(t, p)); break
         case "wordRight":
             q = Emacs.wordRight(t, p)
@@ -1276,7 +1276,7 @@ FocusScope {
         case "killWord": killed(p, Emacs.wordRight(t, p)); break
         case "killWordBack": killed(Emacs.wordLeft(t, p), p, true); break
         case "killLine":
-            if (p < t.length) { killed(p, Emacs.killLineEnd(t, p)); break }
+            if (p < t.length) { killed(p, Emacs.killLineEnd(ed, t, p)); break }
             // The end of a block: the next one comes up, as a line would.
             q = textBelow()
             if (q === "") break

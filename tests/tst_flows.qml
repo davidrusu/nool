@@ -344,6 +344,18 @@ Item {
             var e = top.editor("2"); e.forceActiveFocus(); e.cursorPosition = text.length
             return e
         }
+        // Of a line as it is seen, not of all that is wrapped.
+        function test_emacs_goes_to_the_end_of_a_wrapped_line() {
+            var t = new Array(60).join("word ") + "end"
+            startAt([t], "1", 7)
+            var e = top.editor("1"), y = e.positionToRectangle(7).y
+            ctl(Qt.Key_E); var end = e.cursorPosition
+            verify(end > 20 && end < t.length && e.positionToRectangle(end).y === y, end)
+            ctl(Qt.Key_E); compare(e.cursorPosition, end)
+            e.cursorPosition = end + 8; ctl(Qt.Key_A)
+            verify(e.cursorPosition > end && e.cursorPosition < end + 8 && e.positionToRectangle(e.cursorPosition).y > y)
+            ctl(Qt.Key_E); verify(e.cursorPosition > end + 20)
+        }
         function test_emacs_moves_through_the_page() {
             startAt(["one two", "three", "four"], "1", 0)
             ctl(Qt.Key_F); where(1, 1, "C-f")

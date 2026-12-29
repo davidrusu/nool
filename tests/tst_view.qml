@@ -1300,7 +1300,9 @@ Item {
             compare(Emacs.wordRight("née x", 0), 3)
             var em = t.indexOf("😀"); compare(Emacs.right(t, em), em + 2); compare(Emacs.left(t, em + 2), em)
             compare(Emacs.lineStart(t, 14), 11); compare(Emacs.lineEnd(t, 0), 10); compare(Emacs.indentStart(t, 15), 13)
-            compare(Emacs.killLineEnd(t, 0), 10); compare(Emacs.killLineEnd(t, 10), 11)
+            var f = { width: 1000, positionToRectangle: function(p) { return { x: 0, y: t.substring(0, p).split("\n").length * 20, height: 20 } },
+                      positionAt: function(x, y) { return x > 0 ? Emacs.lineEnd(t, 0) : 0 } }
+            compare(Emacs.killLineEnd(f, t, 0), 10); compare(Emacs.killLineEnd(f, t, 10), 11)
             compare(Emacs.bracket("f(a[1], b) c", 1, 1), 10); compare(Emacs.bracket("f(a[1], b) c", 10, -1), 1)
             compare(Emacs.bracket("(a", 0, 1), 0); compare(Emacs.bracket("a)", 1, 1), 1)
             compare(Emacs.blankLine("a\nb\n\nc", 0, 1), 4); compare(Emacs.blankLine("a\n\nb\nc", 6, -1), 2)

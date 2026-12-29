@@ -77,6 +77,15 @@ function left(t, p) { return p <= 0 ? 0 : p - (p > 1 && low(t, p - 1) ? 2 : 1) }
 
 function lineStart(t, p) { return p <= 0 ? 0 : t.lastIndexOf("\n", p - 1) + 1 }
 function lineEnd(t, p) { var i = t.indexOf("\n", p); return i < 0 ? t.length : i }
+// The same of the line as it is seen, wrapped, in the text field `f`.
+function seenStart(f, t, p) { return Math.max(lineStart(t, p), across(f, p, 0)) }
+function seenEnd(f, t, p) {
+    var q = across(f, p, f.width + 1e4)
+    // Where a line is wrapped the next one begins: its last place is before the space.
+    if (q > p && f.positionToRectangle(q).y > f.positionToRectangle(p).y + 1) q--
+    return Math.max(p, Math.min(lineEnd(t, p), q))
+}
+function across(f, p, x) { var r = f.positionToRectangle(p); return f.positionAt(x, r.y + r.height / 2) }
 function indentAt(t, p) { return /^[ \t]*/.exec(t.substring(lineStart(t, p), lineEnd(t, p)))[0] }
 function indentStart(t, p) { return lineStart(t, p) + indentAt(t, p).length }
 // The next (or last) blank line, or the end.
@@ -95,7 +104,7 @@ function blankLine(t, p, dir) {
     }
 }
 // What C-k takes: to the end of the line, or the line break when there.
-function killLineEnd(t, p) { var e = lineEnd(t, p); return e === p && e < t.length ? e + 1 : e }
+function killLineEnd(f, t, p) { var e = seenEnd(f, t, p); return e === p && e < t.length ? e + 1 : e }
 
 // Over the next bracketed group (or word) and back.
 var PAIR = { "(": ")", "[": "]", "{": "}" }
