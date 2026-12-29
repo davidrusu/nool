@@ -234,6 +234,12 @@ TestCase {
         var out = Markup.outOfCells(t, at("shop"))
         compare(out.text, "at the shop, so"); compare(did(t, out), t.replace(" at the shop, so", " ")); compare(out.near, at("] at"))
         compare(Markup.outOfCells(t, at("d]")), null)
+        // A comma that was typed is not the table's.
+        ;[["[A] by eye, twice, [B]", "by eye, twice"], ["[A]by eye,, [B]", "by eye,"], ["[A], x [B]", "x"], ["[A], x, [B]", "x,"], ["[A], [B] x,", "x"], ["[A], [B]x", "x"]].forEach(function(c) {
+            var s = "#table(\n  columns: (auto, auto),\n  " + c[0] + "\n)", o = Markup.outOfCells(s, s.indexOf(c[1]) + 1)
+            compare(o.text, c[1])
+            verify(Markup.tableAt(did(s, o), 3)); verify(!/,\s*,/.test(did(s, o)), did(s, o))
+        })
         compare(Markup.tableAt("#table([a])", 0), null)
         // Taken out over cells, those stay.
         t = "#table(\n  columns: 2,\n  [*One*], [b],\n  [cc], [d],\n)"
@@ -419,6 +425,11 @@ TestCase {
         compare(Markup.turned("0", -1), "-1")
         // By a hundredth of it, rounded up.
         compare([Markup.turned("100", 1), Markup.turned("101", 1), Markup.turned("700", 1), Markup.turned("10000", -2), Markup.turned("2.50", 1)], ["101", "103", "707", "9800", "2.53"])
+    }
+    function test_a_cell_of_an_uneven_table() {
+        var t = "#table(\n  columns: 2,\n  [a], [b],\n  [c], [d], [e],\n)"
+        verify(Markup.inTable(t, t.indexOf("[e]") + 2))
+        verify(!Markup.inTable(t, t.indexOf("[e]") + 3))
     }
     function test_pictures() {
         var one = '#image("a.png")', wide = Markup.setWidth(one, "60%")

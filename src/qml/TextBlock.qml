@@ -577,7 +577,10 @@ FocusScope {
         if (on && stood && (kept || on.row === stood.row)) on.last = stood.last
         stood = on
     }
-    function mendTable(within, old) {
+    property var torn: null       // how it was before that: { old, within }, the caret in a cell of it
+    function mendTable() {
+        var old = torn.old, within = torn.within
+        torn = null
         var t = plainText(), p = blockEditor.cursorPosition, out = within && blockEditor.activeFocus ? Markup.outOfCells(t, p) : null
         if (out) {
             view.strayed = null
@@ -961,6 +964,11 @@ FocusScope {
     }
     function keyInPlace(event) {
         if (Emacs.isModifier(event.key) || view.emacsPrefix) return false
+        if (torn) {
+            mendTable()
+            var on = view.caretBlock()
+            if (on && on !== leafRoot) return on.press(event)
+        }
         var ed = blockEditor, t = plainText(), a = ed.selectionStart, b = ed.selectionEnd, p = ed.cursorPosition
         var cmd = view.emacsKeys ? Emacs.command(event.key, event.modifiers, false) : "", m = view.picked.motion(event)
         if (m) {
@@ -1056,8 +1064,9 @@ FocusScope {
         if (view.pageReadOnly) { view.sayReadOnly(); return true }
         view.emacsLast = ""
         // Between the cells of a table nothing is written: after an undo the caret may be there.
-        if (a === b && !opened && Markup.tableAt(t, p) && Markup.cellAt(t, p, p) && Markup.cellAt(t, p, p).code && typstFace.settle(p, -1) !== p) {
-            p = a = b = typstFace.settle(p, -1)
+        var out = a === b && !opened && Markup.tableAt(t, p) && Markup.cellAt(t, p, p) && Markup.cellAt(t, p, p).code ? Markup.outOfCells(t, p) : null
+        if (out) {
+            p = a = b = out.near
             moveTo(p)
         }
         if (a === b && Markup.inBold(t, p) !== p) p = a = b = ed.cursorPosition = Markup.inBold(t, p)
@@ -1707,7 +1716,12 @@ FocusScope {
             view.strayed.twin = twin
             view.strayedTo()
         }
-        if (typeset && !view.pageReadOnly) { if (stood) standIn(true); Qt.callLater(mendTable, alone && Markup.inTable(old, was), old) }
+        if (typeset && !view.pageReadOnly) {
+            if (stood) standIn(true)
+            // (More may come before it is seen to.)
+            torn = { old: torn ? torn.old : old, within: torn && torn.within || alone && Markup.inTable(old, was) }
+            Qt.callLater(mendTable)
+        }
     }
 
     // drop-edge indicator lines (driven by view.hoverDrop)

@@ -416,8 +416,9 @@ function reshape(t, p, what, out) {
     var to = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : what === "before" ? col : col + 1)]
     return { steps: steps, caret: to ? to.from : g.from }
 }
-// Whether `p` is in a cell of a table.
-function inTable(t, p) { var g = tableAt(t, p); return !!g && g.cells.some(function(c) { return c.from <= p && p <= c.to }) }
+// Whether `p` is in a cell of a table, also one whose rows are not all of a length just then: what
+// someone else does to a table comes a cell at a time.
+function inTable(t, p) { var g = tableAt(t, p, true); return !!g && g.cells.some(function(c) { return c.from <= p && p <= c.to }) }
 // `p` is in a table, and in none of its cells: { pos, removed, inserted }, what stands around it that no
 // table has there, `text`, what it says, and `near`, the end of the cell before. Or null.
 function outOfCells(t, p) {
@@ -425,10 +426,12 @@ function outOfCells(t, p) {
     if (!g || g.cells.some(function(c) { return c.from <= p && p <= c.to })) return null
     var n = g.cells.findIndex(function(c) { return c.from > p }), next = n < 0 ? g.from + g.raw.length : g.cells[n].from - 1
     var last = g.cells[(n < 0 ? g.cells.length : n) - 1], a = last ? last.to + 1 : g.columns.to, gap = t.substring(a, next)
-    var m = /^([\s,]*)([^\s,)](?:[\s\S]*[^\s,)])?)[\s,)]*$/.exec(gap)
-    if (m && /table\.|\w+:/.test(m[2])) return null
-    var from = m ? a + m[1].length : p
-    return { pos: from, removed: m ? m[2].length : 0, inserted: "", text: m ? m[2] : "", near: last ? last.to : g.cells[0].from }
+    // One comma there is the table's: the first, or else the last.
+    var lead = /^\s*,?\s*/.exec(gap)[0], says = gap.substring(lead.length).replace(n < 0 ? /\s*\)$/ : /\s*$/, "")
+    if (lead.indexOf(",") < 0) says = says.replace(/,$/, "")
+    if (/table\.|\w+:/.test(says)) return null
+    var from = says !== "" ? a + lead.length : p
+    return { pos: from, removed: says.length, inserted: "", text: says, near: last ? last.to : g.cells[0].from }
 }
 // A row of a table has as many cells as the others, each on a line of its own: what makes it so, with
 // the caret still where it is in the text. Or null.
