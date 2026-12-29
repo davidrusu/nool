@@ -96,13 +96,19 @@ function read(t, p) {
                 if (t[to] === "[" && m) { put("[", to + 1 - i); levels.push({ b: b, i: it }); b = it = false }
                 else put("code", to - i + (t[to] === ";" ? 1 : 0))
             }
-        } else if (c === "[") { put("[", 1); levels.push({ b: b, i: it, lone: out[out.length - 1] }); b = it = false }
+        } else if (c === "[") {
+            // A bracket of the text, `plain`: only that every one has its other.
+            put("[", 1)
+            out[out.length - 1].plain = true
+            levels.push({ b: b, i: it, plain: out[out.length - 1] })
+        }
         else if (c === "]" && levels.length > 0) {
             var l = levels.pop()
             b = l.b
             it = l.i
             if (l.style) { i++; if (t[i] === ";") i++; continue }
-            if (n === "[" ) { put("][", 2); levels.push(l); b = it = false }
+            if (l.plain) { put("]", 1); out[out.length - 1].plain = true }
+            else if (n === "[") { put("][", 2); levels.push(l); b = it = false }
             else put("]", n === ";" ? 2 : 1)
         } else if ((c === "*" || c === "_") && !(isWord(t[i - 1]) && isWord(n))) {
             // One that nothing in the paragraph ends is but a letter.
@@ -114,7 +120,7 @@ function read(t, p) {
     }
     if (p !== undefined && !here.done) { i = Math.max(i, p); here() }
     // One that does not end is but a letter.
-    levels.forEach(function(l) { if (l.lone) l.lone.kind = "c" })
+    levels.forEach(function(l) { if (l.plain) l.plain.kind = "c" })
     return out
 }
 
@@ -140,7 +146,8 @@ function said(t, prose, says) {
             if (r[0] === "\\" && /\s/.test(r[1] || " ")) put("\n", k.from)
             else if (r[0] === "\\") put(r[1], k.from + 1)
             else all(r, k.from)
-        } else if (k.kind === "end" || k.kind === "][") put("\n", k.from)
+        } else if (k.plain) put(r, k.from)
+        else if (k.kind === "end" || k.kind === "][") put("\n", k.from)
         else if (k.kind !== "code" || /^(\/\/|<)/.test(r)) return
         else if (/^http/.test(r)) all(r, k.from)
         else if (r[0] === "$" || r[0] === "`") {
@@ -241,7 +248,7 @@ function write(tokens) {
                 i = end
             } else if (k.kind === "[" || k.kind === "][") {
                 end = shut(i, to)
-                out += k.raw + some(i + 1, end, false, false, "[")
+                out += k.raw + some(i + 1, end, k.plain && bold, k.plain && slant, "[")
                 i = end
             } else {
                 out += k.kind !== "c" ? k.raw : k.raw === "*" ? STAR : k.raw === "_" ? BAR : k.raw
@@ -257,7 +264,7 @@ function write(tokens) {
         // An underscore would be part of its name.
         if (k.kind === "code" && k.i && /^#.*\w$/.test(k.raw) && !(tokens[n + 1] && tokens[n + 1].i)) k.raw += ";"
         if (k.kind === "line" && next !== "" && next[0] !== "\n") k.raw += "\n"
-        else if ((k.kind === "code" && k.raw[0] === "#" || k.kind === "]") && !/;$/.test(k.raw) && /^([\w(\[{\u00C0-\u024F]|\.[A-Za-z])/.test(next)
+        else if ((k.kind === "code" && k.raw[0] === "#" || k.kind === "]" && !k.plain) && !/;$/.test(k.raw) && /^([\w(\[{\u00C0-\u024F]|\.[A-Za-z])/.test(next)
                  && !(k.kind === "]" && /^[\w\u00C0]/.test(next))) k.raw += ";"
     })
     var text = some(0, tokens.length, false, false, "")
@@ -513,18 +520,20 @@ function rowAt(t, p) {
     return { row: row, last: (row + 1) * g.wide === g.cells.length }
 }
 function without(tokens, a, b) {
-    var open = [], keep = tokens.map(function(k) { return k.kind === "at" || k.to <= a || k.from >= b })
+    var open = [], alone = [], keep = tokens.map(function(k) { return k.kind === "at" || k.to <= a || k.from >= b })
     tokens.forEach(function(k, n) {
         if (k.kind === "[") open.push([n])
         else if (k.kind === "][" && open.length > 0) open[open.length - 1].push(n)
         else if (k.kind === "]" && open.length > 0) {
             var all = open.pop().concat([n])
+            // Of two brackets of the text the one that is left is a letter.
+            if (k.plain && keep[all[0]] !== keep[n]) { alone = alone.concat(all); return }
             if (all.some(function(m) { return keep[m] })) all.forEach(function(m) { keep[m] = true })
         }
     })
     open.forEach(function(all) { all.forEach(function(m) { keep[m] = true }) })
     return tokens.map(function(k, n) {
-        if (keep[n]) return k
+        if (keep[n]) return alone.indexOf(n) < 0 ? k : Object.assign({}, k, { kind: "c", raw: "\\" + k.raw })
         // Letters of raw text, out of the middle of it.
         var m = k.kind === "code" ? /^`+/.exec(k.raw) : null, w = m ? m[0].length : 0
         if (m && k.raw.length > 2 * w) {

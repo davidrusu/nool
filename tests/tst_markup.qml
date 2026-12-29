@@ -58,6 +58,12 @@ TestCase {
         return [
             { tag: "a letter in bold", t: "a *b«c»* d", put: "", to: "a *b* d" },
             { tag: "all that is bold", t: "a *«bc»* d", put: "", to: "a  d" },
+            { tag: "one bracket of two", t: "See [12«]»", put: "", to: "See \\[12" },
+            { tag: "the first of them", t: "See «[»12] ok", put: "", to: "See 12\\] ok" },
+            { tag: "both", t: "a«[12]» b", put: "", to: "a b" },
+            { tag: "beside brackets", t: "f[1](x)[2] «b»c", put: "", to: "f[1](x)[2] c" },
+            { tag: "in brackets in bold", t: "*a [b«c»] d*", put: "", to: "*a [b] d*" },
+            { tag: "not one of a content", t: "#link(\"u\")[ab«]»", put: "", to: "#link(\"u\")[ab]" },
             { tag: "from bold into plain", t: "a *b«c* d»e", put: "", to: "a #strong[b]e" },
             { tag: "a formula whole", t: "x «$y^2$» z", put: "", to: "x  z" },
             { tag: "written over", t: "x «y» z", put: "ab", to: "x ab z" },
