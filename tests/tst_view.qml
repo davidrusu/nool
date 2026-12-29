@@ -862,6 +862,17 @@ Item {
             compare(l.plainText(), "one two")
             backend.pageKind = ""
         }
+        // After the first word of an item is gone it begins with a space, which is not drawn.
+        function test_the_caret_stays_in_an_item_that_begins_with_a_space() {
+            backend.pageKind = "typst"
+            reset([top.leaf("d1", "- red\n-  pear")])
+            var l = v().leafOf(top.oid("d1")), face = top.findBy(l, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            tryVerify(function() { return l.face && face.lines.length === 2 })
+            face.picture = Object.assign({}, face.picture, { lines: face.picture.lines.map(function(n, i) { return Object.assign({}, n, { stops: n.stops.filter(function(s) { return i === 0 || s.at >= 9 }) }) }) })
+            compare(face.spot(8).y, face.lines[1].y)
+            compare(face.spot(5).y, face.lines[0].y)
+            backend.pageKind = ""
+        }
         // Whole items are cut with their signs, and what comes after them keeps its own; put before another they are above it.
         function test_items_are_cut_as_lines_data() {
             return [

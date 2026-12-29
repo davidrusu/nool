@@ -104,6 +104,9 @@ Item {
             var g = grids[e].g, i = g.cells.findIndex(function(c) { return c.from === pos && c.to === pos })
             if (i >= 0) { var row = g.ys[Math.floor(i / g.wide)]; return { x: g.xs[i % g.wide].from, y: row.from, h: row.h, line: -1 } }
         }
+        // Nor is a space that an item begins with: the caret is where the words begin.
+        var lead = Markup.lineMark(text, pos), first = lead && pos > lead.from ? pos + /^ */.exec(text.substring(pos))[0].length : pos
+        if (first > pos && text.substring(lead.from + lead.mark.length, pos).replace(lead.box, "").trim() === "" && lines.some(function(l) { return l.stops.some(function(s) { return s.at === first }) })) pos = first
         var best = null, less = -1, near = 1e9
         for (var i = 0; i < lines.length; i++) {
             var s = lines[i].stops
