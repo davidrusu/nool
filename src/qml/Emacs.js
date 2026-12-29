@@ -49,7 +49,7 @@ function command(key, modifiers, prefixed) {
     if (modifiers & Qt.ControlModifier) return ""  // Cmd: Nool's own
     if (prefixed)
         return key === Qt.Key_X && ctrl ? "exchange" : key === Qt.Key_H && !alt ? "markBlock"
-             : key === Qt.Key_U && !alt ? "undo" : !alt && SIDES[key] || "cancel"
+             : key === Qt.Key_U && !alt ? "undo" : !alt && (key === Qt.Key_B && !ctrl || key === Qt.Key_F && ctrl) ? "find" : !alt && SIDES[key] || "cancel"
     if ((modifiers & Qt.ShiftModifier) && SHIFTED[key] !== undefined) key = SHIFTED[key]
     if (alt && SIGNS[key] !== undefined) key = SIGNS[key]
     if (ctrl && alt) return key === Qt.Key_F ? "bracketRight" : key === Qt.Key_B ? "bracketLeft" : ""
@@ -139,11 +139,21 @@ function unit(t, lang) {
     if (least > 4) least = TWO[lang] ? 2 : 4
     return "        ".substring(0, least)
 }
-// Return in code: the new line starts where this one does, a level deeper after an opener, and
+// Where the bracket that `p` is behind was opened, or -1.
+function opener(t, p) {
+    for (var i = p - 1, deep = 0; i >= 0; i--) {
+        if (BACK[t[i]]) deep++
+        else if (PAIR[t[i]] !== undefined && --deep === 0) return i
+    }
+    return -1
+}
+// Return in code: the new line starts where this one does, or the one that what it ends began on, a level deeper after an opener, and
 // a closer straight after the caret goes to a line of its own.
 function newline(t, a, b, lang) {
     var ls = lineStart(t, a), before = t.substring(ls, a)
     var ind = /^[ \t]*/.exec(before)[0], last = before.replace(/\s+$/, "").slice(-1)
+    var from = BACK[last] ? opener(t, ls + before.replace(/\s+$/, "").length) : -1
+    if (from >= 0) ind = /^[ \t]*/.exec(t.substring(lineStart(t, from)))[0]
     var deeper = PAIR[last] !== undefined || (last === ":" && (lang === "python" || lang === "nim" || lang === "yaml"))
     var put = "\n" + ind + (deeper ? unit(t, lang) : ""), caret = a + put.length
     if (PAIR[last] !== undefined && t[b] === PAIR[last]) put += "\n" + ind

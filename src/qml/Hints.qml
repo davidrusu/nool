@@ -54,6 +54,8 @@ Item {
             if (!wanted && all.length > 0 && all[0].put === word) all = []
             // With nothing typed yet the parameters are over the line, all of them.
             if (!wanted && word === "" && all.every(function(o) { return o.kind === "param" })) all = []
+            // It may be the end of a sentence.
+            if (!wanted && word === "" && /#[\w.-]+\.$/.test(t.substring(0, p))) all = []
             hints.target = leaf
             hints.from = r.from
             hints.of = p + ":" + t

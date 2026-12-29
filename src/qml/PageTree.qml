@@ -7,24 +7,48 @@ Rectangle {
     id: pageTree
     property var view
     readonly property alias count: pageList.count
+    // The rows, the page that says how the others are typeset last. A new lot leaves the list
+    // where it was scrolled to.
+    property var rows: []
+    readonly property var given: view.session.pagesView
+    onGivenChanged: {
+        var y = pageList.contentY, all = given && given.filter ? Array.from(given) : given
+        var late = Array.isArray(all) ? all.findIndex(function(r, i) { return r.kind === "formatting" && r.depth === 0 && !(all[i + 1] && all[i + 1].depth) }) : -1
+        if (late >= 0) all.push(all.splice(late, 1)[0])
+        rows = all
+        pageList.forceLayout()
+        pageList.contentY = Math.max(0, Math.min(y, pageList.contentHeight - pageList.height))
+    }
+    // The open page in sight, once its row is there.
+    function toOpen() {
+        for (var i = 0; rows && i < rows.length; i++)
+            if (rows[i].obj === view.currentPage && !away(rows[i].obj)) pageList.positionViewAtIndex(i, ListView.Contain)
+    }
+    onVisibleChanged: if (visible) Qt.callLater(toOpen)
     // The boards folded up here, by object; and each page's parent, for what is in them.
     property var folded: ({})
     property var parents: ({})
+    property var kinds: ({})
+    property var order: []
     Instantiator {
         id: every
-        model: view.session.pagesView
+        model: pageTree.rows
         delegate: QtObject { required property var modelData }
         onObjectAdded: Qt.callLater(pageTree.learn)
         onObjectRemoved: Qt.callLater(pageTree.learn)
     }
     function learn() {
-        var of = {}, trail = []
+        var of = {}, trail = [], what = {}, all = []
         for (var i = 0; i < every.count; i++) {
             var m = every.objectAt(i).modelData
             trail = trail.slice(0, m.depth)
             of[m.obj] = trail[m.depth - 1] || ""
             trail.push(m.obj)
+            what[m.obj] = m.kind
+            all.push(m.obj)
         }
+        kinds = what
+        order = all
         parents = of
     }
     readonly property var holders: {
@@ -42,20 +66,55 @@ Rectangle {
         folded = f
     }
 
+    property string renaming: ""  // the page whose name is a field now
     // Makes a page, or one on `parent`, and opens it to be written.
     property string made: ""
     function make(parent, plain) {
         view.trail.leave()
         view.titleField.commit()
-        view.hub.call("canvas_create_doc", plain ? { parent: parent } : { parent: parent, typst: true }, function(r) {
+        create(plain ? { parent: parent } : { parent: parent, typst: true })
+    }
+    function create(what) {
+        view.hub.call("canvas_create_doc", what, function(r) {
             if (!r || !r.node) return
-            pageTree.made = r.node
+            view.listChanged()
+            pageTree.made = what.like ? "" : r.node
             view.readPage(r.node)
         })
     }
+    function isBoard(obj) { return holders[obj] === true || kinds[obj] === "board" }
+    // Said when a page becomes a board by what is put on it.
+    function nowBoard(obj) {
+        fold(obj, false)
+        if (!isBoard(obj)) view.toast.show("“" + view.titleOf(obj) + "” is a board now: its own text is the first page on it", view.th.accent)
+    }
+    // A board opens as one, a page to be read; or on the other side.
+    function show(obj, beside) {
+        var board = { obj: obj, parents: true }
+        if (beside) view.whole.onOther(isBoard(obj) ? { found: board } : { page: obj })
+        else if (isBoard(obj)) view.showFound(board)
+        else view.hub.openPage(obj)
+    }
+
+    // Where a page dropped at `at` in `row` goes: { target, zone } for the hub, and { obj, depth },
+    // the row and how far in the line for it is drawn. Under an open board's name is the first
+    // place on it. Under the last page on a board, further left is after that board.
+    function dropAt(row, at) {
+        var obj = row.pageObj, to = { kind: "page", obj: obj, target: obj, depth: row.pageDepth }
+        if (obj === view.pageDragObj) return null
+        to.zone = at.y < row.height * 0.3 ? "above" : at.y > row.height * 0.7 ? "below" : "into"
+        if (to.zone !== "below") return to
+        var kids = childrenOf(obj)
+        if (kids.length > 0 && !folded[obj]) return Object.assign(to, { target: kids[0], zone: "above", line: "below", depth: to.depth + 1 })
+        while (to.depth > 0 && at.x < 20 + to.depth * 16 && childrenOf(parents[to.target]).pop() === to.target)
+            to = Object.assign(to, { target: parents[to.target], depth: to.depth - 1 })
+        return to
+    }
+    function childrenOf(obj) { return order.filter(function(o) { return parents[o] === obj }) }
     Connections {
         target: pageTree.view
         function onCurrentPageChanged() {
+            Qt.callLater(pageTree.toOpen)
             if (pageTree.made === "" || pageTree.view.currentPage !== pageTree.made) return
             pageTree.made = ""
             Qt.callLater(pageTree.view.enterPage)
@@ -114,7 +173,7 @@ Rectangle {
             id: pageList
             Layout.fillWidth: true
             Layout.fillHeight: true
-            model: view.session.pagesView
+            model: pageTree.rows
             clip: true
             property Item selectedRow: null
             // The thread follows you: an accent pill slides to the open page.
@@ -145,7 +204,8 @@ Rectangle {
                 readonly property bool isCurrent: pageObj === view.currentPage
                 onIsCurrentChanged: if (isCurrent) pageList.selectedRow = pageRow
                 width: ListView.view ? ListView.view.width : 0
-                readonly property bool board: pageTree.holders[pageObj] === true || modelData.kind === "board"
+                readonly property bool board: pageTree.isBoard(pageObj)
+                readonly property bool formatting: modelData.kind === "formatting"
                 visible: !pageTree.away(pageObj)
                 height: visible ? 30 : 0
                 color: "transparent"
@@ -191,13 +251,36 @@ Rectangle {
                         ToolTip.delay: 600
                         ToolTip.text: pageTree.folded[pageRow.pageObj] ? "show what is on it" : "fold it up"
                     }
+                    Loader {
+                        active: pageTree.renaming === pageRow.pageObj
+                        visible: active
+                        Layout.fillWidth: true
+                        sourceComponent: Parts.NoolField {
+                            view: pageTree.view
+                            implicitHeight: 24; leftPadding: 6; rightPadding: 6
+                            font.pixelSize: 13
+                            text: pageRow.modelData.title
+                            Component.onCompleted: { forceActiveFocus(); selectAll() }
+                            function done(save) {
+                                if (pageTree.renaming !== pageRow.pageObj) return
+                                pageTree.renaming = ""
+                                var t = text.trim()
+                                if (save && t !== pageRow.modelData.title) view.hub.call("canvas_rename", { node: pageRow.pageObj, title: t }, view.listChanged)
+                                view.takeKeys()
+                            }
+                            onAccepted: done(true)
+                            onActiveFocusChanged: if (!activeFocus) done(true)
+                            Keys.onEscapePressed: done(false)
+                        }
+                    }
                     Label {
                         textFormat: Text.PlainText
+                        visible: pageTree.renaming !== pageRow.pageObj
                         Layout.fillWidth: true
                         text: pageRow.modelData.title || "untitled"
                         elide: Text.ElideRight
                         color: pageRow.isCurrent ? view.th.text
-                             : pageRow.modelData.title ? view.th.textMid : view.th.dimmer
+                             : pageRow.modelData.title && !pageRow.formatting ? view.th.textMid : view.th.dimmer
                         font.family: view.proseFont
                         font.pixelSize: 13
                         font.weight: pageRow.isCurrent ? Font.Medium : Font.Normal
@@ -218,10 +301,21 @@ Rectangle {
                                 view: pageTree.view
                                 text: "add sub-page"
                                 onTriggered: {
-                                    if (!pageRow.board) view.toast.show("“" + pageRow.pageTitle + "” is a board now: its own text is the first page on it", view.th.accent)
-                                    pageTree.fold(pageRow.pageObj, false)
+                                    pageTree.nowBoard(pageRow.pageObj)
                                     pageTree.make(pageRow.pageObj, false)
                                 }
+                            }
+                            Parts.NoolMenuItem {
+                                view: pageTree.view
+                                text: "rename…"
+                                onTriggered: pageTree.renaming = pageRow.pageObj
+                            }
+                            Parts.NoolMenuItem {
+                                view: pageTree.view
+                                text: "duplicate"
+                                visible: !pageRow.board && !pageRow.formatting
+                                height: visible ? implicitHeight : 0
+                                onTriggered: pageTree.create({ parent: pageTree.parents[pageRow.pageObj] || "", like: pageRow.pageObj })
                             }
                             Parts.NoolMenuItem {
                                 view: pageTree.view
@@ -229,9 +323,8 @@ Rectangle {
                                 tint: view.th.red
                                 onTriggered: {
                                     // Never named: no question, as it can be brought back.
-                                    if (pageRow.modelData.title || pageRow.board) { view.deleteConfirm.ask(pageRow.pageObj, pageRow.pageTitle); return }
-                                    view.hub.openPage(pageRow.pageObj)
-                                    view.hub.deletePage()
+                                    if (pageRow.modelData.title || pageRow.board) view.deleteConfirm.ask(pageRow.pageObj, pageRow.pageTitle)
+                                    else view.hub.deletePage(pageRow.pageObj)
                                 }
                             }
                         }
@@ -305,8 +398,7 @@ Rectangle {
                     }
                     onClicked: function(mouse) {
                         if (wasDrag || !view.session.ready) return
-                        if (mouse.modifiers & Qt.ShiftModifier) view.whole.onOther({ page: pageRow.pageObj })
-                        else view.hub.openPage(pageRow.pageObj)
+                        pageTree.show(pageRow.pageObj, mouse.modifiers & Qt.ShiftModifier)
                     }
                 }
 
@@ -316,14 +408,11 @@ Rectangle {
                     view.hoverDrop && view.hoverDrop.kind === "page"
                     && view.hoverDrop.obj === pageObj
                 Rectangle {
-                    visible: pageRow.dropHovered && view.hoverDrop.zone === "above"
-                    anchors.top: parent.top
-                    width: parent.width; height: 2; color: view.th.green
-                }
-                Rectangle {
-                    visible: pageRow.dropHovered && view.hoverDrop.zone === "below"
-                    anchors.bottom: parent.bottom
-                    width: parent.width; height: 2; color: view.th.green
+                    // As far in as what it stands between: on the board, or beside it.
+                    visible: pageRow.dropHovered && view.hoverDrop.zone !== "into"
+                    x: 20 + (visible ? view.hoverDrop.depth : 0) * 16
+                    y: visible && (view.hoverDrop.line || view.hoverDrop.zone) === "above" ? 0 : parent.height - height
+                    width: parent.width - x - 12; height: 2; radius: 1; color: view.th.green
                 }
                 Rectangle {
                     visible: pageRow.dropHovered && view.hoverDrop.zone === "into"

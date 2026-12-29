@@ -9,8 +9,14 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
 
-    readonly property var recentSpaces:
-        (view.session.backend && view.session.backend.recentSpaces) || []
+    // The one used last first.
+    readonly property var recentSpaces: {
+        var all = Array.from((view.session.backend && view.session.backend.recentSpaces) || []), kept = view.whole.kept
+        function at(s) { return kept[s] ? kept[s].at : 0 }
+        return all.sort(function(a, b) { return at(b) - at(a) })
+    }
+    // The one that has the name written.
+    readonly property string known: link ? "" : recentSpaces.find(function(s) { return s === spaceField.text.trim() || s.split("~")[0] === landingPage.spaceText }) || ""
     // Online or offline the view.hub takes edits. While delivery is still
     // connecting, the slow-start line promises "you can start writing":
     // past that point joining opens too (the view.hub is offline-first).
@@ -33,7 +39,7 @@ Item {
         view.hub.joinSpace(space, by || {})
     }
     function go() {
-        join(spaceText, link ? link.by : {})
+        join(known || spaceText, link ? link.by : {})
     }
     // The logo pops out of its knot each time the landing appears.
     onVisibleChanged: if (visible) { landingWord.open(); start() } else spaceField.text = ""
@@ -95,6 +101,7 @@ Item {
                      : spaceField.text.length > 47 ? "a shorter name, please" : "letters, numbers, dots and dashes only")
                   : landingPage.link ? "a link to " + landingPage.spaceText
                       + (landingPage.link.by.channel ? ". its admins see that you ask, and let you in." : ".")
+                  : landingPage.known !== "" ? "you have a space of this name: this opens it."
                   : landingPage.spaceText !== "" ? "a new space. only people with its link can find it."
                   : "paste the link you were given, or name a space to start one."
             color: landingPage.spaceText !== "" && !landingPage.spaceValid
@@ -180,7 +187,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 24
             implicitHeight: 36
-            text: landingPage.link || landingPage.spaceText === "" ? "open" : "start it"
+            text: landingPage.link || landingPage.known !== "" || landingPage.spaceText === "" ? "open" : "start it"
             enabled: landingPage.ready && landingPage.spaceValid
             onClicked: landingPage.go()
             font.family: view.proseFont
@@ -261,6 +268,12 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         enabled: landingPage.ready
                         onClicked: landingPage.join(spaceChip.modelData)
+                    }
+                    ToolTip.visible: chipArea.containsMouse && ToolTip.text !== ""
+                    ToolTip.delay: 600
+                    ToolTip.text: {
+                        var k = landingPage.view.whole.kept[spaceChip.modelData]
+                        return k ? "last open " + Qt.formatDateTime(new Date(k.at), "d MMM, hh:mm") : ""
                     }
                 }
             }

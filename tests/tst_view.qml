@@ -945,7 +945,7 @@ Item {
             n.setContent({ text: "[]", spans: [{ text: "[]", marks: [] }], embeds: [] })
             v().focusBlockAt(n.object, 2)
             var count = v().flatLeaves.length, i = v().leafIndex(n.object)
-            n.paste("one\n\n#let f(x) = [\n\n  a]\n\ntwo *b*\n")
+            n.pasteText("one\n\n#let f(x) = [\n\n  a]\n\ntwo *b*\n")
             compare(v().flatLeaves.length, count + 2)
             var at = function(k) { return v().leafOf(v().flatLeaves[i + k].obj) }
             compare([0, 1, 2].map(function(k) { return at(k).plainText() }), ["[]one", "#let f(x) = [\n\n  a]", "two *b*"])
@@ -1002,6 +1002,8 @@ Item {
             // How long it may run is beside it, and written there.
             var limit = top.findBy(l("c2"), function(it) { return it.objectName === "limit" })
             compare(limit.text, "3")
+            mouseMove(l("c2").defs, 20, 6); wait(50); mouseMove(l("c2").defs, 22, 8)
+            tryVerify(function() { return limit.parent.parent.visible })
             top.calls = []
             mouseClick(limit)
             tryVerify(function() { return limit.activeFocus })
@@ -1046,6 +1048,8 @@ Item {
             verify(beside.width - right.x > 8 && at.x > 8)
             mouseClick(beside, at.x - 6, at.y)
             verify(l("d1").editorFocused)
+            mouseMove(l("d1").defs, 20, 6); wait(50); mouseMove(l("d1").defs, 22, 8)
+            tryVerify(function() { return lim.parent.parent.visible })
             mouseClick(lim)
             tryVerify(function() { return lim.activeFocus && !l("d1").hidden })
             keyClick(Qt.Key_Escape)
@@ -1235,6 +1239,7 @@ Item {
                 { tag: "return opens a pair", f: "newline", lang: "js", from: "  f({|})", to: "  f({\n    |\n  })" },
                 { tag: "return after a colon", f: "newline", lang: "python", from: "if x:|", to: "if x:\n    |" },
                 { tag: "a colon is nothing in rust", f: "newline", lang: "rust", from: "x:|", to: "x:\n|" },
+                { tag: "return behind what ends two levels", f: "newline", lang: "typst", from: "#f(\n  g({\n  }))|", to: "#f(\n  g({\n  }))\n|" },
                 { tag: "return over a selection", f: "newline", lang: "rust", from: "a|bc|d", to: "a\n|d" },
                 { tag: "tab indents the line", f: "tab", lang: "rust", from: "|x", to: "    |x" },
                 { tag: "tab as the code does", f: "tab", lang: "rust", from: "a {\n  b\n}\n|x", to: "a {\n  b\n}\n  |x" },

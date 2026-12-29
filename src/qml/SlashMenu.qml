@@ -15,16 +15,16 @@ Popup {
     // `pick` of it chosen.
     readonly property bool typst: target !== null && target.typeset
     readonly property var typstItems: [
-        { key: "H",  label: "heading",       hint: "=",  tint: "accent",  line: "=", also: "title h1" },
-        { key: "•",  label: "bullet list",   hint: "-",  tint: "accent3", line: "-" },
-        { key: "1.", label: "numbered list", hint: "+",  tint: "accent4", line: "+" },
-        { key: "∑",  label: "equation",      hint: "$",  tint: "amber",   text: "$ a^2 + b^2 = c^2 $", pick: "a^2 + b^2 = c^2", code: true, also: "math formula" },
-        { key: "#",  label: "typst",         hint: "#",  tint: "accent",  text: "#", code: true, also: "code function compute" },
-        { key: "{}", label: "code",          hint: "```", tint: "accent", text: "```\ncode\n```", pick: "code", code: true, also: "code block raw" },
-        { key: "▦",  label: "table",         hint: "",   tint: "accent4", text: "#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)", pick: "One" },
-        { key: "❝",  label: "quote",         hint: "",   tint: "amber",   text: "#quote(block: true)[Quote]", pick: "Quote" },
-        { key: "◐",  label: "picture or data", hint: "", tint: "accent3", act: "image", also: "image figure file csv json table" },
-        { key: "→",  label: "page link",     hint: "",   tint: "accent",  act: "pagelink", also: "link" },
+        { key: "H",  label: "heading",       hint: "=",  line: "=", also: "title h1" },
+        { key: "•",  label: "bullet list",   hint: "-", line: "-" },
+        { key: "1.", label: "numbered list", hint: "+", line: "+" },
+        { key: "∑",  label: "equation",      hint: "$",   text: "$ a^2 + b^2 = c^2 $", pick: "a^2 + b^2 = c^2", code: true, also: "math formula" },
+        { key: "{}", label: "code block",    hint: "```",text: "```\ncode\n```", pick: "code", code: true, also: "code block raw" },
+        { key: "#",  label: "typst code",    hint: "#",  text: "#", code: true, also: "code function compute" },
+        { key: "▦",  label: "table",         hint: "",  text: "#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)", pick: "One" },
+        { key: "❝",  label: "quote",         hint: "",    text: "#quote(block: true)[Quote]", pick: "Quote" },
+        { key: "◐",  label: "picture or data", hint: "",act: "image", also: "image figure file csv json table" },
+        { key: "→",  label: "page link",     hint: "",   act: "pagelink", also: "link" },
     ]
     property string mark: "/"
     property var refs: []
@@ -33,19 +33,19 @@ Popup {
         var taken = all.map(function(it) { return it.label })
         return all.map(function(it) {
             return { key: { heading: "H", equation: "∑", figure: "◐" }[it.kind], label: it.title || it.kind, hint: it.label,
-                     tint: { heading: "accent", equation: "amber", figure: "accent3" }[it.kind], also: it.label + " " + it.kind,
+                     also: it.label + " " + it.kind,
                      name: it.label || Markup.newLabel(it, taken), leaf: it.label === "" ? leaves[it.block] : null, at: it.at }
         })
     }
     readonly property var allItems: mark === "@" ? refs : typst ? typstItems : [
-        { key: "H",  label: "heading",       hint: "#",   tint: "accent",  act: "heading", also: "title h1" },
-        { key: "{}", label: "code",          hint: "```", tint: "accent",  act: "codeblock", also: "code block" },
-        { key: "∑",  label: "equation",      hint: "$$",  tint: "amber",   act: "eqblock", also: "math" },
-        { key: "•",  label: "bullet list",   hint: "-",   tint: "accent3", act: "bullet" },
-        { key: "1.", label: "numbered list", hint: "1.",  tint: "accent4", act: "number" },
-        { key: "▦",  label: "table",         hint: "",    tint: "accent4", act: "table" },
-        { key: "◐",  label: "image",         hint: "",    tint: "accent3", act: "image" },
-        { key: "→",  label: "page link",     hint: "",    tint: "accent",  act: "pagelink", also: "link" },
+        { key: "H",  label: "heading",       hint: "#",   act: "heading", also: "title h1" },
+        { key: "{}", label: "code",          hint: "```", act: "codeblock", also: "code block" },
+        { key: "∑",  label: "equation",      hint: "$$",   act: "eqblock", also: "math" },
+        { key: "•",  label: "bullet list",   hint: "-",  act: "bullet" },
+        { key: "1.", label: "numbered list", hint: "1.", act: "number" },
+        { key: "▦",  label: "table",         hint: "",   act: "table" },
+        { key: "◐",  label: "image",         hint: "",   act: "image" },
+        { key: "→",  label: "page link",     hint: "",    act: "pagelink", also: "link" },
     ]
     readonly property var filtered: allItems.filter(function(it) {
         return (it.label + " " + (it.also || "")).toLowerCase().indexOf(query.toLowerCase()) !== -1
@@ -138,7 +138,7 @@ Popup {
     // like the page link stay at the slash).
     function shape(del, act) {
         if (del.plainText().length > 0) view.hub.insertBlockAfter(del.object, act)
-        else if (act === "heading") view.hub.makeHeading(del.object)
+        else if (act === "heading") del.apply({ pos: 0, removed: 0, inserted: "# ", from: 2, to: 2 })
         else if (act === "table") view.hub.insertTable(del.object, 0)
         else if (act === "bullet" || act === "number") view.setKind(del.object, act)
         else view.hub.makeBlockRegion(del.object, act)
@@ -148,28 +148,23 @@ Popup {
         spacing: 0
         Repeater {
             model: slashMenu.filtered
-            // Each kind gets a little colour tile; the active one fills in.
             Rectangle {
                 id: slashRow
                 required property var modelData
                 required property int index
                 readonly property bool isActive: index === slashMenu.active
-                readonly property color tint: view.th[modelData.tint]
                 width: slashMenu.mark === "@" ? 320 : 220; height: 32; radius: 6
                 color: isActive ? view.th.hover : "transparent"
                 Rectangle {
                     x: 5
                     anchors.verticalCenter: parent.verticalCenter
                     width: 22; height: 22; radius: 6
-                    color: slashRow.isActive ? slashRow.tint
-                                             : Qt.rgba(slashRow.tint.r, slashRow.tint.g, slashRow.tint.b, 0.14)
-                    scale: slashRow.isActive ? 1.08 : 1
-                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutBack } }
+                    color: slashRow.isActive ? view.th.accentSoft : view.th.panel
                     Label {
                         textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: slashRow.modelData.key
-                        color: slashRow.isActive ? view.th.onAccent : slashRow.tint
+                        color: slashRow.isActive ? view.th.accent : view.th.textSoft
                         font.family: view.proseFont
                         font.pixelSize: 11
                         font.weight: Font.DemiBold

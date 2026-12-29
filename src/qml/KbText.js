@@ -409,11 +409,15 @@ function signature(spans, opt) {
 // The one contiguous change from `a` to `b`, in UTF-16 units, never cutting
 // a surrogate pair (a lone half can't cross the bridge as UTF-8, and the hub
 // counts whole characters): {pos, removed, inserted}.
-function diff(a, b) {
+// Where they repeat themselves it could be in more than one place: it ends at `caret` then, a place in `b`.
+function diff(a, b, caret) {
     var max = Math.min(a.length, b.length)
-    var p = 0
+    var p = 0, rest = caret === undefined || caret < 0 ? 0 : b.length - caret
+    if (rest > 0 && rest <= max && a.endsWith(b.substring(caret))) max -= rest
+    else rest = 0
     while (p < max && a.charCodeAt(p) === b.charCodeAt(p)) p++
     if (p > 0 && isHigh(a.charCodeAt(p - 1))) p--
+    max += rest
     var q = 0
     while (q < max - p && a.charCodeAt(a.length - 1 - q) === b.charCodeAt(b.length - 1 - q)) q++
     if (q > 0 && isLow(a.charCodeAt(a.length - q))) q--
@@ -441,9 +445,15 @@ function pieces(a, b) {
 // Where position `x` of `a` is in `b`, by diff(a, b): text put in before it pushes it along,
 // and one inside what was replaced goes to its end.
 function shift(d, x) {
+    if (Array.isArray(d)) return d.reduce(function(y, e) { return y + shift(e, x) - x }, x)
     if (x <= d.pos) return x
     if (x >= d.pos + d.removed) return x + d.inserted.length - d.removed
     return d.pos + d.inserted.length
+}
+// Where `x` of `a` is in `b`: between the same letters, whatever changed around it.
+function moved(a, b, x) {
+    if (b.startsWith(a.substring(0, x))) return x
+    return b.endsWith(a.substring(x)) ? b.length - a.length + x : shift(pieces(a, b), x)
 }
 function isHigh(c) { return c >= 0xD800 && c <= 0xDBFF }
 function isLow(c) { return c >= 0xDC00 && c <= 0xDFFF }

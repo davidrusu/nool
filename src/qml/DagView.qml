@@ -29,6 +29,7 @@ Item {
     property string error: ""
     // Out: asks the host to (re)read the DAG.
     signal refreshRequested()
+    signal closeRequested()
 
     readonly property var edgeKinds: [
         { k: "pin", t: "saw", what: "dashed: what the author had seen when they made the edit" },
@@ -157,7 +158,7 @@ Item {
                 font.family: Qt.application.font.family; font.pixelSize: 12
                 text: dagView.error !== "" ? dagView.error
                       : !dagView.dag ? (dagView.loading ? "drawing…" : "")
-                      : dagView.dag.total + " edits"
+                      : dagView.dag.total.toLocaleString(Qt.locale(), "f", 0) + " edits"
                         + (dagView.dag.truncated ? " (the first " + dagView.shownOps + " shown)" : "")
                         + (dagView.loading ? " · drawing…" : "")
                 HoverHandler { id: statHover }
@@ -170,7 +171,8 @@ Item {
                 model: [{ t: "−", tip: "zoom out  (−, scroll or pinch)", f: function() { dagView.zoomBy(1 / 1.25, flick.width / 2, flick.height / 2) } },
                         { t: "+", tip: "zoom in  (+, scroll, pinch or double-click)", f: function() { dagView.zoomBy(1.25, flick.width / 2, flick.height / 2) } },
                         { t: "fit", tip: "fit to the window  (0)", f: function() { dagView.autoFit = true; dagView.fit() } },
-                        { t: "refresh", tip: "reload", f: function() { dagView.refreshRequested() } }]
+                        { t: "refresh", tip: "draw it anew, with the latest edits", f: function() { dagView.refreshRequested() } },
+                        { t: "close", tip: "back to the page", f: function() { dagView.closeRequested() } }]
                 delegate: DagButton {
                     required property var modelData
                     th: dagView.th; text: modelData.t; tip: modelData.tip

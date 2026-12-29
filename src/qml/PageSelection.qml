@@ -4,7 +4,6 @@ import QtQuick.Window
 import "Markup.js" as Markup
 import "Blocks.js" as Blocks
 import "Emacs.js" as Emacs
-import "KbText.js" as KbText
 
 // What is selected across blocks. Inside one block the editor's own selection does; over its edge
 // this one takes over, with the keyboard, and gives both back when it is in one block again.
@@ -40,6 +39,13 @@ Item {
             if (!leaf) continue
             var n = leaf.plainText().length
             var from = k === i ? Math.min(a.pos, n) : 0, to = k === j ? Math.min(b.pos, n) : n
+            // What there is no more to see of goes along: a note at the end, the sign of a heading.
+            if (leaf.typeset && !leaf.isFigure) {
+                var t = leaf.plainText()
+                if (k === i && k < j && from <= Markup.edge(t, false)) from = 0
+                if (k === j && k > i && to <= Markup.edge(t, false)) to = 0
+                else if (to >= Markup.seenTo(t)) to = n
+            }
             out.push({ obj: obj, leaf: leaf, from: from, to: to,
                        whole: leaf.isFigure || (leaf.isCodePanel && from <= leaf.edgeOf(false) && to >= leaf.edgeOf(true)) })
         }
@@ -90,11 +96,11 @@ Item {
     }
     function collapseToHead() { var h = head; clear(); page.focusBlockAt(h.obj, h.pos) }
 
-    // The text of a block changed under it (`ch`, KbText.diff), or the blocks did.
-    function shift(obj, ch) {
+    // The text of a block changed under it (`moved` says where a place went), or the blocks did.
+    function shift(obj, moved) {
         if (!active || (anchor.obj !== obj && head.obj !== obj)) return
-        if (anchor.obj === obj) anchor = { obj: obj, pos: KbText.shift(ch, anchor.pos) }
-        if (head.obj === obj) head = { obj: obj, pos: KbText.shift(ch, head.pos) }
+        if (anchor.obj === obj) anchor = { obj: obj, pos: moved(anchor.pos) }
+        if (head.obj === obj) head = { obj: obj, pos: moved(head.pos) }
         Qt.callLater(paint)
     }
     function relaid() {
@@ -175,18 +181,19 @@ Item {
 
     // ── what is done to it ────────────────────────────────────────────────
     function markdown() {
-        var some = parts()
-        if (some.length > 0 && some[0].leaf.typeset) return some.map(function(p) { return p.leaf.plainText().substring(p.from, p.to) }).join("\n\n")
+        var some = parts().filter(function(p) { return p.whole || p.from < p.to })
+        if (some.length > 0 && some[0].leaf.typeset) return some.map(function(p) { return p.whole ? p.leaf.plainText() : p.leaf.plainText().substring(p.from, p.to) }).join("\n\n")
         return Blocks.markdown(parts().map(function(p) {
             var n = page.flatLeaves[page.leafIndex(p.obj)], all = p.leaf.content()
             return { kind: n.kind || "", num: n.num || 0, code: p.leaf.isCode, eq: p.leaf.isEquation,
                      lang: p.leaf.language, c: Blocks.slice(all, p.from, p.to) }
         }))
     }
-    function copy() { page.emacsLast = ""; page.kill(markdown()) }
-    function cut() { copy(); remove() }
+    function copy() { page.emacsLast = ""; page.kill(markdown(), false, parts().some(function(p) { return p.leaf.typeset })) }
+    function cut() { copy(); remove(true) }
     // Takes it out: the caret stands where it was, which is answered ({ obj, pos }).
-    function remove() {
+    // `stay`: where whole blocks were an empty one is left, to put them back in.
+    function remove(stay) {
         if (!page.mayEdit()) return null
         var ps = parts()
         clear()
@@ -198,6 +205,7 @@ Item {
                          .map(function(p) { return p.obj })
             // A page keeps a block.
             if (gone.length === page.leaves().filter(function(l) { return !l.hidden }).length) caret = { obj: page.openBlock(b.obj), pos: 0 }
+            else if (stay && a.whole && b.whole && a.leaf.typeset) caret = { obj: page.openBlock(b.obj), pos: 0 }
             else if (!a.whole) caret = { obj: a.obj, pos: a.from }
             else if (!b.whole) caret = { obj: b.obj, pos: 0 }
             else {

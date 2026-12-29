@@ -459,6 +459,8 @@ function drawsLast(t) {
 }
 function beginsAlone(t) { return ALONE.test(t) }
 // The lines of code around `p`, between their fences: { from, to }, or null.
+// Where lines of code that are all of `t` end: before the fence.
+function fenceEnd(t) { return /^```[^\n]*\n[^]*\n```\s*$/.test(t) ? t.lastIndexOf("\n```") : t.length }
 function fencedAt(t, p) {
     var k = seen(t).filter(function(k) { return k.kind === "code" && /^```[^\n]*\n/.test(k.raw) && k.from < p && p < k.to })[0]
     return k ? { from: k.from + k.raw.indexOf("\n") + 1, to: k.from + Math.max(k.raw.indexOf("\n") + 1, k.raw.lastIndexOf("\n")) } : null
@@ -532,8 +534,7 @@ function enter(t, p) {
     var code = fencedAt(t, p)
     if (code && p >= code.from && p <= code.to) {
         if (p === code.to && t[p - 1] === "\n" && p > code.from) return { pos: p - 1, removed: 1, inserted: "", caret: p - 1, split: t.length - 1 }
-        var line = "\n" + /^[ \t]*/.exec(t.substring(lineStart(t, p), p))[0]
-        return { pos: p, removed: 0, inserted: line, caret: p + line.length }
+        return Emacs.newline(t, p, p, KbText.langOf(/^`+(\w*)/.exec(t.substring(t.lastIndexOf("```", code.from - 1)))[1]))
     }
     var put = "#line(length: 100%)"
     if (/^\s*---+\s*$/.test(t)) return { pos: 0, removed: t.length, inserted: put, caret: put.length, split: put.length }
@@ -606,6 +607,38 @@ function places(t) {
     })
     return out.length ? out : [t.length]
 }
+// All of `t`, if there is no more to see than between `a` and `b`: a note at its end and what makes
+// it a heading go along.
+function whole(t, a, b) { return a < b ? { from: a <= edge(t, false) ? 0 : a, to: b >= seenTo(t) ? t.length : b } : { from: a, to: b } }
+// The end of what is to be seen in `t`, but for the numbers of the notes it ends with.
+function seenTo(t) {
+    var all = seen(t), i = all.length, to = t.length
+    while (i > 0) {
+        var n = i - 1, deep = 0
+        while (n >= 0 && all[n].kind === "c" && /^\s$/.test(all[n].raw)) n--
+        if (n < 0 || all[n].kind !== "]") break
+        do { deep += all[n].kind === "]" ? 1 : all[n].kind === "[" ? -1 : 0 } while (deep > 0 && --n >= 0)
+        if (n < 0 || !/^#footnote\[/.test(all[n].raw)) break
+        to = all[n].from
+        i = n
+    }
+    return to === t.length ? edge(t, true) : to
+}
+// Whether `t` is a paragraph with some code in it, all of which is there: it can go on in the next.
+function isSaid(t) {
+    var all = seen(t), first = all[0], deep = 0
+    if (!first || !(first.kind === "c" && /[^\s#]/.test(first.raw) || first.kind === "mark") || all.some(function(k) { return k.kind === "line" }) || !all.some(function(k) { return k.raw[0] === "#" })) return false
+    all.forEach(function(k) { deep += k.kind === "[" ? 1 : k.kind === "]" ? -1 : 0 })
+    return deep === 0 && all.every(function(k) {
+        if (k.kind !== "code" || k.raw[0] !== "#") return true
+        for (var i = 1, open = 0, str = false; i < k.raw.length; i++) {
+            var c = k.raw[i]
+            if (c === "\"" && k.raw[i - 1] !== "\\") str = !str
+            else if (!str) open += "([{".indexOf(c) >= 0 ? 1 : ")]}".indexOf(c) >= 0 ? -1 : 0
+        }
+        return k.raw.length > 1 && open === 0 && !str
+    })
+}
 // Where the text begins, or ends, for the caret.
 function edge(t, last) {
     var all = drawn(t).filter(function(k) { return !k.end })
@@ -671,7 +704,7 @@ function raw(t, a, b) {
 // `$5 and `, `$5. `: money, and no formula, once the space is typed.
 function money(t, p, c) {
     var f = c === " " ? formulaAt(t, p, p) : null, m = f && p === f.to - 1 ? t.substring(f.from + 1, p) : ""
-    if (!/^\d[\d.,]*[kKmMbB]?( (and|or|for|to|per|each|of|on|is|was|more|less)|[.!?])$/.test(m)) return null
+    if (!/^\d[\d.,]*[kKmMbB]?(,? (and|or|for|to|per|each|of|on|in|a|an|at|by|from|with|if|than|plus|but|which|is|was|more|less|\(\w+)|[.!?])$/.test(m)) return null
     return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m + " ", caret: f.from + m.length + 3 }
 }
 // What is written in Markdown by habit, once `c` at `p` ends it.
@@ -687,8 +720,12 @@ function habit(t, p, c) {
     if (c === "`" && line.trim() === "``" && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
     // Less than, and no label.
     if (c === " " && (m = /(^|[^\\#])<([^\s<>]*)$/.exec(line))) return { pos: p - m[2].length - 1, removed: m[2].length + 1, inserted: "\\<" + m[2] + " ", caret: p + 2 }
+    // Words in angle brackets are a label only behind what can have one.
+    if (c === " " && (m = /[^\s\\$)\]] +<([\w:.-]+)>$/.exec(line)) && !/^\s*=/.test(line)) return { pos: p - m[1].length - 2, removed: m[1].length + 2, inserted: "\\<" + m[1] + "> ", caret: p + 2 }
     // Signs that are something else to Typst: about 5, an address of a mail, no comment.
     if (/\d/.test(c) && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
+    // An item has its sign already.
+    if (c === " " && /^\s*([-+]|\d+\.) +([-+]|\d+\.)$/.test(line)) { m = /\S+$/.exec(line)[0]; return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length } }
     if (c === "@" && isWord(t[p - 1]) || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
         return { pos: p, removed: 0, inserted: "\\" + c, caret: p + 2 }
     return put ? { pos: p - m[0].length, removed: m[0].length, inserted: put, caret: p - m[0].length + put.length } : null
@@ -702,10 +739,42 @@ function typed(t, p, c) {
     // Nothing starts with a space: 5 * 3.
     if (c === " " && (t[p] === "*" || t[p] === "_") && t[p - 1] === t[p] && t[p - 2] !== "\\")
         return { pos: p - 1, removed: 2, inserted: "\\" + t[p] + " ", caret: p + 2 }
-    if (c === "*" || c === "_" || c === "`") {
+    if (c === "*" || c === "_") return star(t, p, c)
+    if (c === "`") return begin(t, p, c)
+    return isWord(c) && t[p - 1] === "_" && within(t, p, c) || (plain(t, p, c) ? null : change(t, p, p, c))
+}
+// The underscore before `p` did not end anything after all: my_var. Nor did the one it was the end of begin it.
+function within(t, p, c) {
+    var before = read(t, p).filter(function(k) { return k.to <= p - 1 }), n = before.length
+    if (t[p - 2] === "\\" || !isWord(t[p - 2]) || n === 0 || !before[n - 1].i) return null
+    while (n > 0 && before[n - 1].i) n--
+    var from = before[n].from - 1
+    return t[from] === "_" ? { pos: from, removed: p - from, inserted: "\\_" + t.substring(from + 1, p - 1) + "\\_" + c, caret: p + 3 } : null
+}
+// A star, or an underscore, is one until another ends what it began: _private, my_var, 2 *3.
+function star(t, p, c) {
+    var on = read(t, p).filter(function(k) { return k.kind === "at" })[0][c === "*" ? "b" : "i"]
+    if (t[p] === c && on) return { pos: p, removed: 0, inserted: "", caret: p + 1 }
+    // `**bold**`, by habit: the second star takes the first of the two before along.
+    if (c === "*" && !on && t[p - 1] === c && t[p - 2] !== "\\") {
+        var o = p - 2
+        while (o >= 0 && (t[o] !== c || t[o - 1] === "\\")) o--
+        return t.substring(o - 2, o) === "\\*" ? { pos: o - 2, removed: 2, inserted: "", caret: p - 2 } : { pos: p, removed: 0, inserted: "", caret: p }
+    }
+    var s = lineStart(t, p), at = t.lastIndexOf("\\" + c, p - 1), mid = t.substring(at + 2, p)
+    if (!on && at >= s && t[at - 1] !== "\\" && !isWord(t[at - 1]) && /^\S([^]*\S)?$/.test(mid) && !/[\[\]]/.test(mid) && !isWord(t[p])
+            && !inside(t.substring(at + 2), p - at - 2) && mid.split("$").length % 2 === 1 && mid.split("`").length % 2 === 1)
+        return { pos: at, removed: p - at, inserted: c + mid + c, caret: p }
+    return change(t, p, p, "\\" + c)
+}
+// Bold, italic or raw text that is to be written at `p`.
+function begin(t, p, c) {
+    if (c !== "`" && isWord(t[p - 1])) {
+        var call = c === "*" ? "#strong[" : "#emph["
+        return { pos: p, removed: 0, inserted: call + "]", caret: p + call.length }
+    }
+    {
         var at = read(t, p).filter(function(k) { return k.kind === "at" })[0], on = c === "*" ? at.b : c === "_" ? at.i : false
-        // `**bold**`, by habit: the second star says nothing new.
-        if (c === "*" && t[p - 1] === c && t[p - 2] !== "\\") return { pos: p, removed: 0, inserted: "", caret: p }
         // Over the end that is there already.
         if (t[p] === c && (on || c === "`")) return { pos: p, removed: 0, inserted: "", caret: p + 1 }
         if (c !== "`" && (isWord(t[p - 1]) || isWord(t[p]))) return change(t, p, p, "\\" + c)
@@ -715,29 +784,68 @@ function typed(t, p, c) {
         e.caret--
         return e
     }
-    return plain(t, p, c) ? null : change(t, p, p, c)
 }
-// Whether `t` is not Typst, but Markdown, LaTeX or cells of a sheet: the hub says it in Typst then.
-function foreign(t) {
-    if (/(^|\n)(=+ \S|#(let|set|show|import|table|figure|image|grid|align)\b)|#(strong|emph|link|image)[\[(]/.test(t)) return false
-    var lines = t.replace(/^\n+|\n+$/g, "").split("\n"), tabs = lines[0].split("\t").length
-    if (lines.length > 1 && tabs > 1 && lines[0][0] !== "\t" && lines.every(function(l) { return l.split("\t").length === tabs })) return true
-    var prose = t.replace(/```[^]*?(```|$)|`[^`\n]*`/g, "")
-    return /(^|\n)\s*(#{1,6} \S|> |\* \S|[-*+] \[[ xX]\] )|\*\*\S|~~\S|\[[^\]\n]+\]\((https?:|mailto:|nool:)|(^|\n)\s*\|.*\|[ \t]*\n\s*\|[\s:|-]+\|/.test(prose)
-        || /\\[A-Za-z]{2,}|\\[\[(]|\$\$/.test(prose)
+// Whether `t`, from elsewhere, has signs in it that Typst reads as its own: the hub says it in Typst then.
+function foreign(t) { return !/^\s*(https?:\/\/|mailto:)\S+\s*$/.test(t) && /[\n\t\\#$*_`<@~\[\]|]|\/\/|^\s*([-=+\/>\u2022\u25cf\u25aa\u2023\u00b7\u25e6]+|\d+[.)])\s/.test(t) }
+// `t` as nothing but text.
+function literal(t) {
+    return t.replace(/\r\n?/g, "\n").split(/(https?:\/\/[^\s\]]+)/).map(function(s, i) {
+        return i % 2 ? s : s.replace(/[\\#$*_`<@~\[\]]/g, "\\$&").replace(/\/\//g, "/\\/").replace(/(^|\n)([ \t]*)(?=(=+|[-+\/]|\d+\.)[ \t])/g, "$1$2\\")
+    }).join("").replace(/([^\n])\n(?=[^\n])/g, "$1 \\\n")
 }
-// Text from elsewhere, with what is only that to its writer.
-function tame(t) {
-    var lines = t.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n"), many = lines.length > 1
-    // What Typst would make something of. The rest is not written in it.
-    if (/#[A-Za-z(\[{]|\$[^$]+\$|(^|\n)\s*([-+]|\d+\.|=+) \S|```|\\\n/.test(t)) return t
-    if (many && lines.filter(function(l) { return /^(\t| {2,})\S|[{};]\s*$|^\s*(def|fn|for|if|import|let|const|var|return|class|use)\b.*[:;{(]/.test(l) }).length >= Math.max(1, lines.length / 3))
-        return "```\n" + lines.join("\n") + "\n```"
-    t = lines.join("\n").replace(/(^|\s)([*_])(?=\s)/g, "$1\\$2").replace(/(^|[^:\\])\/\//g, "$1\\//").replace(/#(?=[\d\s]|$)/g, "\\#")
-    // Lines that are not only broken to a width stay lines.
-    if (many && !lines.slice(0, -1).every(function(l) { return l.length > 60 || l.trim() === "" })) t = t.replace(/([^\n])\n(?=[^\n])/g, "$1 \\\n")
-    return /https?:|mailto:/.test(t) ? t : t.replace(/(\w)@(?=[\w-]+\.\w)/g, "$1\\@").replace(/(^|[\s(])~(?=\d)/g, "$1\\~")
+// What is copied to be pasted elsewhere: the words, without the marks.
+function bareText(t) {
+    var out = "", open = []
+    seen(t).forEach(function(k) {
+        var r = k.raw, m
+        if (k.kind === "c") out += r[0] !== "\\" ? r : r[1] === "\n" || r[1] === undefined ? "\n" : r[1] === " " ? "\n" : r[1]
+        else if (k.kind === "end" || k.kind === "line") out += r
+        else if (k.kind === "mark") out += r.trim()[0] === "=" ? "" : r
+        else if (k.kind === "[") {
+            m = /^#link\("([^"]*)"\)/.exec(r)
+            open.push(m ? { to: m[1], at: out.length } : { end: /^#footnote/.test(r) ? ")" : r === "[" ? "]" : "" })
+            out += /^#footnote/.test(r) ? " (" : r === "[" ? "[" : ""
+        } else if (k.kind === "][") out += "\n"
+        else if (k.kind === "]") {
+            m = open.pop() || { end: "" }
+            out += m.to === undefined ? m.end : /^nool:/.test(m.to) || out.substring(m.at) === m.to ? "" : " (" + m.to + ")"
+        } else if (k.kind === "code" && !/^(\/\/|<)/.test(r)) {
+            var g = tableAt(r, 0)
+            if ((m = /^(`+)([^]*?)\1$/.exec(r))) out += m[1].length > 2 ? m[2].replace(/^\w*\n?|\n$/g, "") : m[2]
+            else if (g) g.cells.forEach(function(c, i) { out += (i === 0 ? "" : i % g.wide ? "\t" : "\n") + bareText(r.substring(c.from, c.to)).replace(/\s+/g, " ") })
+            else if (/^#(figure|image)\(/.test(r)) out += (m = /caption:\s*\[([^\]]*)\]/.exec(r)) ? bareText(m[1]) : ""
+            else out += r
+        }
+    })
+    return out.replace(/[ \t]+(?=\n)/g, "")
 }
+// The cells of a sheet poured into the table around `p`, from there on; it grows for them.
+function pour(t, p, text) {
+    var rows = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n").map(function(l) { return l.split("\t") }), now = t, g = tableAt(t, p)
+    var n = g ? g.cells.findIndex(function(c) { return c.from <= p && p <= c.to }) : -1
+    if (n < 0) return null
+    var col = n % g.wide, row = Math.floor(n / g.wide), wide = col + Math.max.apply(null, rows.map(function(r) { return r.length }))
+    function grow(at, what) {
+        var e = reshape(now, at.from, what)
+        now = now.substring(0, e.pos) + e.inserted + now.substring(e.pos + e.removed)
+        g = tableAt(now, g.from + 1)
+    }
+    while (g && g.wide < wide) grow(g.cells[g.wide - 1], "column")
+    while (g && g.cells.length / g.wide < row + rows.length) grow(g.cells[g.cells.length - 1], "row")
+    if (!g) return null
+    var caret = 0
+    for (var i = rows.length - 1; i >= 0; i--) for (var j = rows[i].length - 1; j >= 0; j--) {
+        var c = g.cells[(row + i) * g.wide + col + j], put = literal(rows[i][j].trim())
+        // What is all bold stays so.
+        if (put !== "" && /^\*[^*]*\*$/.test(now.substring(c.from, c.to))) put = "*" + put + "*"
+        now = now.substring(0, c.from) + put + now.substring(c.to)
+        caret = caret === 0 ? c.from + put.length : caret + put.length - (c.to - c.from)
+    }
+    var d = KbText.diff(t, now)
+    return { pos: d.pos, removed: d.removed, inserted: d.inserted, caret: caret }
+}
+// Whether `t` begins with what has a line of its own.
+function begins(t) { return /^\s*(=+ |[-+] |\d+\. |```|#(table|figure|quote|line|image|let|set|show|import|grid)\b|\$\s)/.test(t) }
 // What a block that is only a quote says.
 function quoted(t) { var m = /^#quote\(block: true\)\[([^]*)\]$/.exec(t); return m ? m[1] : null }
 function isLatex(formula) { return /\\[A-Za-z]|[_^]\{/.test(formula) }

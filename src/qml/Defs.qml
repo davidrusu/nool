@@ -321,7 +321,7 @@ Column {
         property bool writing: false
         width: defs.width; height: 17
         // Worth telling unasked, or asked for by writing in the block.
-        visible: !!defs.made && (defs.made.running || defs.made.limit !== defs.usual || defs.made.took >= 0.5 || defs.leaf.written && Markup.computes(defs.leaf.textNow) || writing)
+        visible: !!defs.made && (defs.made.running || defs.made.limit !== defs.usual || defs.made.took >= 0.5 || writing || defs.leaf.written && Markup.computes(defs.leaf.textNow) && (over.hovered || defs.made.took >= 0.1))
         function brief(t) { return t.length > 26 ? t.substring(0, 25) + "\u2026" : t }
         function set(n) {
             if (!writing) return

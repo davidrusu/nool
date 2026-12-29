@@ -117,17 +117,22 @@ QtObject {
     // A title still being typed belongs to the page it was typed on.
     function openPage(page) { view.trail.leave(); view.titleField.commit(); call("open_page", { page: page }) }
     function newSubpage() { view.trail.leave(); view.titleField.commit(); call("new_subpage", {}) }
-    function deletePage() {
-        call("delete_page", {}, function() {
-            view.deletedAt = view.editSeq
-            view.toast.show("the page is in the trash — " + view.canvasView.undoKey + " brings it back", view.th.amber)
-        })
+    // From the list of pages. After the open one, the backend opens the first there is: if that is
+    // a board, it is shown as one.
+    function deletePage(page) {
+        var title = view.titleOf(page), over = function() {
+            view.listChanged()
+            view.toast.show("“" + title + "” is in the trash. " + view.canvasView.undoKey + " brings it back.", view.th.amber)
+        }
+        if (page !== view.currentPage) { call("canvas_delete", { node: page }, over); return }
+        view.restorePage = true
+        call("delete_page", {}, over)
     }
     function renameNode(node, title) { call("canvas_rename", { node: node, title: title }) }
     // By its title above the page: undone there.
-    function renamePage(page, title) { call("canvas_rename", { node: page, title: title, in_page: true }) }
+    function renamePage(page, title) { view.listed = { at: -1, done: 0, undone: 0 }; call("canvas_rename", { node: page, title: title, in_page: true }) }
     function dropPage(src, target, zone) {
-        call("drop_page", { src: src, target: target, zone: zone })
+        call("drop_page", { src: src, target: target, zone: zone }, view.listChanged)
     }
     // A version of the open document, "" for the draft.
     function showVersion(v) { view.titleField.commit(); call("show_version", v ? { version: v } : {}) }
@@ -189,6 +194,7 @@ QtObject {
     }
     function replyComment(tag, text) { call("reply_comment", { tag: tag, text: text }) }
     function resolveComment(tag) { view.resolved[tag] = true; call("resolve_comment", { tag: tag }) }
+    function reopenComment(tag) { call("resolve_comment", { tag: tag, open: true }) }
 
     // An artifact's bytes as a displayable URL ("" until they arrive, or
     // when they are not PNG/JPEG: the sandbox decodes only those).

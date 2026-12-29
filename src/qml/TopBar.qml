@@ -35,12 +35,16 @@ Rectangle {
                         : "connecting…"
         }
         Ways { visible: !view.whole.two && view.joinedSpace !== ""; view: topBar.view }
-        // The space chip doubles as "switch space".
+        // The space, by name: a click shows all of it.
         Rectangle {
             id: spaceChipHeader
             visible: view.joinedSpace !== ""
             Layout.leftMargin: 4
-            implicitWidth: spaceChipLabel.implicitWidth + 32
+            // In a narrow window its name gives way.
+            Layout.fillWidth: true
+            Layout.minimumWidth: 64
+            Layout.maximumWidth: implicitWidth
+            implicitWidth: Math.ceil(spaceChipLabel.implicitWidth) + 32
             implicitHeight: 24
             // The space's thread: it waves while the space catches up.
             Parts.Wave { view: topBar.view; x: 5; anchors.verticalCenter: parent.verticalCenter
@@ -53,6 +57,8 @@ Rectangle {
                 id: spaceChipLabel
                 x: 22
                 anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 32
+                elide: Text.ElideRight
                 text: view.spaceName(view.joinedSpace)
                 color: view.th.textMid
                 font.family: view.proseFont
@@ -63,11 +69,11 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: { view.whole.leaveSpace() }
+                onClicked: view.goHome()
             }
             ToolTip.visible: spaceChipArea.containsMouse
             ToolTip.delay: 600
-            ToolTip.text: view.catchingUp ? "catching up with others in this space…" : "switch space"
+            ToolTip.text: view.catchingUp ? "catching up with others in this space…" : "the whole space"
             // A space joined by hand gets a little burst.
             Sparkle { view: topBar.view; id: joinSpark; x: 8; y: parent.height / 2 }
             NumberAnimation { id: chipPop; target: spaceChipHeader; property: "scale"
@@ -148,14 +154,8 @@ Rectangle {
             implicitHeight: 24
             radius: 12
             color: view.th.card
-            Row {
-                id: napRow
-                anchors.centerIn: parent
-                spacing: 6
-                Parts.Moon { view: topBar.view; sky: view.th.card; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: "offline"; color: view.th.dim; font.pixelSize: 12
-                        font.family: view.proseFont }
-            }
+            Label { id: napRow; anchors.centerIn: parent; text: "offline"; color: view.th.dim; font.pixelSize: 12
+                    font.family: view.proseFont }
             HoverHandler { id: napHover }
             ToolTip.visible: napHover.hovered
             ToolTip.delay: 600
@@ -210,6 +210,14 @@ Rectangle {
                     text: view.whole.two ? "one side" : "two sides"
                     enabled: view.whole.two || view.whole.canSplit
                     onTriggered: view.whole.two ? view.whole.close(1 - view.whole.here) : view.whole.split()
+                }
+                Parts.NoolMenuItem {
+                    view: topBar.view
+                    objectName: "commentsItem"
+                    visible: !view.canvasOpen && view.comments.length > 0
+                    height: visible ? implicitHeight : 0
+                    text: view.commentsShut || view.threads.length === 0 ? "comments" : view.showResolved ? "hide resolved comments" : "resolved comments"
+                    onTriggered: view.askComments()
                 }
                 Parts.NoolMenuItem {
                     view: topBar.view

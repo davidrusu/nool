@@ -34,6 +34,7 @@ Item {
     property var noted: []        // what there are comments on, [{ from, to }]
     property var misspelt: []     // the words that are in no dictionary, [{ x, y, w, h }]
     property var found: []        // what a search has found, [{ x, y, w, h, on }]; `on`: the one it is at
+    property var words: null      // the text alone, while there is no picture yet
     readonly property int length: text.length
     readonly property real lineHeight: 21
 
@@ -128,10 +129,11 @@ Item {
         return best
     }
     function positionToRectangle(pos) {
+        if (words && blank) { var r = words.positionToRectangle(Markup.letter(Markup.said(text), pos)); return Qt.rect(r.x, r.y, 1, r.height) }
         var s = spot(pos)
         return Qt.rect(s.x, s.y, 1, s.h)
     }
-    readonly property rect cursorRectangle: (lines, things, positionToRectangle(cursor))
+    readonly property rect cursorRectangle: (lines, things, text, words && words.text, positionToRectangle(cursor))
     function lineNear(y) {
         var best = -1, by = 1e9
         for (var i = 0; i < lines.length; i++) {
@@ -270,12 +272,12 @@ Item {
         }
     }
     Repeater {
-        model: [].concat.apply([], face.noted.map(function(n) { return face.boxes(n.from, n.to) }))
+        model: [].concat.apply([], face.noted.map(function(n) { return face.boxes(n.from, n.to).map(function(b) { b.on = n.on; return b }) }))
         Rectangle {
             required property var modelData
             x: modelData.x; y: modelData.y; width: modelData.w; height: modelData.h
             radius: 2
-            color: face.view.th.amberBg
+            color: modelData.on ? Qt.alpha(face.view.th.amber, 0.22) : face.view.th.amberBg
         }
     }
     Repeater {

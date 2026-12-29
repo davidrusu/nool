@@ -20,11 +20,6 @@ FocusScope {
     readonly property real topGap: isSource ? (hidden ? 0 : panelGap) : isHeading && view.firstObj !== "" && view.firstObj !== object ? 18 - 4 * headingLevel : 0
     // What is typeset has its own space around it.
     implicitHeight: hidden ? (strand !== "" ? 24 : 0) : leafCol.implicitHeight + (faceOnly ? 0 : 4) + topGap + panelGap
-    property real wasHeight: 0
-    onImplicitHeightChanged: {
-        if (isSource) view.typst.grew(object, implicitHeight - wasHeight)
-        wasHeight = implicitHeight
-    }
     // What it defines, in the margin, below what the blocks before it do (Typst.tidy).
     property real slide: 0
     readonly property alias defs: defs
@@ -168,7 +163,7 @@ FocusScope {
     // What the block holds as shown: the hub's last word with the typing since.
     function content() {
         var c = { text: authText, spans: view.plainList(spansParsed), embeds: view.plainList(embedsParsed) }, t = plainText()
-        return Blocks.typed(c, t, KbText.diff(authText, t))
+        return Blocks.typed(c, t, KbText.diff(authText, t, blockEditor.cursorPosition))
     }
     // Shows `c` ahead of the view.hub (view.splitBlock, view.joinBlock).
     function setContent(c) {
@@ -366,7 +361,7 @@ FocusScope {
     readonly property bool rendered: typeset && (inPlace || !written && !opened)
     readonly property bool faceOnly: rendered && (!!face || bare || written || awaited)
     // Its words, while a block before it takes its time.
-    readonly property bool awaited: rendered && !face && !written && !!made && made.waits && view.typst.at !== null && Markup.speaks(authText)
+    readonly property bool awaited: rendered && !face && view.typst.at !== null && (made ? made.waits : written) && Markup.speaks(written ? textNow : authText)
     // What says where a place in the text is.
     readonly property Item ground: faceOnly ? typstFace : blockEditor
     // Source with nothing to show for it stays out of the document until it is written in. Not
@@ -413,7 +408,7 @@ FocusScope {
         return Math.abs(r.y - edge.y) < Math.max(2, r.height / 2)
     }
     function endsInCode() { return Markup.endsInCode(plainText()) }
-    function edgeOf(last) { return rendered ? typstFace.edge(last) : last ? blockEditor.length : 0 }
+    function edgeOf(last) { return rendered ? typstFace.edge(last) : last ? (isSource ? Markup.fenceEnd(plainText()) : blockEditor.length) : 0 }
     // The next place for the caret after `pos` (or before it), or -1.
     function beside(pos, dir) {
         if (faceOnly) return typstFace.beside(pos, dir)
@@ -427,11 +422,12 @@ FocusScope {
     }
     readonly property var noted: {
         if (!typeset) return []
-        var off = 0, out = [], ch = authText !== textNow ? KbText.diff(authText, textNow) : null
+        var off = 0, out = [], ch = authText !== textNow ? KbText.diff(authText, textNow, blockEditor.cursorPosition) : null
         for (var i = 0; i < spansParsed.length; i++) {
             var to = off + spansParsed[i].text.length
-            if (view.plainList(spansParsed[i].marks).some(function(m) { return String(m.kind || m.k || m).indexOf("comment:") === 0 }))
-                out.push({ from: ch ? KbText.shift(ch, off) : off, to: ch ? KbText.shift(ch, to) : to })
+            var tags = view.plainList(spansParsed[i].marks).map(function(m) { var k = String(m.kind || m.k || m); return k.indexOf("comment:") === 0 ? k.substring(8) : "" })
+            if (tags.some(function(t) { return view.threadTags[t] }))
+                out.push({ on: tags.indexOf(view.threadLit) >= 0, from: ch ? KbText.shift(ch, off) : off, to: ch ? KbText.shift(ch, to) : to })
             off = to
         }
         return out
@@ -517,7 +513,10 @@ FocusScope {
     }
     // The menu, if what was just typed asks for it.
     // Where the page is gone on with, when it is come back to.
-    function keepPlace() { view.maps.carets[view.currentPage] = { obj: object, pos: blockEditor.cursorPosition } }
+    function keepPlace() {
+        view.maps.carets[view.currentPage] = { obj: object, pos: blockEditor.cursorPosition }
+        if (view.active && view.whole.lastPage === view.currentPage) view.whole.lastCaret = object + " " + blockEditor.cursorPosition
+    }
     function offer() { blockEditor.updateSlash() }
     function moveTo(p) {
         stepping = true
@@ -580,15 +579,15 @@ FocusScope {
         var t = plainText(), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
         if (a === b) {
             // Within a word it is for the word.
-            var p = Emacs.wordLeft(t, a), q = Emacs.wordRight(t, a)
-            if (faceOnly && kind !== "code" && p < a && a < q && /^[^\s*_`$#]+$/.test(t.substring(p, q))) {
+            var p = Markup.isWord(t[a - 1]) ? Emacs.wordLeft(t, a) : a, q = Emacs.wordRight(t, a)
+            if (faceOnly && kind !== "code" && Markup.isWord(t[a]) && p <= a && a < q && /^[^\s*_`$#]+$/.test(t.substring(p, q))) {
                 var was = hasFormat(p, q, kind), e = Markup.mark(t, p, q, kind === "bold" ? "b" : "i")
                 e.from = e.to = a + (was ? -1 : 1)
                 apply(e)
                 return
             }
             var c = { bold: "*", italic: "_", code: "`" }[kind]
-            if (c && faceOnly) apply(Markup.typed(t, a, c))
+            if (c && faceOnly) apply(Markup.begin(t, a, c))
             return
         }
         if (kind === "bold" || kind === "italic") apply(Markup.mark(t, a, b, kind === "bold" ? "b" : "i"))
@@ -604,18 +603,63 @@ FocusScope {
     }
     // Takes a part out, for a selection over many blocks.
     function take(a, b) { edit(typeset ? Markup.change(plainText(), a, b, "") : { pos: a, removed: b - a, inserted: "" }) }
-    function cut(a, b, put) { return a !== b || put ? apply(Markup.change(plainText(), a, b, put || "")) : false }
+    function cut(a, b, put) {
+        if (a === b && !put) return false
+        var t = plainText(), e = Markup.change(t, a, b, put || ""), end = e.pos + e.removed
+        // All of it is typed over, also when it began with the same letter: that is one step to undo.
+        if (put && a < b) {
+            if (e.pos > a) { e.inserted = t.substring(a, e.pos) + e.inserted; e.removed += e.pos - a; e.pos = a }
+            if (end < b) { e.inserted += t.substring(end, b); e.removed += b - end }
+        }
+        return apply(e)
+    }
     // In the place of what is chosen, and in Typst if it is Markdown or the like.
-    function paste(t) {
-        var f = Markup.formulaAt(plainText(), blockEditor.selectionStart, blockEditor.selectionEnd)
-        if (f || !Markup.foreign(t) || !view.mayEdit()) { pasteText(f ? t : Markup.tame(t)); return }
+    // `own`: it was copied from a page, and is Typst.
+    function paste(t, own) {
+        var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, c = Markup.cellAt(plainText(), a, b)
+        var e = !own && c && !c.code && t.indexOf("\t") >= 0 ? Markup.pour(plainText(), a, t) : null
+        if (e) { apply(e); return }
+        if (own || c && c.code || !Markup.foreign(t) || !view.mayEdit()) { pasteText(t); return }
         view.hub.call("as_typst", { text: t, formula: false }, function(r) {
             pasteText(Array.prototype.join.call(r.blocks, "\n\n") || t)
         }, function() { pasteText(t) })
     }
     // Paragraphs are blocks of their own.
-    function pasteText(t) {
-        t = t.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, function(s) { return s.indexOf("\n") >= 0 ? "" : s })
+    // `whole`: with the ends of paragraphs it begins and ends with.
+    function pasteText(t, whole) {
+        var before = whole && /^\s*\n\s*\n/.test(t), after = whole && /\n\s*\n\s*$/.test(t), now = plainText(), p = blockEditor.selectionStart
+        var line = now.substring(Markup.lineStart(now, p), p), free = !Markup.inside(now, p) && !Markup.cellAt(now, p, p)
+        if (free && Markup.begins(t)) {
+            // Before a heading, and not in it.
+            var head = Markup.lineMark(now, p)
+            if (head && head.mark[0] === "=" && p <= head.to && p === blockEditor.selectionEnd) { moveTo(head.from); line = "" }
+            // An item goes on the list it is pasted in.
+            var item = /^\s*([-+]|\d+\.) /, on = item.test(t) && item.test(line)
+            if (on && line.replace(item, "").trim() === "") t = t.replace(item, "")
+            else if (on && !/\n\s*\n/.test(t.trim())) t = "\n" + t.replace(/\s+$/, "")
+            else if (line.trim() !== "") before = true
+            if (!on && now.substring(blockEditor.selectionEnd).trim() !== "") after = true
+        }
+        if ((before || after) && view.mayEdit() && free) {
+            view.hub.together(function() {
+                var l = leafRoot
+                if (blockEditor.selectionStart !== blockEditor.selectionEnd) l.cut(blockEditor.selectionStart, blockEditor.selectionEnd)
+                if (before) { view.splitBlock(object, blockEditor.cursorPosition); l = view.caretBlock() }
+                var next = null
+                if (after && l.plainText().substring(l.caretPos()).trim() !== "") {
+                    var pos = l.caretPos()
+                    view.splitBlock(l.object, pos)
+                    next = view.caretBlock().object
+                    view.focusBlockAt(l.object, pos)
+                }
+                if (t.trim() !== "") { l.pasteText(t.trim()); l = view.caretBlock() }
+                if (whole && after) { if (next) view.focusBlockAt(next, 0); else view.splitBlock(l.object, l.caretPos()) }
+            }, true)
+            return
+        }
+        t = t.replace(/\r\n?/g, "\n").replace(on ? /\s+$/ : /^\n+|\s+$/g, function(s) { return s.indexOf("\n") >= 0 ? "" : s })
+        // An address ends where the word begins that it is put before.
+        if (/^https?:\/\/\S+$/.test(t) && /[^\s\])]/.test(now[blockEditor.selectionEnd] || " ")) t += " "
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, parts = Markup.parts(t)
         if (a < b && /^(https?:\/\/|mailto:)[^\s"\\]+$/.test(t) && plainText().substring(a, b).indexOf("\n") < 0) { linkOver(a, b, t, plainText().substring(a, b)); return }
         if (parts.length === 0 || Markup.inside(plainText(), a)) { cut(a, b, t); return }
@@ -739,10 +783,22 @@ FocusScope {
         } else if (extend) pick(from, to.pos)
         else if (to.pos === p && cmd === "up" && view.leafIndex(object) === 0) view.titleField.forceActiveFocus()
         // Below a table or a picture there is always somewhere to go on.
-        else if (cmd === "down" && view.flatLeaves[view.flatLeaves.length - 1].obj === object && Markup.endsAlone(plainText())
-                 && onEdgeLine(p, true) && view.mayEdit()) { view.hub.addBlockAtEnd(); return }
+        else if (cmd === "down" && onEdgeLine(p, true) && goBelow()) return
         else moveTo(to.pos)
         view.revealCaret(ground)
+    }
+    // As if the key had been pressed here.
+    function write(c) {
+        if (inPlace && c === "\n") { enterInPlace(false); return }
+        var key = { text: c, key: 0, modifiers: 0, matches: function() { return false } }
+        if (!inPlace || !keyInPlace(key)) edit({ pos: blockEditor.selectionStart, removed: blockEditor.selectionEnd - blockEditor.selectionStart, inserted: c })
+        offer()
+    }
+    // To a paragraph below the last block, when what is there is not text to go on with.
+    function goBelow() {
+        if (!typeset || view.flatLeaves[view.flatLeaves.length - 1].obj !== object || !(opened || Markup.endsAlone(plainText())) || !view.mayEdit()) return false
+        view.hub.addBlockAtEnd()
+        return true
     }
     function keyInPlace(event) {
         if (Emacs.isModifier(event.key) || view.emacsPrefix) return false
@@ -769,18 +825,31 @@ FocusScope {
                 return true
             }
             if (view.yanked && (view.yanked.obj !== object || view.yanked.pos !== p)) view.emacsLast = ""
-            view.kill(t.substring(Math.min(from, to), Math.max(from, to)), cmd === "killWordBack")
+            view.kill(t.substring(Math.min(from, to), Math.max(from, to)), cmd === "killWordBack", !f)
             cut(Math.min(from, to), Math.max(from, to))
             // The next one goes on from here.
             view.emacsLast = "kill"
             view.yanked = { obj: object, pos: blockEditor.cursorPosition, len: 0 }
             return true
         }
-        if (event.matches(StandardKey.Cut)) { if (a !== b) { ed.copy(); cut(a, b) } return true }
-        if (event.matches(StandardKey.Paste)) {
-            var text = view.fromClipboard()
+        if (event.matches(StandardKey.Cut) || event.matches(StandardKey.Copy)) {
+            if (a === b) return true
+            var all = Markup.whole(t, a, b)
+            // A part of it is but words; to its end it is that with what is there.
+            b = all.to
+            if (all.to === t.length) a = all.from
+            view.emacsLast = ""
+            view.kill(t.substring(a, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code)
+            if (event.matches(StandardKey.Cut)) cut(a, b)
+            return true
+        }
+        // With shift, as nothing but text.
+        var bare = event.key === Qt.Key_V && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)
+        if (bare || event.matches(StandardKey.Paste)) {
+            var text = view.fromClipboard(!bare)
             if (text === "") return false
-            paste(text)
+            if (bare) pasteText(f || Markup.cellAt(t, a, b) && Markup.cellAt(t, a, b).code ? text : Markup.literal(text))
+            else paste(text, text !== view.fromClipboard() || text === view.kills[0])
             return true
         }
         var back = event.key === Qt.Key_Backspace
@@ -930,7 +999,7 @@ FocusScope {
         if (prev === "kill" && view.yanked && (view.yanked.obj !== object || view.yanked.pos !== p)) prev = view.emacsLast = ""
         function killed(from, to, before) {
             if (from === to) return
-            view.kill(t.substring(from, to), before)
+            view.kill(t.substring(from, to), before, faceOnly)
             edit({ pos: from, removed: to - from, inserted: "" })
             last = "kill"
             view.yanked = { obj: object, pos: from, len: 0 }
@@ -951,7 +1020,7 @@ FocusScope {
             last = "vertical"
             if (onEdgeLine(p, dn)) {
                 if (marking) moveTo(dn ? t.length : 0)
-                else if (!view.landOnLeaf(here + (dn ? 1 : -1), !dn) && !dn && here === 0) view.titleField.forceActiveFocus()
+                else if (!view.landOnLeaf(here + (dn ? 1 : -1), !dn)) { if (dn) goBelow(); else if (here === 0) view.titleField.forceActiveFocus() }
             } else {
                 q = ed.positionAt(ed.mapFromItem(view, view.emacsX, 0).x, dn ? r.y + r.height * 1.5 : r.y - r.height * 0.5)
                 moveTo(q)
@@ -982,7 +1051,7 @@ FocusScope {
             else view.focusBlockAt(view.flatLeaves[view.flatLeaves.length - 1].obj, 1e9)
             break
         case "pageDown": case "pageUp":
-            if (prev !== "vertical") view.emacsX = ed.mapToItem(view, ed.positionToRectangle(p).x, 0).x
+            if (prev !== "vertical") view.emacsX = ground.mapToItem(view, ground.positionToRectangle(p).x, 0).x
             last = "vertical"; marking = false
             view.pageBy(cmd === "pageDown" ? 1 : -1)
             break
@@ -996,8 +1065,10 @@ FocusScope {
             q = Math.min(mark, t.length); mark = p; marking = true
             moveTo(q)
             break
-        case "markBlock": mark = t.length; marking = true; moveTo(0); break
-        case "copyRegion": if (a !== b) { view.kill(t.substring(a, b)); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
+        case "markBlock":  // the page, but for code, which is read as a file of its own
+            if ((!isSource || faceOnly) && view.flatLeaves.length > 1) { view.picked.all(); break }
+            mark = t.length; marking = true; moveTo(0); break
+        case "copyRegion": if (a !== b) { view.kill(t.substring(a, b), false, faceOnly); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
         case "killRegion": killed(a, b); break
         case "killWord": killed(p, Emacs.wordRight(t, p)); break
         case "killWordBack": killed(Emacs.wordLeft(t, p), p, true); break
@@ -1017,10 +1088,11 @@ FocusScope {
             else if ((q = textBelow()) !== "") view.joinBlock(q)
             break
         case "yank":
-            q = view.fromClipboard()
-            if (q !== "" && q !== view.kills[0]) { view.kills.unshift(q); if (view.kills.length > 60) view.kills.pop() }
+            q = view.fromClipboard(faceOnly)
+            var own = q === view.kills[0]
+            if (q !== "" && !own) { view.kills.unshift(q); if (view.kills.length > 60) view.kills.pop() }
             view.killAt = 0
-            if (faceOnly && q.indexOf("\n") >= 0) paste(q)
+            if (faceOnly && (!own || q.indexOf("\n") >= 0)) { if (own) pasteText(q, true); else paste(q) }
             else if (q === "" || (q.indexOf("\n") >= 0 && !isCodePanel)) {
                 // Not text, or text that makes blocks: as Cmd+V.
                 pasteArmed = true
@@ -1364,15 +1436,15 @@ FocusScope {
             view.took(object, authHubRev)
             return
         }
-        var ch = KbText.diff(old, t)
-        var a = KbText.shift(ch, blockEditor.selectionStart)
-        var b = KbText.shift(ch, blockEditor.selectionEnd)
+        function moved(p) { return KbText.moved(old, t, p) }
+        var a = moved(blockEditor.selectionStart)
+        var b = moved(blockEditor.selectionEnd)
         var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
-        var c = KbText.shift(ch, blockEditor.cursorPosition)
-        mark = mark < 0 ? -1 : KbText.shift(ch, mark)
-        view.picked.shift(object, ch)
+        var c = moved(blockEditor.cursorPosition)
+        mark = mark < 0 ? -1 : moved(mark)
+        view.picked.shift(object, moved)
         if (view.slashMenu.visible && view.slashMenu.target === leafRoot)
-            view.slashMenu.startPos = KbText.shift(ch, view.slashMenu.startPos)
+            view.slashMenu.startPos = moved(view.slashMenu.startPos)
         // Someone else wrote here: a short ink mark in the gutter.
         if (seeded && view.undoing === 0 && Date.now() - view.pageOpenedAt > 1500)
             inkBar.flash(view.inkFor(origin))
@@ -1685,7 +1757,7 @@ FocusScope {
                         if (newText === leafRoot.shadow)
                             return
                         var oldText = leafRoot.shadow
-                        var dd = KbText.diff(oldText, newText)
+                        var dd = KbText.diff(oldText, newText, cursorPosition)
                         var prefix = dd.pos
                         var removed = dd.removed
                         var inserted = dd.inserted
@@ -1899,6 +1971,16 @@ FocusScope {
                             return
                         }
                         if (view.hints.takes(leafRoot, event)) { event.accepted = true; return }
+                        // Out of code, all of which stays, to a paragraph below.
+                        if (leafRoot.isSource && (event.modifiers & Qt.ControlModifier) && view.mayEdit()
+                                && (!leafRoot.inPlace || Markup.fencedAt(leafRoot.plainText(), cursorPosition))) {
+                            event.accepted = true
+                            view.hub.together(function() { leafRoot.fence(); view.splitBlock(leafRoot.object, length) }, true)
+                            return
+                        }
+                        // Some code in a paragraph is done with it.
+                        if (leafRoot.typeset && leafRoot.opened && event.modifiers === 0 && cursorPosition === length
+                                && selectionStart === selectionEnd && Markup.isSaid(leafRoot.plainText())) leafRoot.opened = false
                         if (leafRoot.inPlace) {
                             event.accepted = true
                             leafRoot.enterInPlace((event.modifiers & Qt.ShiftModifier) !== 0)
@@ -2033,7 +2115,7 @@ FocusScope {
                             }
                         } else if (event.key === Qt.Key_Down && selectionStart === selectionEnd && !leafRoot.modded(event)
                                    && leafRoot.onEdgeLine(cursorPosition, true)) {
-                            event.accepted = view.focusNeighbor(leafRoot.object, +1, 0)
+                            event.accepted = view.focusNeighbor(leafRoot.object, +1, 0) || leafRoot.goBelow()
                         } else if (event.key === Qt.Key_Left && cursorPosition === 0
                                    && selectionStart === selectionEnd && !leafRoot.modded(event)) {
                             event.accepted = view.focusNeighbor(leafRoot.object, -1, 1e9)
@@ -2093,18 +2175,19 @@ FocusScope {
                     formula: leafRoot.formula
                     from: leafRoot.faceOnly && (active || leafRoot.chosen) ? blockEditor.selectionStart : 0
                     to: leafRoot.faceOnly && (active || leafRoot.chosen) ? blockEditor.selectionEnd : 0
-                    Label {
+                    words: leafRoot.awaited && leafRoot.written ? awaitedText : null
+                    TextEdit {
                         id: awaitedText
-                        textFormat: Text.PlainText
+                        textFormat: TextEdit.PlainText
                         visible: leafRoot.awaited
+                        enabled: false
                         width: parent.width
-                        wrapMode: Text.Wrap
+                        wrapMode: TextEdit.Wrap
                         bottomPadding: 9
-                        text: visible ? Markup.said(leafRoot.authText).text.replace(/\uFFFC/g, "\u2026").trim() : ""
+                        text: !visible ? "" : Markup.said(leafRoot.written ? leafRoot.textNow : leafRoot.authText).text.replace(/\uFFFC/g, "\u2026")
                         color: view.th.dim
                         font.family: view.typst.words
                         font.pixelSize: 16
-                        lineHeight: 22; lineHeightMode: Text.FixedHeight
                     }
                     Label {
                         textFormat: Text.PlainText

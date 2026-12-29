@@ -2069,6 +2069,7 @@ public:
             q.space = space_;
             q.page = *page_;
             q.tag = tag;
+            q.open = r.open;
             return done(ok_of(c.kb_resolve_comment(q), e));
         });
     }
@@ -2782,6 +2783,7 @@ private:
                 ui::Thread u;
                 u.tag = hex(t.tag);
                 u.thread_obj = hex(t.thread_obj);
+                u.resolved = t.resolved;
                 for (const auto& m : t.messages) {
                     ui::Message um;
                     um.author = m.author;

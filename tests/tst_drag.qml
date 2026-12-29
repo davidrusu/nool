@@ -101,6 +101,20 @@ Item {
             mouseClick(cv, 5, 450); compare(cv.pick, "", "a click on a board"); wait(600)
             ctl(Qt.Key_F); verify(cv.pick !== ""); mouseClick(cv, 700, 60); compare(cv.pick, "", "a click on nothing")
         }
+        // Alt and an arrow: to the next free place that way, past what stands there.
+        function test_keys_move_the_picked() {
+            cv.goTo({ k: "board", id: "B1" }); wait(700); cv.forceActiveFocus()
+            var all = cv.itemsOn("B1"), was = cv.byKey["B1d0"]
+            cv.setPick("card:B1d0")
+            var x = was.lx, y = was.ly
+            keyClick(Qt.Key_Right, Qt.AltModifier); wait(300)
+            var now = cv.byKey["B1d0"]
+            compare(top.calls.length, 1); compare(now.ly, y); verify(now.lx > x, "to the right")
+            compare(cv.pick, "card:B1d0"); compare(all.length, cv.itemsOn("B1").length)
+            now = cv.boards["B1"].kids
+            now.forEach(function(a) { now.forEach(function(b) { verify(a === b || cv.apart(a, b, false), a.key + " over " + b.key) }) })
+            cv.pick = ""
+        }
         // A picture is one item, in one place on its card, from the close view to the farthest.
         function pics(key) { var out = []; (function w(it) { for (var i = 0; i < it.children.length; i++) { var c = it.children[i]; if (c.objectName === "cardPicture") out.push(c); w(c) } })(del(key)); return out }
         function test_pictures_stay_put_data() {

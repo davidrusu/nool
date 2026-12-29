@@ -57,14 +57,16 @@ Popup {
         property string text: ""
         property bool strong: false
         property bool quiet: false
+        property color tint: panel.th.text
         signal clicked()
+        implicitWidth: width; implicitHeight: height
         width: label.implicitWidth + (quiet ? 16 : 24); height: quiet ? 24 : 30; radius: quiet ? 6 : 8
         // Clay, in the dark too: there the theme's is as light as words are.
         readonly property color primary: panel.light ? panel.th.accent : "#b0523c"
         color: strong ? (area.containsMouse ? Qt.darker(primary, 1.08) : primary) : area.containsMouse ? panel.th.hover : "transparent"
         border.color: strong || quiet ? "transparent" : panel.th.border
         Text { id: label; anchors.centerIn: parent; text: a.text; textFormat: Text.PlainText
-               color: a.strong ? "#ffffff" : a.quiet && !area.containsMouse ? a.panel.th.dim : a.panel.th.text
+               color: a.strong ? "#ffffff" : a.quiet && !area.containsMouse ? a.panel.th.dim : a.tint
                font.family: a.panel.proseFont; font.pixelSize: a.quiet ? 12 : 13; font.weight: Font.Medium }
         MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: a.clicked() }

@@ -12,6 +12,7 @@ Rectangle {
     objectName: "seeker"
     property var from: null      // { i, pos }: where the caret was, and with C-Space
     property var mark: null      // { obj, pos }: what is chosen from
+    property real scrolled: 0    // and how far down
     property var at: null        // the match shown: { i, pos, end, n }, the n-th
     property var texts: []       // of each block { said: { text, at }, source: the same of all of it }
     property var all: []         // the matches: { i, pos, end, k }, `k`: where in the text looked through
@@ -40,6 +41,7 @@ Rectangle {
         var p = view.picked, l = view.caretBlock()
         from = p.active ? { i: view.leafIndex(p.head.obj), pos: p.head.pos } : l ? { i: view.leafIndex(l.object), pos: l.caretPos() } : { i: 0, pos: 0 }
         mark = p.active && p.carry ? p.anchor : l && l.marking && l.mark >= 0 ? { obj: l.object, pos: l.mark } : null
+        scrolled = view.docScroll.contentItem.contentY
         read()
         at = null
         visible = true
@@ -47,10 +49,14 @@ Rectangle {
         seekField.text = ""
         seekField.forceActiveFocus()
     }
+    // A capital is one; but if there is none like it, any will do.
     function find() {
-        var q = seekField.text, out = []
+        var q = seekField.text, as = found(q, q === q.toLowerCase())
+        return as.length > 0 || q === q.toLowerCase() ? as : found(q.toLowerCase(), true)
+    }
+    function found(q, fold) {
+        var out = []
         if (q === "") return out
-        var fold = q === q.toLowerCase()
         texts.forEach(function(t, i) {
             var s = inSource ? t.source : t.said, low = fold ? s.text.toLowerCase() : s.text
             if (low.length !== s.text.length) low = s.text  // a letter whose small form is longer
@@ -112,6 +118,7 @@ Rectangle {
         if (open) open.open()
         if (m) { view.picked.carry = true; view.picked.set(m, to) }
         else { if (view.picked.active) view.picked.clear(); view.focusBlockAt(to.obj, to.pos) }
+        if (!keep) view.docScroll.contentItem.contentY = scrolled
     }
     Connections {
         target: view

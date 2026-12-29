@@ -183,6 +183,7 @@ Panel {
                 height: 34
                 maximumLength: 250
                 Keys.onPressed: function(event) { event.accepted = rp.view.fields.press(note, event) }
+                onAccepted: rp.commit()
                 placeholderText: "what changed, in a few words"
                 placeholderTextColor: rp.th.dimmer
                 color: rp.th.text

@@ -426,7 +426,7 @@ Item {
             if (Said.is[key] === undefined) console.log("SAID " + JSON.stringify(key) + ": " + JSON.stringify(is) + ",")
             else compare(JSON.stringify(is), JSON.stringify(Said.is[key]), key)
         }
-        function clip(t) { top.view.kill(t) }
+        function clip(t) { top.view.putOnClipboard(t); top.view.whole.copied = null }  // as from elsewhere
         function test_x_latex() {
             at = "latex"
             fresh()
@@ -1066,7 +1066,7 @@ Item {
             fresh(); type("one\ntwo"); settled(); allSet()
             var area = findChild(top.win, "fileDrop"), url = "file://" + top.here("lab/boats.csv")
             function at(l, low) { var p = l.mapToItem(area, 40, low ? l.height - 2 : 2); return area.place(p.x, p.y) }
-            compare(at(leaf(0), false).edge, "bottom"); compare(at(leaf(0), true).object, leaf(0).object)
+            compare(at(leaf(0), false).edge, "top"); verify(at(leaf(0), false).first); compare(at(leaf(0), true).object, leaf(0).object)
             compare(at(leaf(1), false).object, leaf(0).object); compare(at(leaf(1), false).edge, "top"); compare(at(leaf(1), true).object, leaf(1).object)
             var p = leaf(1).mapToItem(area, 40, 2); area.over(p.x, p.y); wait(50); snap("where a file goes"); top.view.hoverDrop = null
             var other = "file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")
@@ -1589,7 +1589,8 @@ Item {
             tryVerify(function() { return up !== null }, 5000)
             verify(!up.failure, JSON.stringify(up))
             settled()
-            compare(leaf(4).plainText().replace(/-[0-9a-f]{8}\./, "."), "#let boats = csv(\"boats.csv\")")
+            compare(leaf(4).plainText().replace(/-[0-9a-f]{8}\./, "."), "#let boats = csv(\"boats.csv\")\n#table(columns: 2, ..boats.flatten())")
+            leaf(4).setContent({ text: leaf(4).plainText().split("\n")[0], spans: [], embeds: [] }); leaf(4).focusAt(0); keyClick(Qt.Key_Space); keyClick(Qt.Key_Backspace); settled()
             mouseClick(leaf(3).ground, 10, 8)
             top.view.openBlock(leaf(4).object)
             settled()

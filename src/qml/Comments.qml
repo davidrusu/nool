@@ -9,7 +9,7 @@ Rectangle {
     property var view
     Layout.preferredWidth: view.workspace.narrow ? 200 : 260
     Layout.fillHeight: true
-    visible: view.comments.length > 0
+    visible: view.threads.length > 0 && !view.commentsShut
     color: view.th.panel
 
     // What is commented on, in a line: a figure by its caption, and not by its code.
@@ -39,16 +39,27 @@ Rectangle {
             }
             Label {
                 textFormat: Text.PlainText
-                text: view.comments.length
+                Layout.fillWidth: true
+                text: view.threads.filter(function(c) { return !c.resolved }).length || ""
                 color: view.th.dimmer
                 font.family: view.proseFont; font.pixelSize: 12
+            }
+            Parts.KbTool {
+                view: commentsRail.view
+                objectName: "commentsShut"
+                text: "\u2715"
+                Layout.rightMargin: 6
+                onClicked: view.commentsShut = true
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                ToolTip.text: "put them away: they are under \u22ef"
             }
         }
 
         ListView {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            model: view.comments
+            model: view.threads
             clip: true
             spacing: 8
             leftMargin: 10
@@ -61,8 +72,12 @@ Rectangle {
                 implicitHeight: cardCol.implicitHeight + 24
                 radius: 8
                 color: view.th.bg
-                border.color: view.th.border
+                border.color: view.threadLit === modelData.tag ? view.th.accent2 : view.th.border
                 clip: true
+                readonly property bool settled: !!modelData.resolved && !resolving
+                // The words it is about show which they are.
+                HoverHandler { onHoveredChanged: view.threadLit = hovered ? commentCard.modelData.tag : view.threadLit === commentCard.modelData.tag ? "" : view.threadLit }
+                TapHandler { onTapped: replyField.forceActiveFocus() }
                 // Resolving is the win: the check draws itself, a
                 // little burst, the card folds away — then it's sent.
                 SequentialAnimation {
@@ -118,12 +133,13 @@ Rectangle {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     var f = commentCard.modelData.fragments[0]
-                                    if (f) view.focusBlockAt(f.obj, f.start)
+                                    if (f) view.bring(f.obj)
                                 }
                             }
                         }
                         Rectangle {
                             objectName: "resolveButton"
+                            visible: !commentCard.settled
                             Layout.alignment: Qt.AlignTop
                             implicitWidth: 24; implicitHeight: 24; radius: 12
                             color: resolveArea.containsMouse ? view.th.greenBg : "transparent"
@@ -145,6 +161,19 @@ Rectangle {
                             ToolTip.visible: resolveArea.containsMouse
                             ToolTip.delay: 600
                             ToolTip.text: "resolve"
+                        }
+                    }
+                    RowLayout {
+                        visible: commentCard.settled
+                        spacing: 8
+                        Label { text: "resolved"; color: view.th.dimmer; font.family: view.proseFont; font.pixelSize: 11 }
+                        Label {
+                            objectName: "reopenButton"
+                            text: "open again"
+                            color: reopenArea.containsMouse ? view.th.text : view.th.dim
+                            font.family: view.proseFont; font.pixelSize: 11; font.weight: Font.Medium
+                            MouseArea { id: reopenArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: view.hub.reopenComment(commentCard.modelData.tag) }
                         }
                     }
                     Repeater {
@@ -207,6 +236,7 @@ Rectangle {
                         function send() {
                             if (view.session.ready && text.trim() !== "") {
                                 view.hub.replyComment(commentCard.modelData.tag, text)
+                                if (commentCard.modelData.resolved) view.hub.reopenComment(commentCard.modelData.tag)
                                 text = ""
                             }
                         }
@@ -230,7 +260,7 @@ Rectangle {
                             var tag = commentCard.modelData.tag
                             text = view.maps.replyDrafts[tag] || ""
                             var take = false
-                            if (view.claimsNewComment(commentCard.modelData)) {
+                            if (view.newComment === tag && view.commentArmedAt > 0) {
                                 view.commentArmedAt = 0
                                 text = view.commentBuffer
                                 view.commentBuffer = ""

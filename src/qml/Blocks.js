@@ -242,8 +242,9 @@ function make(nodes, op) {
                 if (kids.length === 1 && kids[0].t !== "cont") out.push(placed(kids[0], n))
                 else if (kids.length > 0) out.push(kids === n.children ? n : copy(n, { children: kids }))
             } else if (op.do === "open") {
-                out.push(n)
-                if (n.obj === op.after) out = out.concat(made.map(function(m) { return placed(m, n) }))
+                var own = n.obj === op.after ? [n].concat(made.map(function(m) { return placed(m, n) })) : [n]
+                // Below what is in a row is not beside it.
+                out = out.concat(own.length > 1 && n.depth % 2 === 0 ? column(own) : own)
             } else if (op.do === "kind" && op.kinds[n.obj] !== undefined) out.push(copy(n, { kind: op.kinds[n.obj] || undefined }))
             else if (goes.indexOf(n.obj) < 0) out.push(n)
         }
@@ -252,6 +253,12 @@ function make(nodes, op) {
     return tidy(walk(nodes))
 }
 
+// What is in a row, one below another.
+function column(nodes) {
+    var n = nodes[0], origin = nodes[1].origin + "+"
+    return { t: "cont", origin: origin, obj: origin, atom: "", parent_origin: n.parent_origin, parent_obj: n.parent_obj, depth: n.depth, conflicted: false,
+             children: nodes.map(function(k) { return copy(k, { parent_origin: origin, parent_obj: origin, depth: n.depth + 1 }) }) }
+}
 // `n` where `by` is.
 function placed(n, by) {
     return by ? copy(n, { parent_origin: by.parent_origin, parent_obj: by.parent_obj, depth: by.depth }) : n

@@ -64,11 +64,27 @@ Item {
     }
     property real reach: 0     // how far down the margin goes
     property var run: []       // the blocks a thread was opened to
-    // The first with a mistake: those after it that miss a name are often wrong only because of that.
-    property string wrong: ""
+    // By block, the names it is the first to miss. One that a block with a mistake would have
+    // defined is missed only because of that.
+    property var missing: ({})
+    readonly property var noName: /^unknown variable: /
+    function missed(blocks) {
+        var out = {}, known = {}
+        view.flatLeaves.forEach(function(n) {
+            var it = blocks[n.obj], wrong = it ? it.mistakes : []
+            out[n.obj] = wrong.filter(function(m) { return noName.test(m.what) }).map(function(m) { return m.what.replace(noName, "") })
+                .filter(function(name) { return !known[name] && (known[name] = true) })
+            if (wrong.length === 0) return
+            var let_ = /#let\s+([^\s=(]+)/g, m, l = view.leafOf(n.obj), t = l ? l.plainText() : ""
+            while ((m = let_.exec(t))) known[m[1]] = true
+        })
+        return out
+    }
+    // What is told of a block's mistakes: the first, and of names all.
     function tells(leaf) {
-        var m = leaf.made ? leaf.made.mistakes[0] : null
-        return m && (wrong === leaf.object || !/^unknown variable/.test(m.what)) ? m : null
+        var all = leaf.made ? leaf.made.mistakes : [], names = missing[leaf.object] || []
+        var m = all.filter(function(m) { return !noName.test(m.what) || names.indexOf(m.what.replace(noName, "")) >= 0 })[0]
+        return !m ? null : names.length > 1 && noName.test(m.what) ? Object.assign({}, m, { what: "unknown variables: " + names.join(", ") }) : m
     }
     onRoomyChanged: tidy()
     // To a place so many points down the document, as an outline tells it.
@@ -121,21 +137,6 @@ Item {
         var others = opened.filter(function(o) { return o.object !== object || o.path !== path })
         opened = others.length < opened.length ? others : opened.concat([{ object: object, path: path }])
         ask()
-    }
-
-    // A block above the one that is written changed its height: the page goes along, so that what
-    // is under the eye and the pointer stays there.
-    property var grown: ({})
-    function grew(object, by) {
-        grown[object] = (grown[object] || 0) + by
-        Qt.callLater(steady)
-    }
-    function steady() {
-        var by = 0, here = view.caretBlock(), at = here ? view.leafIndex(here.object) : -1
-        for (var i = 0; i < at; i++) by += grown[view.flatLeaves[i].obj] || 0
-        grown = ({})
-        var f = view.docScroll.contentItem
-        if (by !== 0 && f) f.contentY = Math.max(0, f.contentY + by)
     }
 
     property string shownLook: ""  // that `made` is from
@@ -252,21 +253,23 @@ Item {
         view.flatLeaves.forEach(function(n, i) { place[n.obj] = i })
         news.forEach(function(b) { if (b.waits && b.doing !== undefined) runs = place[b.object] })
         news.forEach(function(b) { now[b.object] = block(b, were[b.object], runs < 0 || place[b.object] < runs, urls) })
+        // What ran before the one that others wait for was the last on the page then, with nothing below to keep off.
+        if (news.some(function(b) { return b.waits }))
+            for (o in now) if (now[o].picture) now[o].height = now[o].picture.lines.reduce(function(h, l) { return Math.max(h, l.y + l.h + 9) }, now[o].height)
         made = now
         news.forEach(function(b) { tell(b.object) })
-        var shown = {}, waits = false, first = "", running = null
+        var shown = {}, waits = false, running = null
         for (o in now) {
             var it = now[o]
             if (it.picture) shown[it.picture.name] = it.picture
             if (it.running) running = Object.assign({ object: o }, it)
             waits = waits || it.waits
-            if (it.mistakes.length > 0 && (first === "" || place[o] < place[first])) first = o
         }
         release(urls, shown)
         urls = shown
         at = running
         laying = r.laying === undefined || !waits || r.laying < brief ? -1 : r.laying / 1000
-        wrong = first
+        missing = missed(now)
         trouble = (r.formatting || []).length > 0 ? "The Formatting page: " + r.formatting[0].what : ""
         behind = waits
         if (waits) ask()
@@ -293,8 +296,6 @@ Item {
             it.waits = b.waits
             it.limit = b.limit
             it.took = b.took / 1000
-            // It may have been the last on the page then, with nothing below to keep off.
-            if (it.picture) it.height = it.picture.lines.reduce(function(h, l) { return Math.max(h, l.y + l.h + 9) }, it.height)
             return it
         }
         return {

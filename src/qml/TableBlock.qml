@@ -68,10 +68,13 @@ Item {
         var lines = text.replace(/\r/g, "").replace(/\n+$/, "").split("\n").map(function(l) { return l.split("\t") })
         poured = { row: row, col: col, lines: lines }
         for (var i = nRows; i < row + lines.length; i++) view.hub.tableAddRow(table.payload)
+        for (i = nCols; i < wide(); i++) view.hub.tableAddCol(table.payload)
         settle()
     }
+    function wide() { return Math.min(poured.col + poured.lines.reduce(function(n, l) { return Math.max(n, l.length) }, 0), Math.max(nCols, 20)) }
+    onNColsChanged: Qt.callLater(settle)
     function settle() {
-        if (poured && nRows >= poured.row + poured.lines.length && rowSlots.count >= nRows) {
+        if (poured && nCols >= wide() && nRows >= poured.row + poured.lines.length && rowSlots.count >= nRows) {
             var p = poured
             poured = null
             p.lines.forEach(function(cells, r) {
@@ -174,7 +177,7 @@ Item {
                                 view.took(cell.obj, cell.rev)
                                 if (text === cell.text)
                                     return
-                                var c = KbText.shift(KbText.diff(text, cell.text), cursorPosition)
+                                var c = KbText.moved(text, cell.text, cursorPosition)
                                 base = cell.text
                                 text = cell.text
                                 cursorPosition = c
@@ -186,7 +189,7 @@ Item {
                                 cellCommit.stop()
                                 if (text === base || !view.session.ready || cell.obj === "")
                                     return
-                                var dd = KbText.diff(base, text)
+                                var dd = KbText.diff(base, text, cursorPosition)
                                 view.hub.applyBlockEdit(cell.obj, dd.pos, dd.removed, dd.inserted)
                                 base = text
                             }

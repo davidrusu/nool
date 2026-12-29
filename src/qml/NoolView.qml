@@ -16,6 +16,8 @@ Rectangle {
     // the hub has all that was done in it.
     property int here: 0       // the seat of the one that keys go to
     property int onLeft: 0
+    // What was copied last, if it was from a Typst page: { shown, typst }, the first of which is on the clipboard.
+    property var copied: null
     readonly property var seats: [first, second]
     readonly property var side: seats[here].item
     readonly property bool two: first.shown && second.shown
@@ -70,7 +72,17 @@ Rectangle {
         if (two) { across(); side.trail.show(place) }
         else { split(place); across() }
     }
+    // Where one was in each space, as Trail has it, and when: a space opens there again.
+    property string places: "{}"
+    readonly property var kept: { try { return JSON.parse(places) } catch (e) { return {} } }
+    function placeIn(space) { return (kept[space] || {}).here || null }
+    function keepPlace(here) {
+        var all = Object.assign({}, kept)
+        all[space] = { here: here, at: Date.now() }
+        places = JSON.stringify(all)
+    }
     function leaveSpace() {
+        keepPlace(side.trail.here())
         lastSpace = ""
         if (two) close(1 - here)
         side.hub.leaveSpace()
@@ -135,6 +147,8 @@ Rectangle {
         property alias handle: whole.handle
         property alias lastSpace: whole.lastSpace
         property alias lastPage: whole.lastPage
+        property alias lastCaret: whole.lastCaret
+        property alias places: whole.places
         property alias pagesWithCode: whole.pagesWithCode
         property alias checksSpelling: whole.checksSpelling
     }
@@ -142,6 +156,7 @@ Rectangle {
     // last page (or its first) instead of an empty canvas.
     property string lastSpace: ""
     property string lastPage: ""
+    property string lastCaret: ""      // "<block> <where in it>", on that page
     property string pagesWithCode: ""
     property bool checksSpelling: true
     readonly property var themeLight: ({
@@ -199,7 +214,10 @@ Rectangle {
     property double joinedAt: 0
     property var seenPeers: ({})
     readonly property string space: side ? side.joinedSpace : ""
-    onSpaceChanged: { seenPeers = ({}); joinedAt = Date.now() }
+    onSpaceChanged: {
+        seenPeers = ({}); joinedAt = Date.now()
+        if (space !== "") keepPlace(placeIn(space))
+    }
     function greetPeer(name) {
         if (seenPeers[name]) return false
         seenPeers[name] = true

@@ -59,7 +59,7 @@ Panel {
                     objectName: "trashNote"
                     width: parent.width
                     text: !tp.known ? "" : tp.pages.length === 0 ? "nothing here has been deleted."
-                        : "pages stay here until someone puts them back. the space's history keeps them, so the trash cannot be emptied."
+                        : "what is deleted stays here until someone puts it back. the space's history keeps it, so the trash cannot be emptied."
                 }
             }
 
@@ -78,6 +78,7 @@ Panel {
                 delegate: Rectangle {
                     id: row
                     required property var modelData
+                    readonly property bool board: modelData.kind === "board"
                     width: list.width; height: 48; radius: 8
                     color: area.containsMouse ? tp.th.hover : "transparent"
                     MouseArea {
@@ -94,6 +95,9 @@ Panel {
                         width: parent.width - x - back.width - 18
                         spacing: 2
                         Text { width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
+                               leftPadding: row.board ? 20 : 0
+                               // A board: as in the list of pages.
+                               Rectangle { visible: row.board; y: 3; width: 14; height: 11; radius: 2.5; color: tp.th.handle }
                                text: row.modelData.title || "untitled"
                                color: tp.th.text; font.family: tp.proseFont; font.pixelSize: 13; font.weight: Font.Medium }
                         Quiet { width: parent.width; wrapMode: Text.NoWrap; elide: Text.ElideRight; text: tp.about(row.modelData) }

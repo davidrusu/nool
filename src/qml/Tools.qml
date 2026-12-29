@@ -36,15 +36,15 @@ Row {
         ToolTip.delay: 600
         ToolTip.text: "out to the card, then its board (Esc)"
     }
-    // The canvas's history: grey with a clock; open, a soft fill (never the accent).
+    // The canvas's history, in place of the DAG if that is open.
     Parts.KbTool {
         view: tools.view
         id: historyTool
         text: "history"
         visible: view.canvasOpen
-        active: view.canvasView.historyOpen
+        active: view.canvasView.historyOpen && !view.spaceDagOpen
         leftPadding: 11; rightPadding: 11
-        readonly property color ink: active || hovered ? view.canvasView.fg : view.canvasView.muted
+        readonly property color ink: active ? view.th.accent : hovered ? view.th.text : tint
         contentItem: Row {
             spacing: 6
             Shape {
@@ -65,11 +65,10 @@ Row {
                 font.family: view.proseFont; font.pixelSize: 13; font.weight: Font.Medium
             }
         }
-        background: Rectangle {
-            radius: 9
-            color: historyTool.active || historyTool.hovered ? view.canvasView.soft : "transparent"
+        onClicked: {
+            view.canvasView.historyOpen = view.spaceDagOpen || !view.canvasView.historyOpen
+            view.spaceDagOpen = false
         }
-        onClicked: view.canvasView.historyOpen = !view.canvasView.historyOpen
         ToolTip.visible: hovered
         ToolTip.delay: 600
         ToolTip.text: "every change to boards and their layout, across the space"

@@ -77,6 +77,9 @@ Item {
         want.restart()
     }
     function redraw() { canvas.refresh(); web.refresh() }
+    function said(pages, boards) {
+        return pages + (pages === 1 ? " page" : " pages") + (boards === 0 ? "" : " and " + boards + (boards === 1 ? " board" : " boards"))
+    }
     function number(n) { return n.toLocaleString(Qt.locale(), "f", 0) }
     function fit() {
         if (!map || map.width <= 0 || pan.width <= 100) return
@@ -201,13 +204,13 @@ Item {
                 text: spaceDag.error !== "" ? spaceDag.error
                       : !spaceDag.map ? (spaceDag.loading ? "drawing…" : "")
                       : spaceDag.under >= 0 ? spaceDag.map.pages[spaceDag.under].title
-                      : spaceDag.number(spaceDag.total) + " edits in " + spaceDag.map.pages.length + " pages"
+                      : spaceDag.number(spaceDag.total) + " edits in " + spaceDag.said(spaceDag.map.pages.length - spaceDag.map.boxes.length, spaceDag.map.boxes.length)
             }
             Repeater {
                 model: [{ t: "−", tip: "zoom out  (−, scroll or pinch)", f: function() { pan.zoomBy(1 / 1.25, pan.width / 2, pan.height / 2) } },
                         { t: "+", tip: "zoom in  (+, scroll, pinch or double-click)", f: function() { pan.zoomBy(1.25, pan.width / 2, pan.height / 2) } },
                         { t: "fit", tip: "fit to the window  (0)", f: function() { pan.autoFit = true; spaceDag.fit() } },
-                        { t: "refresh", tip: "reload", f: function() { spaceDag.refreshRequested() } },
+                        { t: "refresh", tip: "draw it anew, with the latest edits", f: function() { spaceDag.refreshRequested() } },
                         { t: "close", tip: "back to the boards  (Esc)", f: function() { spaceDag.closeRequested() } }]
                 delegate: DagButton {
                     required property var modelData

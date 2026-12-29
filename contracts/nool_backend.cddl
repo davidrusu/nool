@@ -105,6 +105,7 @@ nool_view.thread = {
   thread_obj: nool_view.hex,
   fragments: [* nool_view.fragment],
   messages: [* nool_view.message],
+  resolved: bool,
 }
 
 ; A live peer in the space (presence is ephemeral and unauthenticated: an alias, never an
@@ -841,8 +842,8 @@ nool_view.add_comment_response = {} / { failure: nool_view.failure }
 nool_view.reply_comment_request = { tag: nool_view.hex, text: tstr .size (1..65536) }
 nool_view.reply_comment_response = {} / { failure: nool_view.failure }
 
-; Unmark every fragment of the thread (kb.js RESOLVE).
-nool_view.resolve_comment_request = { tag: nool_view.hex }
+; The thread is settled, or `open` again. One that nothing was said in is gone.
+nool_view.resolve_comment_request = { tag: nool_view.hex, ? open: bool }
 nool_view.resolve_comment_response = {} / { failure: nool_view.failure }
 
 ; -- tables (a seq of row refs; rows of cell refs; cells are text seqs) --

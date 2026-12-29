@@ -266,7 +266,7 @@ function paint(ctx, dag, o) {
         ctx.textAlign = "left"
         // One with nothing in it needs no name.
         if (z > 0.3 && !/·\s*$/.test(ob.label))
-            ctx.fillText(fitted(ctx, ob.label, ob.w * z - 14), sx(ob.x) + 7, sy(ob.y) + 9 * Math.min(z, 2.5))
+            ctx.fillText(fitted(ctx, ob.label, ob.w * z - 14), sx(ob.x) + 7, sy(ob.y) + Math.max(8, 9 * Math.min(z, 2.5)))
     }
 
     for (var e = 0; e < edges.length; e++) {
@@ -295,9 +295,10 @@ function paint(ctx, dag, o) {
         var x = sx(n.x), y = sy(n.y), bw = n.w * z, bh = n.h * z
         ctx.globalAlpha = faded(i) ? 0.15 : 1
         ctx.beginPath()
+        var ends = 0
         if (n.op === "place" || n.op === "put") {
             // Registers: a tag with pointed ends.
-            var nb = Math.min(bh / 2, bw / 4)
+            var nb = ends = Math.min(bh / 2, bw / 4)
             ctx.moveTo(x - bw / 2, y); ctx.lineTo(x - bw / 2 + nb, y - bh / 2)
             ctx.lineTo(x + bw / 2 - nb, y - bh / 2); ctx.lineTo(x + bw / 2, y)
             ctx.lineTo(x + bw / 2 - nb, y + bh / 2); ctx.lineTo(x - bw / 2 + nb, y + bh / 2)
@@ -324,8 +325,9 @@ function paint(ctx, dag, o) {
         }
         if (showText) {
             var label = n.op === "remove" && !(n.count > 1) ? "×" : n.label
-            ctx.fillStyle = hollow ? c : (n.layer === "text" ? th.bg : "#ffffff")
-            ctx.fillText(fitted(ctx, label, bw - 4 * z), x, y + 0.5)
+            // In the dark the shapes are light.
+            ctx.fillStyle = hollow ? c : light && n.layer !== "text" ? "#ffffff" : th.bg
+            ctx.fillText(fitted(ctx, label, bw - 4 * z - 1.2 * ends), x, y + 0.5)
         }
     }
     ctx.globalAlpha = 1

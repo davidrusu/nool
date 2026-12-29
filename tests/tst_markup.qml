@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../src/qml/Markup.js" as Markup
+import "../src/qml/KbText.js" as KbText
 
 // Typst written as if it were text: `|` is the caret, `[` and `]` in `pick` cases what is chosen.
 TestCase {
@@ -14,13 +15,38 @@ TestCase {
         return [
             { tag: "a letter", t: "ab|c", c: "x", to: "abxc" },
             { tag: "in bold", t: "a *b|* c", c: "x", to: "a *bx* c" },
-            { tag: "a star after a space begins bold", t: "a |", c: "*", to: "a **" },
+            { tag: "a star is one until it is ended", t: "a |", c: "*", to: "a \\*" },
+            { tag: "and bold then", t: "a \\*b c|", c: "*", to: "a *b c*" },
+            { tag: "two of them, by habit", t: "a \\**b*|", c: "*", to: "a *b*" },
+            { tag: "an underscore too", t: "a \\_b|", c: "_", to: "a _b_" },
+            { tag: "not from within a word", t: "the \\_private and my|var", c: "_", to: "the \\_private and my\\_var" },
+            { tag: "a name goes on", t: "a _b my_|", c: "v", to: "a \\_b my\\_v" },
+            { tag: "an item has its sign", t: "- a\n- -|", c: " ", to: "- a\n- " },
             { tag: "a star in a word is a star", t: "a|b", c: "*", to: "a\\*b" },
             { tag: "over the end of bold", t: "a *b|*", c: "*", to: "a *b*" },
             { tag: "a second star changes nothing", t: "a *|*", c: "*", to: "a **" },
             { tag: "nor one after the end", t: "a *b*|", c: "*", to: "a *b*" },
             { tag: "a dash and a space begin an item", t: "-|", c: " ", to: "- " },
         ]
+    }
+    // Text that repeats itself: a letter typed is where the caret is, and the caret between the same letters after.
+    function test_diff_and_caret() {
+        var d = KbText.diff("a the", "a tthe", 3)
+        compare([d.pos, d.removed, d.inserted].join(), "2,0,t")
+        d = KbText.diff("a tthe", "a the", 2)
+        compare([d.pos, d.removed, d.inserted].join(), "2,1,")
+        compare(KbText.moved("We weigh a thin the sample", "We weigh the sample", 16), 9)
+        compare(KbText.moved("Alpha one two. BravoONE five six.", "Alpha uno dos tres. BravoONE cinco seis.", 23), 28)
+    }
+    function test_typed_through() {
+        var t = "", p = 0, s = "the _private field and my_var and _it is_ **bold** so 2 * 3 *b*"
+        s.split("").forEach(function(c) {
+            var e = Markup.typed(t, p, c) || Markup.change(t, p, p, c)
+            t = did(t, e)
+            p = e.caret
+        })
+        compare(t, "the \\_private field and my\\_var and _it is_ *bold* so 2 \\* 3 *b*")
+        compare(p, t.length)
     }
     function test_typed(d) {
         // Nothing: it goes in as it is.
@@ -144,13 +170,31 @@ TestCase {
         compare(did("The [[", Markup.change("The [[", 5, 6, "")), "The [")
     }
     function test_plain_text_from_elsewhere() {
-        compare(Markup.tame("We did 2 * 3 runs.\nThen 4 * 5 more."), "We did 2 \\* 3 runs. \\\nThen 4 \\* 5 more.")
-        compare(Markup.tame("for i in x:\n    print(i * 2)"), "```\nfor i in x:\n    print(i * 2)\n```")
-        compare(Markup.tame("see issue #12 // later"), "see issue \\#12 \\// later")
-        compare(Markup.tame("= A\nb"), "= A\nb")
-        var wide = "one two three four five six seven eight nine ten eleven twelve thirteen"
-        compare(Markup.tame(wide + "\nfour"), wide + "\nfour")
-        compare(Markup.tame("https://a.b/c"), "https://a.b/c")
+        compare(Markup.literal("We did 2 * 3 runs.\n- 4 #a // $5 a@b.org"), "We did 2 \\* 3 runs. \\\n\\- 4 \\#a /\\/ \\$5 a\\@b.org")
+        compare(Markup.literal("see https://a.b/c_d"), "see https://a.b/c_d")
+        compare(Markup.literal("a\n\nb"), "a\n\nb")
+    }
+    // And back.
+    function test_plain_text_for_elsewhere() {
+        compare(Markup.bareText("= A *b*\n\nmail jo\\@x.org \\#12, \\$5 \\\n- *it* _is_ `raw_x` $x^2$ #link(\"https://x.org\")[here] <l>"), "A b\n\nmail jo@x.org #12, $5\n- it is raw_x $x^2$ here (https://x.org) ")
+        compare(Markup.bareText("#table(\n  columns: 2,\n  table.header([*A*], [B]),\n  [1], [2 \\$],\n)"), "A\tB\n1\t2 $")
+        compare(Markup.bareText("```py\nx = 1\n```"), "x = 1")
+        compare(Markup.bareText("so#footnote[a note] [it]"), "so (a note) [it]")
+        compare(Markup.bareText("#let x = 5"), "#let x = 5")
+    }
+    function test_what_goes_along() {
+        var t = "= So it #emph[is].#footnote[A note.]"
+        compare(JSON.stringify(Markup.whole(t, 2, t.indexOf(".") + 1)), JSON.stringify({ from: 0, to: t.length }))
+        compare(JSON.stringify(Markup.whole(t, 4, 6)), JSON.stringify({ from: 4, to: 6 }))
+        ;["A line.#footnote[Low note.]", "It is #k", "- an item with #(n * 2)", "so #f(\")\")"].forEach(function(t) { verify(Markup.isSaid(t), t) })
+        ;["#f[a]", "It is #", "It is #f(2", "So #f[a", "It #let a = 1", "```\na\n```"].forEach(function(t) { verify(!Markup.isSaid(t), t) })
+    }
+    function test_cells_are_poured() {
+        var t = "#table(\n  columns: 2,\n  table.header([*A*], [*B*]),\n  [], [],\n)", p = t.indexOf("*A*") + 1
+        compare(did(t, Markup.pour(t, p, "x\ty\n1\t#2\n")), "#table(\n  columns: 2,\n  table.header([*x*], [*y*]),\n  [1], [\\#2],\n)")
+        var big = did(t, Markup.pour(t, p, "a\tb\tc\n1\t2\t3\n4\t5\t6")), g = Markup.tableAt(big, 0)
+        compare([g.wide, g.cells.length, g.cells.map(function(c) { return big.substring(c.from, c.to).replace(/\*/g, "") }).join("")], [3, 9, "abc123456"])
+        compare(Markup.pour("so", 1, "a\tb"), null)
     }
     function test_parts() {
         var t = "one\n\n#f[\n\n x]\n\n```\n\n```\n\ntwo", at = 0
@@ -175,7 +219,10 @@ TestCase {
         compare(write("ana|", "@"), "ana\\@")
         compare(write("and/|", "/"), "and/\\/")
         compare(Markup.typed("https:/", 7, "/"), null)
-        compare(Markup.tame("ana@b.org, ~50"), "ana\\@b.org, \\~50")
+        compare(write("for $5 to|$", " "), "for \\$5 to ")
+        compare(write("the <draft>|", " "), "the \\<draft> ")
+        compare(Markup.typed("= Two <two>", 11, " "), null)
+        compare(Markup.typed("so $x$ <two>", 12, " "), null)
     }
     function test_what_stands_alone() {
         verify(Markup.endsAlone("#table([a])") && Markup.endsAlone("a\n#figure(x) <b>") && Markup.endsAlone("```\na\n```") && Markup.endsAlone("#quote(block: true)[a]"))
@@ -214,10 +261,10 @@ TestCase {
         compare([c.removed, c.inserted, f.substring(c.split)], [0, "", " <a>"])
     }
     function test_foreign() {
-        ["# A", "a **b** c", "> a", "- [ ] a", "[a](https://b)", "| a | b |\n|---|---|\n| 1 | 2 |", "a\tb\n1\t2", "\\section{a}", "so \\emph{a}", "$\\alpha$", "$$x$$"]
-            .forEach(function(t) { verify(Markup.foreign(t), t) });
-        ["= A", "a *b* c", "- a\n- b", "#let x = 2 ** 3", "#link(\"https://b\")[a]", "a\nb", "$alpha$", "`**a**`", "5 \\\nb", "a[1](b)"]
-            .forEach(function(t) { verify(!Markup.foreign(t), t) })
+        ["# A", "a **b** c", "> a", "- [ ] a", "a\tb\n1\t2", "\\section{a}", "$\\alpha$", "a\nb", "$5 to $6", "a <b> c", "ana@b.org", "- a"].forEach(function(t) { verify(Markup.foreign(t), t) })
+        ;["A word, or 2 (so).", "https://a.b/c_d#e", "it's 5 - 3 = 2"].forEach(function(t) { verify(!Markup.foreign(t), t) })
+        ;["= A", "- a\n- b", "```\na", "#let a = 1", "$ x $", "3. a"].forEach(function(t) { verify(Markup.begins(t), t) })
+        ;["a", "-a", "$x$ is", "#link(\"a\")[b]"].forEach(function(t) { verify(!Markup.begins(t), t) })
         verify(Markup.isLatex("$x_{i}$") && Markup.isLatex("$\\pi$") && !Markup.isLatex("$x_i \\{ a$"))
     }
     function test_what_is_referred_to() {
