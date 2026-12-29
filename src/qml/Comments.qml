@@ -8,7 +8,10 @@ import "KbText.js" as KbText
 Rectangle {
     id: commentsRail
     property var view
-    Layout.preferredWidth: view.workspace.narrow ? 200 : 260
+    // By its edge it is drawn out, to half of the window: the page is what one came for.
+    readonly property real most: Math.max(least, view.workspace.width / 2)
+    readonly property real least: 180
+    Layout.preferredWidth: view.whole.commentsWide > 0 ? Math.max(least, Math.min(most, view.whole.commentsWide)) : view.workspace.narrow ? 200 : 260
     Layout.fillHeight: true
     visible: view.threads.length > 0 && !view.commentsShut
     color: view.th.panel
@@ -36,6 +39,23 @@ Rectangle {
         if (!(event.modifiers & Qt.ShiftModifier)) { say(); return }
         field.remove(field.selectionStart, field.selectionEnd)
         field.insert(field.cursorPosition, "\n")
+    }
+
+    MouseArea {
+        id: edge
+        objectName: "commentsEdge"
+        property real held: 0
+        z: 1
+        width: 9; height: parent.height
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: Qt.SplitHCursor
+        onPressed: function(m) { held = m.x }
+        onPositionChanged: function(m) {
+            if (pressed) view.whole.commentsWide = Math.max(commentsRail.least, Math.min(commentsRail.most, commentsRail.width - m.x + held))
+        }
+        onDoubleClicked: view.whole.commentsWide = 0
+        Rectangle { x: -1; width: 1; height: parent.height; visible: edge.containsMouse || edge.pressed; color: view.th.faint }
     }
 
     // What is commented on, in a line: a figure by its caption, and not by its code.

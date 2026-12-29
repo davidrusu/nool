@@ -1096,6 +1096,30 @@ Item {
             compare(field.text, "")
             backend.comments = []
         }
+        // The comments are drawn out by their edge, to half of the window, and a double click puts that back.
+        function test_the_comments_are_drawn_out() {
+            backend.comments = [{ tag: "7".padEnd(64, "0"), thread_obj: "7".padEnd(64, "0"), fragments: [], messages: [{ author: "ana", text: "first" }] }]
+            startAt(["text"], "1", 0)
+            if (view.item.commentsShut) view.item.askComments()
+            var edge = findChild(win.item, "commentsEdge"), rail = edge.parent
+            tryVerify(function() { return rail.visible && rail.width > 0 })
+            var was = rail.width
+            function pull(by) {
+                mousePress(edge, 4, 300)
+                for (var i = 1; i <= 5; i++) { var to = rail.mapToItem(win.item, 0, 0).x + by / 5; mouseMove(win.item, to + 4, 400); wait(20) }
+                mouseRelease(win.item, rail.mapToItem(win.item, 0, 0).x + 4, 400); wait(50)
+            }
+            pull(-60)
+            verify(Math.abs(rail.width - was - 60) < 3, was + " " + rail.width)
+            pull(-2000)
+            compare(rail.width, view.item.workspace.width / 2)
+            pull(2000)
+            compare(rail.width, 180)
+            wait(500)
+            mouseDoubleClickSequence(edge, 4, 300)
+            tryCompare(rail, "width", was)
+            backend.comments = []
+        }
         // The first comment by somebody else takes no room from who writes; it is told above the page.
         function test_a_first_comment_waits_while_one_writes() {
             backend.comments = []

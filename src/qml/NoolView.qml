@@ -200,6 +200,7 @@ Rectangle {
         property alias pagesWithCode: whole.pagesWithCode
         property alias checksSpelling: whole.checksSpelling
         property alias commentsShut: whole.commentsShut
+        property alias commentsWide: whole.commentsWide
     }
     // Where the user was: rejoined on launch, and a joined space opens its
     // last page (or its first) instead of an empty canvas.
@@ -210,6 +211,7 @@ Rectangle {
     property bool listed: false        // the pages, in the list at the left
     property bool checksSpelling: true
     property bool commentsShut: false  // those beside the page
+    property real commentsWide: 0      // as they were drawn out; 0: by the window
     readonly property var themeLight: ({
         bg: "#fffefc", panel: "#fbf9f5", header: "#fffefc", card: "#f6f3ee", hover: "#efebe4", border: "#e8e3da",
         sel: "#f8dccf", selDown: "#f0c3b0", off: "#ece8e1",
