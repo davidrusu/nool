@@ -27,6 +27,8 @@ Popup {
         { key: "◐",  label: "picture or data", hint: "",act: "image", also: "image figure file csv json table" },
         { key: "→",  label: "page link",     hint: "",   act: "pagelink", also: "link" },
         { key: "¹",  label: "footnote",      hint: "",   text: "#footnote[Note]", pick: "Note", inline: true, also: "note reference" },
+        { key: "x₂", label: "subscript",     hint: "",   text: "#sub[2]", pick: "2", inline: true, rare: true, also: "index low" },
+        { key: "x²", label: "superscript",   hint: "",   text: "#super[2]", pick: "2", inline: true, rare: true, also: "power high exponent" },
         { key: "≡",  label: "contents",      hint: "",   text: "#outline()", also: "table of contents outline toc" },
         { key: "—",  label: "line",          hint: "",   text: "#line(length: 100%)", also: "rule divider separator" },
     ]
@@ -52,11 +54,14 @@ Popup {
         { key: "→",  label: "page link",     hint: "",    act: "pagelink", also: "link" },
     ]
     // First what is called so.
-    function begins(it) { return query !== "" && it.label.toLowerCase().indexOf(query.toLowerCase()) === 0 ? 1 : 0 }
-    readonly property var filtered: allItems.filter(function(it) {
-        return (it.label + " " + (it.also || "")).toLowerCase().indexOf(query.toLowerCase()) !== -1
-    }).sort(function(a, b) { return begins(b) - begins(a) }).slice(0, mark === "@" ? 9 : 99)
+    function begins(it) { return query !== "" && it.label.toLowerCase().indexOf(query.toLowerCase()) === 0 }
+    readonly property var fitting: allItems.filter(function(it) {
+        return (it.label + " " + (it.also || "")).toLowerCase().indexOf(query.toLowerCase()) !== -1 && !(it.rare && query === "")  // once asked for
+    })
+    // Else as they are listed. (To sort them would mix up equals here.)
+    readonly property var filtered: fitting.filter(begins).concat(fitting.filter(function(it) { return !begins(it) })).slice(0, mark === "@" ? 9 : 99)
     onFilteredChanged: { active = 0; if (visible && filtered.length === 0 && !/^[a-z]{1,14}$/i.test(query)) close() }
+    readonly property bool named: mark === "@" && filtered.length > 0 && filtered[active] && !filtered[active].leaf && filtered[active].name === query
     readonly property bool none: filtered.length === 0  // it says so, and only Esc is for it
     padding: 4
     background: Rectangle {
@@ -80,9 +85,29 @@ Popup {
         return was !== null && (was.x !== p.x || was.y !== p.y)
     }
     function openFor(leaf, ed, at, by) {
-        pointer = null
+        if (by === "@") cite(leaf, ed, at)
         refs = by === "@" ? referable() : []
         if (by === "@" && refs.length === 0) return
+        show(leaf, ed, at, by)
+    }
+    // Behind an "@" at `at`: what the page cites from, which only Typst knows, too.
+    function cite(leaf, ed, at) {
+        var bib = view.leaves().some(function(l) { return l.plainText().indexOf("#bibliography(") >= 0 })
+        if (bib) view.hub.direct("look", { object: leaf.object, text: leaf.plainText(), at: at + 1, is: false, asked: true }, function(r) {
+            var had = refs.map(function(it) { return it.name })
+            var keys = view.plainList(r.offers).filter(function(o) { return o.kind === "label" && had.indexOf(o.label) < 0 })
+                .map(function(o) { return { key: "\u201c", label: o.says || o.label, hint: o.says ? o.label : "", also: o.label, name: o.label, leaf: null, at: 0 } })
+            var there = leaf.plainText()
+            if (keys.length === 0 || !leaf.editorFocused || there[at] !== "@") return
+            if (visible ? target !== leaf || startPos !== at || mark !== "@" : refs.length > 0 || leaf.caretPos() <= at || /\s/.test(there.substring(at, leaf.caretPos()))) return
+            var all = refs.concat(keys)
+            if (!visible) show(leaf, ed, at, "@")
+            refs = all
+            query = there.substring(at + 1, leaf.caretPos())
+        }, function() {})
+    }
+    function show(leaf, ed, at, by) {
+        pointer = null
         mark = by || "/"
         target = leaf
         editor = ed
@@ -179,6 +204,7 @@ Popup {
                 required property var modelData
                 required property int index
                 readonly property bool isActive: index === slashMenu.active
+                readonly property int wide: slashMenu.mark === "@" ? 110 : 70  // of the hint
                 width: slashMenu.mark === "@" ? 320 : 220; height: 32; radius: 6
                 color: isActive ? view.th.hover : "transparent"
                 Rectangle {
@@ -199,7 +225,7 @@ Popup {
                 Label {
                     textFormat: Text.PlainText
                     x: 36
-                    width: parent.width - 46 - (slashRow.modelData.hint ? 70 : 0)
+                    width: parent.width - 46 - (slashRow.modelData.hint ? slashRow.wide : 0)
                     elide: Text.ElideRight
                     anchors.verticalCenter: parent.verticalCenter
                     text: slashRow.modelData.label
@@ -211,7 +237,7 @@ Popup {
                     textFormat: Text.PlainText
                     anchors.right: parent.right
                     anchors.rightMargin: 10
-                    width: Math.min(implicitWidth, 70)
+                    width: Math.min(implicitWidth, slashRow.wide)
                     elide: Text.ElideRight
                     anchors.verticalCenter: parent.verticalCenter
                     text: slashRow.modelData.hint

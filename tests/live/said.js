@@ -3,7 +3,7 @@
 // What there is after each step of the tests in tst_live.qml: the blocks, where the caret is, and
 // how many mistakes each block has.
 var is = {
-    "refs: undo": [["= The first part <the-first-part>","$ e = m c^2 $ <eq-1>","See @the-first-part and @eq-1"],"2:29","000"],
+    "refs: undo": [["= The first part <the-first-part>","$ e = m c^2 $ <eq-1>","See @the-first-part and @eq-1. mail a\\@b.org @nobody"],"2:52","001"],
     "refs: not a ref": [["= The first part <the-first-part>","$ e = m c^2 $ <eq-1>","See @the-first-part and @eq-1. mail a\\@b.org \\@nobody here"],"2:58","000"],
     "paste: paste md": [["= Title","Some *bold* and _slanted_ with $frac(1, 2)$.","- a\n- b","```python\nprint(1)\n```","#table(\n  columns: 2,\n  table.header([*a*], [*b*]),\n  [1], [2],\n)","End #link(\"https://x.org\")[link]"],"5:32","000000"],
     "habits: more": [["#quote(block: true)[a quote\n\nmore]"],"0:33","0"],

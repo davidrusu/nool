@@ -1044,6 +1044,25 @@ Item {
             tryVerify(function() { return top.view.currentPage === page }, 5000)
         }
         // A page is set again when what all pages start with changes on the other side.
+        // A space is opened again as it was left, also what was beside: here a page, and the boards.
+        function test_x_both_sides_again() {
+            var w = top.win, space = top.view.joinedSpace
+            fresh(); type("one"); settled(); var one = w.side.currentPage
+            fresh(); type("two"); settled(); var two = w.side.currentPage
+            w.split(); tryVerify(function() { return w.other && w.other.leaves().length === 1 }, 8000)
+            w.other.readPage(one); tryVerify(function() { return w.other.currentPage === one }, 5000)
+            function again() {
+                w.leaveSpace(); tryVerify(function() { return top.view.joinedSpace === "" && !w.two }, 8000); wait(300)
+                w.side.hub.joinSpace(space); tryVerify(function() { return w.two && w.other.leaves().length === 1 }, 12000)
+            }
+            again(); compare(w.side.currentPage, two); tryVerify(function() { return w.other.currentPage === one }, 5000); compare(w.onLeft, w.here)
+            w.across(); wait(1000); again()
+            tryVerify(function() { return w.side.currentPage === one && w.other.currentPage === two }, 5000); compare(w.onLeft, 1 - w.here, "it is on the right still")
+            w.command("closeOther"); wait(300); w.leaveSpace(); tryVerify(function() { return top.view.joinedSpace === "" }, 8000); wait(300)
+            w.side.hub.joinSpace(space); tryVerify(function() { return w.side.currentPage === one }, 8000); wait(800); verify(!w.two)
+            // In its first seat again, for those that come after.
+            if (w.here === 1) { w.split(); tryVerify(function() { return w.other && w.other.leaves().length > 0 }, 8000); w.across(); w.command("closeOther"); tryVerify(function() { return w.canSplit }, 5000) }
+        }
         function test_x_formatting_beside() {
             var w = top.win, one = w.side
             fresh(); type("words"); settled(); allSet()

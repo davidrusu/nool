@@ -128,7 +128,12 @@ Rectangle {
         if (it && it !== root && it !== root.parent && whole.holds(root, it)) return
         if (spaceDagOpen) spaceDagView.forceActiveFocus()
         else if (canvasOpen) canvasView.forceActiveFocus()
-        else if (caretIn && caretIn.visible && maps.leafRegistry[caretIn.object] === caretIn) enterPage()
+        else if (caretIn && caretIn.visible && maps.leafRegistry[caretIn.object] === caretIn) {
+            // Where one reads is not left for the caret.
+            keepScroll = true
+            enterPage()
+            Qt.callLater(function() { root.keepScroll = false })
+        }
         else docScroll.forceActiveFocus()
     }
     // Once the hub has all that was done here, `then`.
@@ -203,11 +208,21 @@ Rectangle {
         }
         awaitedPeer = null
         if (canvasOpen) { canvasView.follow(peer); return }
-        if (peer.page !== currentPage) { hub.openPage(peer.page); return }
-        // On this page: to where they write.
-        var it = leafOf(peer.block)
-        if (it) revealTop(it, -120)
-        else docScroll.contentItem.contentY = 0
+        sought = { page: peer.page, name: peer.name, until: Date.now() + 4000 }
+        if (peer.page !== currentPage) hub.openPage(peer.page)
+        seek()
+    }
+    // To where they write, once the page is there and has its size.
+    property var sought: null
+    Timer { id: seekAgain; interval: 120; onTriggered: root.seek() }
+    function seek() {
+        if (!sought) return
+        var there = currentPage === sought.page && !awaited && Date.now() - pageOpenedAt > 250
+        var peer = there ? plainList(presence).find(function(p) { return p.name === sought.name && p.page === currentPage }) : null
+        var leaf = peer && flatLeaves.find(function(l) { return l.origin === peer.block }), it = leaf && leafOf(leaf.obj)
+        if (it) { held = null; revealTop(it, -120) }
+        if (it || Date.now() > sought.until) sought = null
+        else seekAgain.start()
     }
     Connections {
         target: d.backend
@@ -251,7 +266,7 @@ Rectangle {
             done()
         })
     }
-    onDagOpenChanged: refreshDag()
+    onDagOpenChanged: { refreshDag(); typst.tidy() }
     // Edits (ours and peers') land as layout and block pushes: re-read, debounced.
     Timer {
         id: dagRefresh
@@ -272,7 +287,7 @@ Rectangle {
     // edits), and a space being synced changes all the time.
     property bool spaceDagOpen: false
     onSpaceDagOpenChanged: if (spaceDagOpen) refreshSpaceDag(); else if (canvasOpen) canvasView.forceActiveFocus()
-    onCanvasOpenChanged: if (!canvasOpen) spaceDagOpen = false
+    onCanvasOpenChanged: if (!canvasOpen) { spaceDagOpen = false; typst.tidy() }
     function refreshSpaceDag() {
         if (!spaceDagOpen || spaceDagView.loading) return
         spaceDagView.loading = true
@@ -304,6 +319,7 @@ Rectangle {
     // Where the user was: rejoined on launch, and a joined space opens its
     // last page (or its first) instead of an empty canvas.
     property bool restorePage: false
+    onRestorePageChanged: if (!restorePage && active && joinedSpace !== "") Qt.callLater(whole.putBeside)
     // Told before the page the backend opens is.
     property string wasAt: whole.lastPage
     onJoinedSpaceChanged: {
@@ -324,7 +340,11 @@ Rectangle {
         }
     }
     // A look at the boards is come back to after a restart, as a page is.
-    Timer { id: rested; interval: 600; onTriggered: if (root.active && root.joinedSpace !== "" && !root.restorePage) root.whole.keepPlace(root.canvasOpen ? trail.here() : null) }
+    Timer { id: rested; interval: 600; onTriggered: if (root.active && root.joinedSpace !== "" && !root.restorePage) {
+        root.whole.keepPlace(root.canvasOpen ? trail.here() : null)
+        if (root.currentPage !== "") root.whole.lastPage = root.currentPage
+    } }
+    onActiveChanged: rested.restart()
     Connections {
         target: canvasView
         function onZoomChanged() { rested.restart() }
@@ -341,8 +361,10 @@ Rectangle {
             from = null
             wasAt = ""
             restorePage = false
+            var mine = active
             trail.show(to)
             trail.forget()
+            if (active && !mine) whole.across()
             return
         }
         // The backend opens the first page there is.
@@ -503,7 +525,7 @@ Rectangle {
         for (var i = 0; i < root.comments.length; i++) before[root.comments[i].tag] = true
         commentTagsBefore = before
         commentBuffer = ""
-        whole.commentsShut = false
+        whole.commentsShut = commentsWait = false
         commentArmedAt = Date.now()
         commentCatcher.forceActiveFocus()
     }
@@ -564,7 +586,11 @@ Rectangle {
     Connections {
             target: imagePicker.item
             ignoreUnknownSignals: true
-            function onPicked(url) { root.insertFiles(imagePicker.object, [url]) }
+            function onPicked(url) {
+                var l = root.leafAt(imagePicker.object)
+                if (l && l.plainText() === "") root.filling = imagePicker.object
+                root.insertFiles(imagePicker.object, [url])
+            }
     }
     // Files that are to follow a block, or go into it if it is empty, one after another.
     property var filesDue: []
@@ -727,7 +753,8 @@ Rectangle {
     // Those beside the page: what is open, and, when they are asked for, what is resolved. One in which
     // nothing is said yet is only for whom is about to.
     property var stayed: ({})
-    readonly property bool commentsShut: whole.commentsShut
+    readonly property bool commentsShut: whole.commentsShut || commentsWait
+    property bool commentsWait: false  // on this page, until they are asked for
     property string threadLit: ""  // the one that is pointed at
     property bool showResolved: false
     property string newComment: ""
@@ -740,7 +767,7 @@ Rectangle {
     function askComments() {
         var open = comments.length > resolvedCount
         showResolved = commentsShut || !open ? !open : !showResolved
-        whole.commentsShut = false
+        whole.commentsShut = commentsWait = false
     }
     onCommentsChanged: {
         var all = plainList(comments), stay = {}
@@ -751,6 +778,8 @@ Rectangle {
             if (c.resolved && (stayed[c.tag] || !resolved[c.tag] && openWere.indexOf(c.tag) >= 0)) stay[c.tag] = true
         })
         stayed = stay
+        // The first, by somebody else, is told above the page: it does not take room from who writes there.
+        if (openWere.length === 0 && all.length > resolvedCount && newComment === "" && !showResolved && Date.now() - pageOpenedAt > 1500 && caretBlock()) commentsWait = true
         openWere = all.filter(function(c) { return !c.resolved }).map(function(c) { return c.tag })
     }
 
@@ -1402,7 +1431,9 @@ Rectangle {
             stop()
             var ed = root.revealLater
             root.revealLater = null
-            if (ed && ed.activeFocus) root.revealCaret(ed)
+            // (What is written on the page it makes is drawn by another than has the keys.)
+            var on = root.caretBlock()
+            if (ed && (ed.activeFocus || on && on.ground === ed)) root.revealCaret(ed)
             if (ed) root.arrived = Date.now()
             root.hold()
         }
@@ -1673,7 +1704,8 @@ Rectangle {
         return typst && own && own.shown === t ? own.typst : t
     }
     // `t` joins the last kill when that was the key before. Elsewhere, `typst` is but words.
-    function kill(t, before, typst) {
+    // `says`: as `Markup.bareText` has it.
+    function kill(t, before, typst, says) {
         if (t === "") return
         if (emacsLast === "kill" && kills.length > 0)
             kills[0] = before ? t + kills[0] : kills[0] + t
@@ -1682,7 +1714,7 @@ Rectangle {
             if (kills.length > 60) kills.pop()
         }
         killAt = 0
-        var shown = typst && Markup.bareText(kills[0]) || kills[0]
+        var shown = typst && Markup.bareText(kills[0], kills[0] === t ? says : null) || kills[0]
         putOnClipboard(shown)
         whole.copied = typst ? { shown: shown, typst: kills[0] } : null
     }
@@ -1795,12 +1827,15 @@ Rectangle {
     }
     function updateBlockDragHover(x, y) {
         var l = leafUnder(x, y)
-        hoverDrop = (l && l.origin !== dragOrigin)
+        hoverDrop = (l && l.origin !== dragOrigin && dragged.indexOf(l.origin) < 0)
                     ? { kind: "leaf", origin: l.origin, edge: leafEdgeFor(l, x, y) }
                     : null
     }
+    // The blocks that go along: all that are chosen, if the one that is dragged is.
+    property var dragged: []
     function finishBlockDrag(x, y) {
-        var src = dragOrigin
+        var src = dragOrigin, all = dragged.length > 1 ? dragged : [src]
+        dragged = []
         // Hit-test against the layout the user is looking at, before ending
         // the drag releases any held-back layout change.
         var l = src !== "" ? leafUnder(x, y) : null
@@ -1814,10 +1849,14 @@ Rectangle {
         droppedObj = nodeByOrigin[src] ? nodeByOrigin[src].obj : ""
         moved = { obj: droppedObj, at: Date.now() }
         hold()
-        if (l && l.origin !== src)
-            hub.dropBlock(src, l.origin, edge)
-        else if (!l && below)
-            hub.dropToEnd(src)  // below the last block, inside the document column
+        if (l ? all.indexOf(l.origin) >= 0 : !below) return
+        hub.together(function() {
+            all.forEach(function(one, i) {
+                if (!l) hub.dropToEnd(one)  // below the last block, inside the document column
+                else if (i === 0) hub.dropBlock(one, l.origin, edge)
+                else hub.dropBlock(one, all[i - 1], "bottom")
+            })
+        }, all.length > 1)
     }
     function pageRowUnder(x, y) {
         var hit = null
@@ -1858,7 +1897,7 @@ Rectangle {
         Qt.callLater(takeKeys)
         if (entering) Qt.callLater(enterPage)
         entering = false
-        stayed = ({}); showResolved = false; newComment = ""
+        stayed = ({}); showResolved = commentsWait = false; newComment = ""
         // A caret in the page before would pass to a block of this one as its own goes.
         if (caretBlock()) leaveWriting()
         // Another page starts at its top, not where the last one was read to.
@@ -2161,6 +2200,8 @@ Rectangle {
         awaitedTimeout.restart()
         Qt.callLater(landCaret)  // after the layout it came with
     }
+    // The caret comes into view, now and as the page gets its size.
+    function follow() { held = null; arrived = Date.now() }
     function landCaret() {
         if (awaited && unbuilt && !root.maps.leafRegistry[awaited.obj]) build(0)
         if (!awaited || !root.maps.leafRegistry[awaited.obj]) return
@@ -2171,6 +2212,8 @@ Rectangle {
         // Undoing a number that was set in the margin opens no code: the margin shows it.
         var l = root.maps.leafRegistry[to.obj]
         if (!(l.passed && undoneAt === editSeq)) focusBlockAt(to.obj, to.caret)
+        // It is shown where it is, also once the page has its new size.
+        if (!keepScroll) follow()
         keepScroll = false
         droppedObj = ""
     }
@@ -2324,6 +2367,11 @@ Rectangle {
                     event.accepted = true
                     pageTree.make("", false)
                 }
+                else if ((event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp) && (event.modifiers & ~Qt.KeypadModifier) === 0 && !root.dagOpen) {
+                    event.accepted = true
+                    var f = docScroll.contentItem
+                    f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, f.contentY + (event.key === Qt.Key_PageDown ? 1 : -1) * (f.height - 48)))
+                }
                 // The page is there and its caret not yet.
                 else if (Date.now() - root.pageOpenedAt < 1500 && !root.pageReadOnly && root.typeAhead(event)) event.accepted = true
             }
@@ -2474,9 +2522,9 @@ Rectangle {
                         Label {
                             objectName: "openComments"
                             readonly property int count: root.comments.length - root.resolvedCount
-                            visible: root.commentsShut && count > 0 && !root.trashed.on
+                            visible: count > 0 ? root.commentsShut && !root.trashed.on : root.resolvedCount > 0 && root.threads.length === 0 && !root.trashed.on
                             leftPadding: 14
-                            text: count === 1 ? "1 comment" : count + " comments"
+                            text: count === 1 ? "1 comment" : count > 0 ? count + " comments" : root.resolvedCount + " resolved"
                             color: talkArea.containsMouse ? root.th.text : root.th.dim
                             font.family: root.proseFont
                             font.pixelSize: 12
@@ -2850,7 +2898,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 id: ghostLabel
                 anchors.centerIn: parent
-                text: root.pageDragObj !== "" ? root.titleOf(root.pageDragObj) : "moving block"
+                text: root.pageDragObj !== "" ? root.titleOf(root.pageDragObj) : (root.dragged.length > 1 ? "moving " + root.dragged.length + " blocks" : "moving block")
                 color: root.th.onAccent; font.family: root.proseFont; font.pixelSize: 12
                 font.weight: Font.Medium
             }
@@ -2936,7 +2984,8 @@ Rectangle {
         id: toast
         objectName: "toast"
         anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height - height - (errorBar.visible ? errorBar.height + 24 : 16)
+        // Over the levels at the foot of the canvas, where there is no room beside them.
+        y: parent.height - height - (errorBar.visible ? errorBar.height + 24 : root.canvasOpen && root.width - width < 640 ? 56 : 16)
         z: 900
         property color tint: root.th.accent
         property string message: ""

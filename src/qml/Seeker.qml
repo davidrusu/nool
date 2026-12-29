@@ -131,7 +131,7 @@ Rectangle {
     // Leaves the caret at the match, or where it was.
     function done(keep) {
         var n = view.flatLeaves[from.i], to = keep && at ? point() : n ? { obj: n.obj, pos: from.pos } : null
-        var open = keep ? lit : null, m = mark
+        var open = keep ? lit : null, m = mark, word = keep && at && stays ? { from: at.pos, to: at.end } : null
         if (seekField.text !== "") before = seekField.text
         if (lit && !open) lit.opened = false
         away()
@@ -139,6 +139,9 @@ Rectangle {
         if (open) open.open()
         if (m) { view.picked.carry = true; view.picked.set(m, to) }
         else { if (view.picked.active) view.picked.clear(); view.focusBlockAt(to.obj, to.pos) }
+        // Found by ⌘F it is chosen, to be written over.
+        var on = !m && word ? view.leafOf(to.obj) : null
+        if (on && on.typeset) on.pick(word.from, word.to)
         if (!keep) view.docScroll.contentItem.contentY = scrolled
     }
     Connections {

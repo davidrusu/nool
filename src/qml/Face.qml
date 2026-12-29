@@ -46,7 +46,7 @@ Item {
         return { y: l.y, h: l.h, stops: l.stops.map(function(s) { return { x: s.x, at: face.now(s.at) } }) }
     }) : []
     readonly property var things: picture ? picture.things.map(function(t) {
-        return { from: face.now(t.from), to: face.now(t.to), x: t.x, y: t.y, w: t.w, h: t.h }
+        return { from: face.now(t.from), to: face.now(t.to), x: t.x, y: t.y, w: t.w, h: t.h, says: t.says || "" }
     }) : []
     readonly property real leftmost: Math.min.apply(null, things.map(function(t) { return t.x }).concat(lines.map(function(l) { return l.stops[0].x }), width))
     function isFormula(t) { return text[t.from] === "$" }

@@ -148,7 +148,7 @@ TestCase {
     // Rows and columns come and go, around the cell that has the caret.
     function test_a_table_grows_and_shrinks() {
         var t = "a\n#table(\n  columns: 2,\n  [A], [B],\n  [c], [d],\n)", at = function(s) { return t.indexOf(s) }
-        function does(p, what, out) { var e = Markup.reshape(t, p, what, out), d = did(t, e); return d.substring(0, e.caret) + "|" + d.substring(e.caret) }
+        function does(p, what, out) { var e = Markup.reshape(t, p, what, out), d = e.steps.reduce(did, t); return d.substring(0, e.caret) + "|" + d.substring(e.caret) }
         compare(does(at("A"), "row", false), t.replace("[B],", "[B],\n  [|], [],"))
         compare(does(at("A"), "row", true), "a\n#table(\n  columns: 2,\n  [|c], [d],\n)")
         compare(does(at("d]"), "row", true), "a\n#table(\n  columns: 2,\n  [A], [|B],\n)")
@@ -167,6 +167,27 @@ TestCase {
         // Taken out over cells, those stay.
         t = "#table(\n  columns: 2,\n  [*One*], [b],\n  [cc], [d],\n)"
         compare(did(t, Markup.change(t, at("ne*"), at("c]"), "")), "#table(\n  columns: 2,\n  [*O*], [],\n  [c], [d],\n)")
+    }
+    function test_where_one_goes_on() {
+        verify(Markup.endsIndex("H#sub[2]O", 7)); verify(!Markup.endsIndex("H#sub[2]O", 6)); verify(!Markup.endsIndex("a [2] b", 4))
+        compare(Markup.pastLabel("$ a $ <eq-x>", 5), 12); compare(Markup.pastLabel("$ a $ <eq-x> on", 5), 12); compare(Markup.pastLabel("$a$ or", 3), 3)
+    }
+    // Code from elsewhere is Typst's, and a list of words with a sign is not.
+    function test_what_is_foreign() {
+        verify(!Markup.foreign("#let twice(x) = {\n  let y = x * 2\n  y\n}")); verify(!Markup.foreign("#figure(\n  table())"))
+        verify(Markup.foreign("#letters are not")); verify(Markup.foreign("# Heading\ntext")); verify(Markup.foreign("a * b"))
+    }
+    // What stays of a text is not written anew.
+    function test_the_least() {
+        function does(was, put) { var all = Markup.least(3, was, put); compare(all.reduce(did, "at " + was + " end"), "at " + put + " end"); return all.map(function(e) { return [e.pos, e.removed, e.inserted] }) }
+        compare(does("word", "*word*"), [[7, 0, "*"], [3, 0, "*"]])
+        compare(does("*word*", "word"), [[8, 1, ""], [3, 1, ""]])
+        compare(does("one", "one more"), [[6, 0, " more"]])
+        compare(does("30%", "50%"), [[3, 1, "5"]])
+        compare(does("aaa", "aa"), [[5, 1, ""]])
+        compare(does("same", "same"), [[7, 0, ""]])
+        compare(does("cat", "dog"), [[3, 3, "dog"]])
+        compare(does("ab", '#link("x")[ab]'), [[5, 0, "]"], [3, 0, '#link("x")[']])
     }
     // A star that ends nowhere is a star.
     function test_a_lone_star() {
@@ -188,6 +209,10 @@ TestCase {
         compare(Markup.bareText("```py\nx = 1\n```"), "x = 1")
         compare(Markup.bareText("so#footnote[a note] [it]"), "so (a note) [it]")
         compare(Markup.bareText("#let x = 5"), "#let x = 5")
+        function eight(from, to) { return from === 3 && to === 11 ? "8" : "" }
+        compare(Markup.bareText("So #(x * 2) or #y", eight), "So 8 or #y")
+        compare(Markup.bareText("#figure(table(columns: 2, [a], [b]), caption: [Two *by* two])"), "a\tb\nTwo by two")
+        compare(Markup.bareText("so #table(columns: 2, [a $b$], [#c])", function(from, to) { return from === 32 && to === 34 ? "5" : "no" }), "so a $b$\t5")
     }
     function test_what_goes_along() {
         var t = "= So it #emph[is].#footnote[A note.]"
@@ -224,6 +249,12 @@ TestCase {
         compare(Markup.money("$2 pi$", 5, " "), null)
         compare(Markup.money("$5$", 2, " "), null)
         compare(write("takes ~|", "5"), "takes \\~5")
+        compare(write("1:2 ~|", " "), "1:2 \\~ ")
+        // An amount whose formula nobody closed.
+        function left(t) { var e = Markup.priced(t, Markup.formulaAt(t, t.indexOf("$") + 1, t.indexOf("$") + 1)); return e ? did(t, e) : t }
+        compare(left("was $12$"), "was \\$12"); compare(left("$7.50$ each"), "\\$7.50 each"); compare(left("$5.$"), "\\$5."); compare(left("$3-4k$"), "\\$3-4k")
+        compare(left("$2 x$"), "$2 x$"); compare(left("$2x$"), "$2x$"); compare(left("$$"), "$$")
+        compare(Markup.formula("salinity"), '$"salinity"$'); compare(Markup.formula("alpha"), "$alpha$"); compare(Markup.formula("x^2"), "$x^2$"); compare(Markup.formula("x"), "$x$")
         compare(write("ana|", "@"), "ana\\@")
         compare(write("and/|", "/"), "and/\\/")
         compare(Markup.typed("https:/", 7, "/"), null)

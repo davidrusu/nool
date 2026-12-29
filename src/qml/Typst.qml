@@ -64,8 +64,8 @@ Item {
     }
     property real reach: 0     // how far down the margin goes
     property var run: []       // the blocks a thread was opened to
-    // By block, the names it is the first to miss. One that a block with a mistake would have
-    // defined is missed only because of that.
+    // By block, the names it misses. One that a block with a mistake would have defined is missed
+    // only because of that.
     property var missing: ({})
     readonly property var noName: /^unknown variable: /
     function missed(blocks) {
@@ -73,7 +73,7 @@ Item {
         view.flatLeaves.forEach(function(n) {
             var it = blocks[n.obj], wrong = it ? it.mistakes : []
             out[n.obj] = wrong.filter(function(m) { return noName.test(m.what) }).map(function(m) { return m.what.replace(noName, "") })
-                .filter(function(name) { return !known[name] && (known[name] = true) })
+                .filter(function(name, i, all) { return !known[name] && all.indexOf(name) === i })
             if (wrong.length === 0) return
             var let_ = /#let\s+([^\s=(]+)/g, m, l = view.leafOf(n.obj), t = l ? l.plainText() : ""
             while ((m = let_.exec(t))) known[m[1]] = true
@@ -108,6 +108,8 @@ Item {
     function tidyNow() {
         var end = 0, first = null, names = []
         var tie = function() { if (first) first.strand = names.join(", ") || "\u2026"; first = null; names = [] }
+        // Behind the DAG or the canvas nothing has its place: it is done once the page is back.
+        if (view.dagOpen || view.canvasOpen) return
         view.leaves().forEach(function(l) {
             var y = l.mapToItem(view.blocksHost, 0, l.defs.beside).y
             if (roomy && l.defs.visible && l.defs.height > 0) {
@@ -330,7 +332,7 @@ Item {
                 return { y: l.top * u, h: l.height * u, stops: stops }
             }),
             things: view.plainList(p.things).map(function(t) {
-                return { from: t.start, to: t.end, x: t.x * u, y: t.y * u, w: t.width * u, h: t.height * u }
+                return { from: t.start, to: t.end, x: t.x * u, y: t.y * u, w: t.width * u, h: t.height * u, says: t.says || "" }
             }),
             links: view.plainList(p.links).map(function(l) { return { to: l.to, x: l.x * u, y: l.y * u, w: l.width * u, h: l.height * u } }),
         }

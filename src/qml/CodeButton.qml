@@ -4,6 +4,6 @@ import QtQuick
 SideButton {
     property var leaf
     code: true
-    words: leaf.opened ? "hide code" : "code"
+    words: (leaf.opened ? "hide code" : "code") + (view.mac ? "  ⌘/" : "  Ctrl+/")
     onAct: leaf.turnCode()
 }

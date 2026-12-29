@@ -335,59 +335,70 @@ function tableAt(t, p) {
     return { from: k.from, raw: k.raw, wide: wide, each: each, columns: { from: k.from + m.index + m[0].length - m[1].length, to: k.from + m.index + m[0].length },
              cells: all.map(function(c) { return { from: k.from + c.from, to: k.from + c.to } }) }
 }
-// The table around `p` with one more row or column behind its own, or without that one.
+// The table around `p` with one more row or column behind its own, or without that one: each place it
+// changes on its own, from the back to the front, for what others write in a cell to stay in it.
 function reshape(t, p, what, out) {
     var g = tableAt(t, p)
     if (!g) return null
     var n = g.cells.findIndex(function(c) { return c.from <= p && p <= c.to })
     if (n < 0) return null
-    var row = Math.floor(n / g.wide), col = n % g.wide, high = g.cells.length / g.wide, end = g.columns.to
-    // Out of the text from the back to the front, so that what is before stays where it is.
-    var last = g.cells[g.cells.length - 1].to + 1, s = t.substring(g.columns.from, last), at = function(q) { return q - g.columns.from }
+    var row = Math.floor(n / g.wide), col = n % g.wide, high = g.cells.length / g.wide
     function whole(i) { return { from: i === 0 ? g.cells[i].from - 1 : g.cells[i - 1].to + 1, to: g.cells[i].to + 1 } }
-    var caret = g.cells[n].from
+    function step(from, to, put) { return { pos: from, removed: to - from, inserted: put } }
     // Above or before is after the one before it, but for the first.
     if (what === "above" && row > 0) return reshape(t, g.cells[n - g.wide].from, "row")
     if (what === "before" && col > 0) return reshape(t, g.cells[n - 1].from, "column")
     if (what === "above") {
         var top = g.cells[0].from - 1, heads = /table\.header\(\s*$/.exec(t.substring(g.columns.to, top))
         if (heads) return null  // nothing is over the heading
-        var line = new Array(g.wide + 1).join("[], ").slice(0, -1) + "\n  "
-        return { pos: top, removed: 0, inserted: line, caret: top + 1 }
+        return { steps: [step(top, top, new Array(g.wide + 1).join("[], ").slice(0, -1) + "\n  ")], caret: top + 1 }
     }
     if (what === "row" && !out) {
-        var q = g.cells[row * g.wide + g.wide - 1].to + 1, closed = row === 0 && /table\.header\([^)]*$/.test(t.substring(g.columns.to, g.cells[0].from)) && /^\s*,?\s*\)/.exec(t.substring(q)), put = ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2)
+        var q = g.cells[row * g.wide + g.wide - 1].to + 1, put = ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2)
         // Under a heading, and not in it.
-        if (closed) return { pos: q + closed[0].length, removed: 0, inserted: put, caret: q + closed[0].length + 5 }
-        s = s.substring(0, at(q)) + put + s.substring(at(q))
-        caret = q + 5
-    } else if (what === "row") {
-        if (high < 2) return null
-        var a = whole(row * g.wide), b = whole(row * g.wide + g.wide - 1)
-        // The first row leaves its beginning to the next.
-        var to = row === 0 ? g.cells[g.wide].from - 1 : b.to
-        s = s.substring(0, at(a.from)) + s.substring(at(to))
-        caret = row === 0 ? a.from + 1 : g.cells[(row - 1) * g.wide + col].from
-    } else {
-        if (out && g.wide < 2) return null
-        for (var r = high - 1; r >= 0; r--) {
-            var i = r * g.wide + col, c = whole(i)
-            if (what === "before") s = s.substring(0, at(g.cells[i].from) - 1) + "[], " + s.substring(at(g.cells[i].from) - 1)
-            else if (!out) s = s.substring(0, at(c.to)) + ", []" + s.substring(at(c.to))
-            else if (i === 0) s = s.substring(0, at(c.from)) + s.substring(at(g.cells[1].from - 1))
-            else s = s.substring(0, at(c.from)) + (col === 0 ? t.substring(c.from, g.cells[i].from - 1) + s.substring(at(g.cells[i + 1].from - 1)) : s.substring(at(c.to)))
-        }
-        var wide = g.wide + (out ? -1 : 1), each = g.each && g.each.slice()
-        if (each) each.splice(out || what === "before" ? col : col + 1, out ? 1 : 0, "auto")
-        if (each && out) each = g.each.filter(function(_, i) { return i !== col })
-        var says = each ? "(" + each.join(", ") + (each.length === 1 ? ",)" : ")") : String(wide)
-        s = says + s.substring(end - g.columns.from)
-        // Where that is after all this: the same row, beside it.
-        var now = t.substring(0, g.columns.from) + s + t.substring(last), then = tableAt(now, g.from + 1)
-        var to_ = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : what === "before" ? col : col + 1)]
-        caret = to_ ? to_.from : g.from
+        var closed = row === 0 && /table\.header\([^)]*$/.test(t.substring(g.columns.to, g.cells[0].from)) && /^\s*,?\s*\)/.exec(t.substring(q))
+        if (closed) q += closed[0].length
+        return { steps: [step(q, q, put)], caret: q + 5 }
     }
-    return { pos: g.columns.from, removed: last - g.columns.from, inserted: s, caret: caret }
+    if (what === "row") {
+        if (high < 2) return null
+        var a = whole(row * g.wide).from
+        // The first row leaves its beginning to the next.
+        return { steps: [step(a, row === 0 ? g.cells[g.wide].from - 1 : whole(row * g.wide + g.wide - 1).to, "")],
+                 caret: row === 0 ? a + 1 : g.cells[(row - 1) * g.wide + col].from }
+    }
+    if (out && g.wide < 2) return null
+    var steps = []
+    for (var r = high - 1; r >= 0; r--) {
+        var i = r * g.wide + col, c = whole(i), first = g.cells[i].from - 1
+        if (what === "before") steps.push(step(first, first, "[], "))
+        else if (!out) steps.push(step(c.to, c.to, ", []"))
+        else steps.push(col === 0 ? step(first, g.cells[i + 1].from - 1, "") : step(c.from, c.to, ""))
+    }
+    var wide = g.wide + (out ? -1 : 1), each = g.each && g.each.slice()
+    if (each && out) each.splice(col, 1)
+    else if (each) each.splice(what === "before" ? col : col + 1, 0, "auto")
+    steps.push(step(g.columns.from, g.columns.to, each ? "(" + each.join(", ") + (each.length === 1 ? ",)" : ")") : String(wide)))
+    // Where that is after all this: the same row, beside it.
+    var then = tableAt(taken(t, steps), g.from + 1)
+    var to = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : what === "before" ? col : col + 1)]
+    return { steps: steps, caret: to ? to.from : g.from }
+}
+function taken(t, steps) { return steps.reduce(function(s, e) { return s.substring(0, e.pos) + e.inserted + s.substring(e.pos + e.removed) }, t) }
+// `was` at `pos` made `put`, without touching what is in both: what others write there meanwhile stays
+// where it was meant. What is only put around it, or taken from around it, is two steps, the later first.
+function least(pos, was, put) {
+    var a = 0, b = 0, n = Math.min(was.length, put.length), i
+    while (a < n && was[a] === put[a]) a++
+    while (b < n - a && was[was.length - 1 - b] === put[put.length - 1 - b]) b++
+    was = was.substring(a, was.length - b)
+    put = put.substring(a, put.length - b)
+    pos += a
+    if (was !== "" && (i = put.indexOf(was)) >= 0)
+        return [{ pos: pos + was.length, removed: 0, inserted: put.substring(i + was.length) }, { pos: pos, removed: 0, inserted: put.substring(0, i) }]
+    if (put !== "" && (i = was.indexOf(put)) >= 0)
+        return [{ pos: pos + i + put.length, removed: was.length - i - put.length, inserted: "" }, { pos: pos, removed: i, inserted: "" }]
+    return [{ pos: pos, removed: was.length, inserted: put }]
 }
 // Tab in a table: the next cell, chosen; behind the last one, a new row.
 function nextCell(t, p, by) {
@@ -738,6 +749,21 @@ function money(t, p, c) {
     if (!/^\d[\d.,]*[kKmMbB]?(,? (and|or|for|to|per|each|of|on|in|a|an|at|by|from|with|if|than|plus|but|which|is|was|more|less|\(\w+)|[.!?])$/.test(m)) return null
     return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m + " ", caret: f.from + m.length + 3 }
 }
+// Behind an equation it is behind its label.
+function pastLabel(t, p) { var m = t[p - 1] === "$" ? /^\s*<[\w:.-]+>/.exec(t.substring(p)) : null; return m ? p + m[0].length : p }
+// Whether `p` is at the end of a small index, x₂ or R², which a space ends.
+function endsIndex(t, p) { return t[p] === "]" && /#(sub|super)\[[^\[\]]+$/.test(t.substring(0, p)) }
+// `raw` as a formula, or a formula as what is in it: words stay words, but for the names of signs.
+function formula(raw) {
+    var word = /^[A-Za-z\u00C0-\u024F]{2,}([ -][A-Za-z\u00C0-\u024F]+)*$/.test(raw)
+        && !/^(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|sum|product|integral|infinity|sin|cos|tan|exp|log|ln|lim|min|max|det|dot|times|plus|minus|partial|nabla|sqrt|RR|NN|ZZ|QQ|CC)$/i.test(raw)
+    return word ? '$"' + raw + '"$' : "$" + raw + "$"
+}
+// A formula that is left with nothing but an amount in it, and whose end nobody typed: $12.
+function priced(t, f) {
+    var m = t.substring(f.from + 1, f.to - 1)
+    return /^\d[\d.,]*[kKmMbB]?(-\d[\d.,]*[kKmMbB]?)?[.,;:!?)]?$/.test(m) ? { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m } : null
+}
 // What is written in Markdown by habit, once `c` at `p` ends it.
 function habit(t, p, c) {
     var s = lineStart(t, p), line = t.substring(s, p), m, put
@@ -754,7 +780,7 @@ function habit(t, p, c) {
     // Words in angle brackets are a label only behind what can have one.
     if (c === " " && (m = /[^\s\\$)\]] +<([\w:.-]+)>$/.exec(line)) && !/^\s*=/.test(line)) return { pos: p - m[1].length - 2, removed: m[1].length + 2, inserted: "\\<" + m[1] + "> ", caret: p + 2 }
     // Signs that are something else to Typst: about 5, an address of a mail, no comment.
-    if (/[^\s~]/.test(c) && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
+    if (c !== "~" && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
     // Something to be done.
     if (c === " " && (m = /^\s*(?:[-+] +)?(\\?\[([ xX]?)\\?\])$/.exec(line)) && !inside(t, p)) {
         put = (/[-+]/.test(line) ? "" : "- ") + (/x/i.test(m[2]) ? "☑ " : "☐ ")
@@ -836,15 +862,17 @@ function begin(t, p, c) {
     }
 }
 // Whether `t`, from elsewhere, has signs in it that Typst reads as its own: the hub says it in Typst then.
-function foreign(t) { return !/^\s*(https?:\/\/|mailto:)\S+\s*$/.test(t) && /[\n\t\\#$*_`<@~\[\]|]|\/\/|^\s*([-=+\/>\u2022\u25cf\u25aa\u2023\u00b7\u25e6]+|\d+[.)])\s/.test(t) }
+// (Code of its own is not: it begins as only that does.)
+function foreign(t) { return !/^\s*#(let|set|show|import|include|context|for|if|while|figure|table|grid|image|align|box|block|link|footnote|outline|bibliography)\b\s*[^\s]/.test(t) && !/^\s*(https?:\/\/|mailto:)\S+\s*$/.test(t) && /[\n\t\\#$*_`<@~\[\]|]|\/\/|^\s*([-=+\/>\u2022\u25cf\u25aa\u2023\u00b7\u25e6]+|\d+[.)])\s/.test(t) }
 // `t` as nothing but text.
 function literal(t) {
     return t.replace(/\r\n?/g, "\n").split(/(https?:\/\/[^\s\]]+)/).map(function(s, i) {
         return i % 2 ? s : s.replace(/[\\#$*_`<@~\[\]]/g, "\\$&").replace(/\/\//g, "/\\/").replace(/(^|\n)([ \t]*)(?=(=+|[-+\/]|\d+\.)[ \t])/g, "$1$2\\")
     }).join("").replace(/([^\n])\n(?=[^\n])/g, "$1 \\\n")
 }
-// What is copied to be pasted elsewhere: the words, without the marks.
-function bareText(t) {
+// What is copied to be pasted elsewhere: the words, without the marks. `says(from, to)`: what the
+// code there comes to on the page, if that is known.
+function bareText(t, says) {
     var out = "", open = [], nth = 0
     seen(t).forEach(function(k) {
         var r = k.raw, m
@@ -861,9 +889,13 @@ function bareText(t) {
             m = open.pop() || { end: "" }
             out += m.to === undefined ? m.end : /^nool:/.test(m.to) || out.substring(m.at) === m.to ? "" : " (" + m.to + ")"
         } else if (k.kind === "code" && !/^(\/\/|<)/.test(r)) {
-            var g = tableAt(r, 0)
-            if ((m = /^(`+)([^]*?)\1$/.exec(r))) out += m[1].length > 2 ? m[2].replace(/^\w*\n?|\n$/g, "") : m[2]
-            else if (g) g.cells.forEach(function(c, i) { out += (i === 0 ? "" : i % g.wide ? "\t" : "\n") + bareText(r.substring(c.from, c.to)).replace(/\s+/g, " ") })
+            var g = tableAt(r, 0), come = says && r[0] === "#" ? says(k.from, k.from + r.length) : ""
+            if (come && !/^#image\(/.test(r) && !g) out += come
+            else if ((m = /^(`+)([^]*?)\1$/.exec(r))) out += m[1].length > 2 ? m[2].replace(/^\w*\n?|\n$/g, "") : m[2]
+            else if (g) {
+                g.cells.forEach(function(c, i) { out += (i === 0 ? "" : i % g.wide ? "\t" : "\n") + bareText(r.substring(c.from, c.to), says && function(from, to) { return says(k.from + c.from + from, k.from + c.from + to) }).replace(/\s+/g, " ") })
+                if ((m = /caption:\s*\[([^\]]*)\]/.exec(r.substring(g.cells[g.cells.length - 1].to)))) out += "\n" + bareText(m[1])
+            }
             else if (/^#(figure|image)\(/.test(r)) out += (m = /caption:\s*\[([^\]]*)\]/.exec(r)) ? bareText(m[1]) : ""
             else if (/^#line\(/.test(r)) out += "---"
             else out += r
@@ -878,8 +910,7 @@ function pour(t, p, text) {
     if (n < 0) return null
     var col = n % g.wide, row = Math.floor(n / g.wide), wide = col + Math.max.apply(null, rows.map(function(r) { return r.length }))
     function grow(at, what) {
-        var e = reshape(now, at.from, what)
-        now = now.substring(0, e.pos) + e.inserted + now.substring(e.pos + e.removed)
+        now = taken(now, reshape(now, at.from, what).steps)
         g = tableAt(now, g.from + 1)
     }
     while (g && g.wide < wide) grow(g.cells[g.wide - 1], "column")

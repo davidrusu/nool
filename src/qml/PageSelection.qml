@@ -158,6 +158,9 @@ Item {
     function moves(cmd) { return cmd !== "" && motions.some(function(m) { return m[0] === cmd }) }
     // { cmd, extend } for a key that moves the caret; null for any other.
     function motion(event) {
+        // (Which keys those are on a Mac not every platform plugin says.)
+        if (page.mac && (event.key === Qt.Key_Up || event.key === Qt.Key_Down) && (event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) === Qt.ControlModifier)
+            return { cmd: event.key === Qt.Key_Up ? "docStart" : "docEnd", extend: (event.modifiers & Qt.ShiftModifier) !== 0 }
         for (var i = 0; i < motions.length; i++) {
             if (event.matches(motions[i][1])) return { cmd: motions[i][0], extend: true }
             if (event.matches(motions[i][2])) return { cmd: motions[i][0], extend: false }
@@ -189,7 +192,20 @@ Item {
                      lang: p.leaf.language, c: Blocks.slice(all, p.from, p.to) }
         }))
     }
-    function copy() { page.emacsLast = ""; page.kill(markdown(), false, parts().some(function(p) { return p.leaf.typeset })) }
+    function copy() {
+        page.emacsLast = ""
+        page.kill(markdown(), false, parts().some(function(p) { return p.leaf.typeset }), says)
+    }
+    // What the code at `from` to `to` in `markdown()` comes to.
+    function says(from, to) {
+        var at = 0, some = parts().filter(function(p) { return p.whole || p.from < p.to })
+        for (var i = 0; i < some.length; i++) {
+            var p = some[i], begin = p.whole ? 0 : p.from, n = (p.whole ? p.leaf.plainText().length : p.to) - begin
+            if (from <= at + n) return p.leaf.says(begin + from - at, begin + to - at)
+            at += n + 2
+        }
+        return ""
+    }
     function cut() { copy(); remove(true) }
     // Takes it out: the caret stands where it was, which is answered ({ obj, pos }).
     // `stay`: where whole blocks were an empty one is left, to put them back in.
@@ -370,6 +386,8 @@ Item {
     function press(x, y, shift) {
         if (bar.visible && bar.contains(bar.mapFromItem(page, x, y))) return
         var leaf = page.leafUnder(x, y), was = active ? anchor : page.caretAnchor()
+        // By the handle of one of them all are moved.
+        if (active && leaf && leaf.mapFromItem(page, x, y).x < -4 && parts().some(function(p) { return p.leaf === leaf })) return
         pressed = leaf && !leaf.isFigure && leaf.inText(x, y) ? { obj: leaf.object, pos: leaf.posAt(x, y) } : null
         if (shift && pressed && was && (active || was.obj !== pressed.obj)) {
             var to = pressed

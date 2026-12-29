@@ -1095,11 +1095,11 @@ Item {
             verify(win.item.pagesWithCode.indexOf(v().currentPage) >= 0)
             v().typst.toggleCode()
             tryVerify(function() { return l("m1").hidden && l("m0").faceOnly && win.item.pagesWithCode === "" })
-            // A mistake is told once, in the margin of the first block that has it.
+            // A name nobody knows is told in the margin of each block that has it.
             backend.broken = true
             v().typst.ask()
             tryVerify(function() { return l("m1").made.old && says(l("m0"), "unknown variable: bad") })
-            verify(l("m1").hidden && l("m1").defs.mistake === "" && l("m3").faceOnly)
+            verify(l("m1").hidden && l("m1").defs.mistake !== "" && l("m3").faceOnly)
             backend.broken = false
             v().typst.ask()
             tryVerify(function() { return !l("m1").made.old && l("m0").defs.mistake === "" })

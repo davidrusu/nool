@@ -64,7 +64,9 @@ Item {
             hints.offers = all
             // What is a name as it stands is not made another: Return is a new line after it, or its brackets.
             var whole = wanted ? -1 : all.findIndex(function(o) { return o.label === word })
-            if (whole >= 0 && word !== "") hints.active = all[whole].put === word ? -1 : whole
+            // (`#show heading: smallcaps`: the function itself.)
+            var named = /#?show\b[^\n]*:\s*$/.test(t.substring(0, r.from))
+            if (whole >= 0 && word !== "") hints.active = named || all[whole].put === word ? -1 : whole
             else if (all.length > 0 && (wanted || word !== "" && all[0].label.replace(/^"/, "").toLowerCase().indexOf(word.replace(/^"/, "").toLowerCase()) === 0)) hints.active = 0
             hints.place(leaf, r.from)
             rows.positionViewAtBeginning()

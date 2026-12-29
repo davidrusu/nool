@@ -27,15 +27,6 @@ Row {
         ToolTip.delay: 600
         ToolTip.text: view.sidebarOpen ? "hide the page list" : "the page list"
     }
-    Parts.KbTool {
-        view: tools.view
-        text: "zoom out"
-        visible: !view.canvasOpen
-        onClicked: view.zoomOutToCanvas()
-        ToolTip.visible: hovered
-        ToolTip.delay: 600
-        ToolTip.text: "out to the card, then its board (Esc)"
-    }
     // The canvas's history, in place of the DAG if that is open.
     Parts.KbTool {
         view: tools.view
@@ -72,6 +63,19 @@ Row {
         ToolTip.visible: hovered
         ToolTip.delay: 600
         ToolTip.text: "every change to boards and their layout, across the space"
+    }
+    // Where it is, whatever is open: pressed again, it goes on out.
+    Parts.KbTool {
+        view: tools.view
+        text: "zoom out"
+        onClicked: {
+            if (!view.canvasOpen) view.zoomOutToCanvas()
+            else if (view.spaceDagOpen) view.spaceDagOpen = false
+            else view.canvasView.stepOut()
+        }
+        ToolTip.visible: hovered
+        ToolTip.delay: 600
+        ToolTip.text: view.canvasOpen ? "out to the board around it (Esc)" : "out to the card, then its board (Esc)"
     }
     Parts.KbTool {
         view: tools.view

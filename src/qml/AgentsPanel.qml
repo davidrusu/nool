@@ -45,12 +45,12 @@ Panel {
         problem = ""
         hub.direct(what, args, then || function() { ap.read() }, function(e) { ap.problem = ap.said(e); ap.read() })
     }
-    // Whoever lets them in means the space they are in, if nothing was said of it before.
+    // Whoever lets them in means the space they are in: with what they were let do there last, if anything was said of it.
     function letIn(on) {
         var here = spaces.find(function(s) { return s.space === ap.space })
-        tell("agents_set", { on: on }, on && here && here.may === "nothing" ? function() { ap.letDo(ap.space, "edit") } : undefined)
+        tell("agents_set", { on: on }, on && here && here.may === "nothing" ? function() { ap.letDo(ap.space, (ap.view.whole.kept[ap.space] || {}).agents || "edit") } : undefined)
     }
-    function letDo(space, may) { tell("agents_let", { space: space, may: may }) }
+    function letDo(space, may) { view.whole.keep({ agents: may }, space); tell("agents_let", { space: space, may: may }) }
     Timer { interval: 2000; repeat: true; running: ap.opened && ap.on; onTriggered: ap.read() }
 
     contentItem: Item {

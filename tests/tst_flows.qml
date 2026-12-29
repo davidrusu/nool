@@ -1062,6 +1062,19 @@ Item {
             compare(f.text, "half a thought")
             backend.comments = []
         }
+        // The first comment by somebody else takes no room from who writes; it is told above the page.
+        function test_a_first_comment_waits_while_one_writes() {
+            backend.comments = []
+            startAt(["text"], "1", 0)
+            wait(100)
+            view.item.pageOpenedAt = 0
+            view.item.openWere = []
+            backend.comments = [{ tag: "e".padEnd(64, "0"), thread_obj: "e".padEnd(64, "0"), fragments: [], messages: [{ author: "bo", text: "peer" }] }]
+            tryVerify(function() { return view.item.commentsShut })
+            view.item.askComments()
+            verify(!view.item.commentsShut)
+            backend.comments = []
+        }
         // Each run of one person's messages is headed by their name; unsigned
         // (older) messages show bare.
         function test_comment_messages_show_their_authors() {
@@ -1069,6 +1082,8 @@ Item {
                                   messages: [{ author: "ana", text: "one" }, { author: "ana", text: "two" },
                                              { author: "bo", text: "three" }, { author: "", text: "old" }] }]
             startAt(["text"], "1", 0)
+            wait(100)
+            if (view.item.commentsShut) view.item.askComments()
             wait(100)
             var shown = []
             function walk(it) {

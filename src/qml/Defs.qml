@@ -25,7 +25,8 @@ Column {
     property bool all: false
     readonly property int few: 3
     readonly property var rows: {
-        var rows = !made ? [] : mistake === "" ? leaf.defined : leaf.defined.filter(function(r) { return r.depth === 0 && Markup.settingOf(leaf.textNow, r.path) })
+        // (What was half typed as it last ran is no name any more.)
+        var rows = !made ? [] : made.old && mistake === "" ? leaf.defined.filter(function(r) { return new RegExp("(^|[^\\w-])" + r.path.split("/")[0].replace(/[^\w-]/g, "\\$&") + "($|[^\\w-])").test(leaf.textNow) }) : mistake === "" ? leaf.defined : leaf.defined.filter(function(r) { return r.depth === 0 && Markup.settingOf(leaf.textNow, r.path) })
         var isFn = function(r) { return r.depth === 0 && r.name !== r.path }
         var fns = rows.filter(isFn)
         if (all || fns.length <= few + 1) return rows
@@ -238,7 +239,7 @@ Column {
             Row {
                 id: words
                 objectName: "def:" + line.def.path
-                readonly property real room: defs.width - line.def.depth * 12 - arrow.width
+                readonly property real room: defs.width - line.def.depth * 12 - arrow.width - (defs.hidden && line.index === 0 ? 24 : 0)  // beside its button
                 Item { width: line.def.depth * 12; height: 1 }
                 Label {
                     id: arrow
@@ -262,8 +263,10 @@ Column {
                 Label {
                     id: value
                     textFormat: Text.PlainText
+                    // A length as it is written, and not in points.
+                    readonly property string asWritten: { var n = line.def.depth === 0 && /\dpt$/.test(line.def.value) ? Markup.settingOf(defs.leaf.textNow, line.def.path) : null; return n && n.unit !== "" ? n.text : "" }
                     readonly property bool turns: defs.turning !== null && defs.turning.name === line.def.path
-                    text: turns ? "  " + defs.turned : line.def.value !== "" ? "  " + line.def.value : ""
+                    text: turns ? "  " + defs.turned : asWritten !== "" ? "  " + asWritten : line.def.value !== "" ? "  " + line.def.value : ""
                     width: Math.max(0, Math.min(implicitWidth, words.room - name.width - many.implicitWidth))
                     elide: Text.ElideRight
                     color: turns || area.plain ? defs.view.th.text : defs.view.th.dimmer
@@ -335,7 +338,7 @@ Column {
         // By a key: back to the block, or to the page.
         function leave() {
             if (defs.aside) defs.writer.forceActiveFocus()
-            else defs.view.focusBlockAt(defs.leaf.object, defs.leaf.caretPos())
+            else defs.view.leaveWriting()
         }
         Row {
             id: said

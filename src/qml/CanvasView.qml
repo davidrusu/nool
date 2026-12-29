@@ -3689,6 +3689,8 @@ Item {
                 Rectangle {
                     width: openRow.implicitWidth + 26
                     height: 32
+                    // On a card that is wide enough for it; a click on that does the same.
+                    visible: nf.width * nf.c.px >= width
                     radius: 9
                     color: openArea.containsMouse ? Qt.darker(cv.primary, 1.08) : cv.primary
                     Row {

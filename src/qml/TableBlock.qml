@@ -212,7 +212,7 @@ Item {
                             Keys.onPressed: function(event) {
                                 var tab = event.key === Qt.Key_Tab ? 1 : event.key === Qt.Key_Backtab ? -1 : 0, on = cursorPosition
                                 if (tab !== 0) { commit(); tbl.goOn(tableRow.index, index, tab); event.accepted = true; return }
-                                if (event.key === Qt.Key_Escape) { event.accepted = true; view.takeKeys(); return }
+                                if (event.key === Qt.Key_Escape) { event.accepted = true; commit(); view.zoomOutToCanvas(); return }
                                 if (event.matches(StandardKey.Paste) && !readOnly) {
                                     var clip = view.fromClipboard()
                                     if (/[\t\n]/.test(clip.trim())) { event.accepted = true; tbl.pour(tableRow.index, index, clip); return }

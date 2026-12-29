@@ -1208,7 +1208,7 @@ public:
                 q.inserted = r.inserted;
                 q.base = base_of(r.object, r.base);
                 if (auto ok = ok_of(c->kb_edit(q), e)) {
-                    if (r.base) chain_[r.object] = {*r.base, ok->rev};
+                    if (r.base) typed_on(r.object, *r.base, ok->rev);
                     applied_locked(r.object, r.seq);
                     return true;  // the hub's frame echo refreshes the view
                 }
@@ -1272,10 +1272,10 @@ public:
             q.base = base_of(r.object, r.base);
             auto ok = ok_of(c.kb_split_block(q), e);
             if (!ok) return false;
-            if (r.base) chain_[r.object] = {*r.base, ok->rev};
+            if (r.base) typed_on(r.object, *r.base, ok->rev);
             const std::string made = hex(ok->made);
             applied_locked(made, r.seq);
-            chain_[made] = {0, ok->made_rev};
+            typed_on(made, 0, ok->made_rev);
             return true;
         });
     }
@@ -1294,7 +1294,7 @@ public:
             q.into_base = base_of(r.into, r.into_base);
             auto ok = ok_of(c.kb_join_block(q), e);
             if (!ok) return false;
-            if (r.into_base) chain_[r.into] = {*r.into_base, ok->rev};
+            if (r.into_base) typed_on(r.into, *r.into_base, ok->rev);
             chain_.erase(r.object);
             return true;
         });
@@ -1947,6 +1947,7 @@ public:
                     to.y = t.y;
                     to.width = t.width;
                     to.height = t.height;
+                    to.says = t.says;
                 }
                 u.picture = std::move(p);
             }
@@ -2589,7 +2590,11 @@ private:
         if (!st) return;
         const auto& v = st.value();
         max_frame_ = v.max_frame;
-        if (with_network) net_status_ = status_of(v.network, v.detail, net_msg_);
+        if (with_network) {
+            net_status_ = status_of(v.network, v.detail, net_msg_);
+            // Who went offline still is, after a restart.
+            set(view_.offline, patch_.offline, v.network == hw::Network_state::Offline);
+        }
         if (dropped_seen_ && v.dropped_frames > *dropped_seen_) {
             ui::Error_event ev;
             ev.message = "An edit was too large for the network: it is saved here but did not reach peers";
@@ -2616,8 +2621,18 @@ private:
     // The hub's version behind a position from the view.
     std::optional<std::uint64_t> base_of(const std::string& obj, const std::optional<std::uint64_t>& took) const {
         if (!took) return std::nullopt;
-        const auto it = chain_.find(obj);
-        return it != chain_.end() && it->second.took == *took ? it->second.now : *took;
+        if (const auto it = chain_.find(obj); it != chain_.end())
+            for (const auto& c : it->second)
+                if (c.took == *took) return c.now;
+        return took;
+    }
+
+    // Where a caret was is asked of a version after one has typed on from the next.
+    void typed_on(const std::string& obj, std::uint64_t took, std::uint64_t now) {
+        auto& all = chain_[obj];
+        std::erase_if(all, [&](const Chain& c) { return c.took == took; });
+        all.push_front({took, now});
+        if (all.size() > 8) all.pop_back();
     }
 
     void rebuild_locked(HubClient& c) {
@@ -3070,13 +3085,13 @@ private:
     Seqs applied_seq_;
     Seqs reported_seq_;
     std::uint64_t layout_seq_ = 0;  // the last of its gestures on the page's blocks, likewise
-    // Per block object: the version the view last took, and the hub's number for that version
-    // with this view's edits since. The view need not hear that number to type on.
+    // Per block object: the versions the view last took, the newest first, and the hub's number for
+    // each with this view's edits since. The view need not hear that number to type on.
     struct Chain {
         std::uint64_t took = 0;
         std::uint64_t now = 0;
     };
-    std::map<std::string, Chain> chain_;
+    std::map<std::string, std::deque<Chain>> chain_;
     std::map<std::string, Upload> uploads_;
     // A window in two halves has a session for each, and is one person: the one who is where the
     // last of them said.

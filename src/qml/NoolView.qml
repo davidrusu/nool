@@ -44,6 +44,10 @@ Rectangle {
     }
     function close(seat) {
         if (!two) return
+        shut(seat)
+        keepBeside()
+    }
+    function shut(seat) {
         var it = seats[seat]
         here = 1 - seat
         onLeft = 1 - seat
@@ -76,15 +80,39 @@ Rectangle {
     property string places: "{}"
     readonly property var kept: { try { return JSON.parse(places) } catch (e) { return {} } }
     function placeIn(space) { return (kept[space] || {}).here || null }
-    function keepPlace(here) {
-        var all = Object.assign({}, kept)
-        all[space] = { here: here, at: Date.now() }
+    function keep(what, of) {
+        var all = Object.assign({}, kept), it = of || space
+        all[it] = Object.assign({}, kept[it], what)
         places = JSON.stringify(all)
+    }
+    function keepPlace(here) { keep({ here: here, at: Date.now() }) }
+    // And what was beside it: { at (Trail.whereabouts), left, share }.
+    function keepBeside() { if (space !== "") keep({ beside: two ? { at: other.trail.whereabouts(), left: onLeft !== here, share: share } : null }) }
+    // Once the first side is where it was.
+    function putBeside() {
+        var was = canSplit && !two && kept[space] ? kept[space].beside : null
+        if (!was) return
+        share = was.share
+        split(was.at)
+        if (was.left) onLeft = 1 - here
+    }
+    onTwoChanged: if (two) beside.restart()
+    onHereChanged: beside.restart()
+    Timer { id: beside; interval: 600; onTriggered: if (whole.two) whole.keepBeside() }
+    Connections {
+        target: whole.other
+        function onCurrentPageChanged() { beside.restart() }
+        function onCanvasOpenChanged() { beside.restart() }
+    }
+    Connections {
+        target: whole.other ? whole.other.docScroll.contentItem : null
+        function onContentYChanged() { beside.restart() }
     }
     function leaveSpace() {
         keepPlace(side.trail.here())
+        keepBeside()
         lastSpace = ""
-        if (two) close(1 - here)
+        if (two) shut(1 - here)
         side.hub.leaveSpace()
     }
     function holds(it, item) {
@@ -138,9 +166,28 @@ Rectangle {
     }
     Component.onCompleted: {
         if (handle === "") handle = rollHandle()
+        // What the pointer is told of things, everywhere: a soft label, as beside the blocks.
+        var tip = ToolTip.toolTip
+        if (tip) {
+            tip.background = tipGround.createObject(tip)
+            tip.contentItem = tipWords.createObject(tip, { tip: tip })
+            tip.leftPadding = tip.rightPadding = 8
+            tip.topPadding = tip.bottomPadding = 4
+        }
         first.open(null)
     }
 
+    Component { id: tipGround; Rectangle { color: whole.th.bg; radius: 6; border.color: whole.th.border } }
+    Component {
+        id: tipWords
+        Text {
+            property var tip
+            textFormat: Text.PlainText
+            text: tip ? tip.text : ""
+            color: whole.th.textSoft
+            font.family: whole.proseFont; font.pixelSize: 12
+        }
+    }
     Settings {
         category: "nool"
         property alias lightTheme: whole.light
@@ -167,7 +214,7 @@ Rectangle {
         bg: "#fffefc", panel: "#fbf9f5", header: "#fffefc", card: "#f6f3ee", hover: "#efebe4", border: "#e8e3da",
         sel: "#f8dccf", selDown: "#f0c3b0", off: "#ece8e1",
         text: "#1f1b17", textMid: "#3b3530", textSoft: "#544d46",
-        dim: "#675f57", dimmer: "#786f66", faint: "#bbb3a8", handle: "#d8d1c7",
+        dim: "#675f57", dimmer: "#786f66", faint: "#bbb3a8", handle: "#b5aca0",
         green: "#17773e", greenBg: "#e0f5e5",
         red: "#c93333", redBg: "#fde7e5", redText: "#a02626",
         amber: "#8a5808", amberBg: "#fff1cf", amberText: "#764a05",
@@ -180,7 +227,7 @@ Rectangle {
         bg: "#191715", panel: "#1e1b19", header: "#191715", card: "#262320", hover: "#2f2b27", border: "#37322d",
         sel: "#55301f", selDown: "#754430", off: "#2a2623",
         text: "#f2ede7", textMid: "#d8d1c8", textSoft: "#bdb5ab",
-        dim: "#9e958b", dimmer: "#91887e", faint: "#514a43", handle: "#423c36",
+        dim: "#9e958b", dimmer: "#91887e", faint: "#514a43", handle: "#6b6259",
         green: "#56d98a", greenBg: "#1a3324",
         red: "#ff7468", redBg: "#45201e", redText: "#ffd5d1",
         amber: "#f2bb4d", amberBg: "#3a2e12", amberText: "#f6dfa6",
@@ -279,6 +326,7 @@ Rectangle {
                         whole.share = Math.max(1 / 3, Math.min(2 / 3, whole.stacked ? p.y / halves.height : p.x / halves.width))
                     }
                     onDoubleClicked: whole.share = 0.5
+                    onReleased: beside.restart()
                 }
             }
         }

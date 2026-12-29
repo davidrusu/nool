@@ -174,6 +174,7 @@ FocusScope {
             seq: auth ? auth.seq : 0, rev: ++view.authorityRev, hubRev: view.maps.tookRev[object] || 0,
         }
         auth = view.maps.blockAuthority[object]
+        atEnd = false
         renderAuth(true)
     }
 
@@ -296,6 +297,8 @@ FocusScope {
         if (!blockEditor.activeFocus) blockEditor.cursorPosition = 0
         if (chosenCode || chosenPicture) open(blockEditor.selectionStart, blockEditor.selectionEnd)
         else open()
+        // Under a tall table it is out of sight.
+        view.follow()
     }
     property string closedOn: "\n"  // the text its source was closed on: it does not open again by itself
     function shut() {
@@ -526,17 +529,40 @@ FocusScope {
         if (!e || !view.session.ready) return false
         if (view.pageReadOnly) { view.sayReadOnly(); return false }
         view.trail.stay()
-        if (e.removed > 0) localRemove(e.pos, e.removed)
-        if (e.inserted !== "") localInsert(e.pos, e.inserted)
-        forceRender = true
+        // (A key at the end of a long text needs none of that.)
+        var steps = e.steps || (e.removed === 0 || e.inserted === "" ? [e] : Markup.least(e.pos, plainText().substring(e.pos, e.pos + e.removed), e.inserted))
+        steps = steps.filter(function(s) { return s.removed > 0 || s.inserted !== "" })
+        view.hub.together(function() {
+            steps.forEach(function(s) {
+                if (s.removed > 0) localRemove(s.pos, s.removed)
+                if (s.inserted !== "") localInsert(s.pos, s.inserted)
+                forceRender = true
+                view.hub.applyBlockEdit(object, s.pos, s.removed, s.inserted)
+            })
+        }, steps.length > 1)
         marking = false
-        view.hub.applyBlockEdit(object, e.pos, e.removed, e.inserted)
-        if (isSource && e.inserted.length === 1) Qt.callLater(view.hints.look, leafRoot)
+        if (e.inserted && isSource && e.inserted.length === 1) Qt.callLater(view.hints.look, leafRoot)
+        if (view.slashMenu.visible && view.slashMenu.target === leafRoot) Qt.callLater(offer)
         stepping = true
         if (e.select) blockEditor.select(e.pos, e.pos + e.inserted.length)
         else blockEditor.cursorPosition = e.caret === undefined ? e.pos + e.inserted.length : e.caret
         stepping = false
         return true
+    }
+    // Where a formula was begun whose end was not typed yet. Left with an amount in it, it is money.
+    property int begun: -1
+    function leaveFormula(done) {
+        if (begun < 0 || !Window.active) return
+        var t = plainText(), f = Markup.formulaAt(t, begun + 1, begun + 1), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
+        var p = blockEditor.cursorPosition, in_ = f && b > f.from && a < f.to
+        if (in_ && (a < b || !done && blockEditor.activeFocus)) return
+        begun = -1
+        var e = f && Markup.priced(t, f)
+        if (!e) return
+        e.caret = in_ ? p + 1 : p
+        // It is as long as it was.
+        var chosen = given
+        if (edit(e) && a < b) { blockEditor.select(a, b); given = chosen }
     }
     // The menu, if what was just typed asks for it.
     // Where the page is gone on with, when it is come back to.
@@ -628,7 +654,10 @@ FocusScope {
         }
         if (kind === "bold" || kind === "italic") apply(Markup.mark(t, a, b, kind === "bold" ? "b" : "i"))
         else if (kind === "code") apply(Markup.raw(t, a, b))
-        else if (kind === "math") apply({ pos: a, removed: b - a, inserted: "$" + t.substring(a, b) + "$", from: a + 1, to: b + 1 })
+        else if (kind === "math") {
+            var raw = t.substring(a, b), put = Markup.formula(raw)
+            apply({ pos: a, removed: b - a, inserted: put, from: a + 1, to: a + put.length - 1 })
+        }
         given = ""
     }
     function refersTo(name) {
@@ -715,6 +744,7 @@ FocusScope {
         }, true)
     }
     function enterInPlace(soft) {
+        leaveFormula(true)
         var t = plainText(), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
         var thing = typstFace.things.filter(function(x) { return x.from === a && x.to === b })[0]
         if (thing && a < b) {
@@ -724,9 +754,9 @@ FocusScope {
             moveTo(b)
             a = b
         }
-        if (a === b) a = b = Markup.pastLink(t, a)
+        if (a === b) a = b = Markup.pastLabel(t, Markup.pastLink(t, a))
         // A note is done, and what it is to goes on.
-        if (a === b && t[a] === "]" && /#footnote\[[^\[\]]*$/.test(t.substring(0, a))) { moveTo(a + 1); return }
+        if (a === b && (t[a] === "]" && /#footnote\[[^\[\]]*$/.test(t.substring(0, a)) || Markup.endsIndex(t, a))) { moveTo(a + 1); return }
         // In a line there is no other line to a formula.
         var f = a === b ? Markup.formulaAt(t, a, a) : null
         if (f && !soft && !Markup.isDisplay(t.substring(f.from, f.to))) { moveTo(f.to); return }
@@ -751,6 +781,11 @@ FocusScope {
         var from = some ? blockEditor.selectionStart : 0, to = some ? blockEditor.selectionEnd : plainText().length
         view.armCommentFocus()
         view.hub.addComment(object, from, to)
+    }
+    // What the code there comes to on the page, for it to be copied.
+    function says(from, to) {
+        var t = typstFace.things.filter(function(x) { return x.from === from && x.to === to && x.says !== "" })[0]
+        return t ? t.says : ""
     }
     readonly property bool chosenCode: faceOnly && !chosenPicture && typstFace.things.some(function(t) {
         return t.from === blockEditor.selectionStart && t.to === blockEditor.selectionEnd && !typstFace.isFormula(t)
@@ -790,6 +825,9 @@ FocusScope {
             if (said !== null) { apply({ pos: 0, removed: t.length, inserted: said, caret: 0 }); return }
             // Between the two marks of an empty bold.
             if (p > 0 && t[p] === t[p - 1] && "*_`$".indexOf(t[p]) >= 0 && t[p - 2] !== "\\") { edit({ pos: p - 1, removed: 2, inserted: "" }); return }
+            // Of a name that is none, but a letter.
+            var ref = !word && /(?:^|[\s(])@([\w:-]*[\w-])$/.exec(t.substring(0, p))
+            if (ref && !refersTo(ref[1])) { edit({ pos: p - 1, removed: 1, inserted: "" }); return }
             var m = Markup.lineMark(t, p)
             // What makes the line a heading or an item goes before the line does.
             if (m && p <= m.to) { apply(Markup.setLine(t, p, "")); return }
@@ -807,6 +845,7 @@ FocusScope {
     function moveInPlace(cmd, extend) {
         var p = blockEditor.cursorPosition, a = blockEditor.selectionStart, b = blockEditor.selectionEnd
         if (!extend && a !== b && (cmd === "left" || cmd === "right")) { moveTo(cmd === "left" ? a : b); return }
+        if (cmd === "right" && !extend && faceOnly && Markup.endsIndex(plainText(), p)) { moveTo(p + 1); return }
         var from = marking && mark >= 0 ? mark : a !== b ? selectionAnchor() : p, to = view.picked.step({ obj: object, pos: p }, cmd)
         if (!to) return
         // The end of a line and the start of the next are the same place in the text: the caret is on
@@ -884,7 +923,7 @@ FocusScope {
             b = all.to
             if (all.to === t.length) a = all.from
             view.emacsLast = ""
-            view.kill(t.substring(a, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code)
+            view.kill(t.substring(a, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code, function(from, to) { return leafRoot.says(a + from, a + to) })
             if (event.matches(StandardKey.Cut)) cut(a, b)
             return true
         }
@@ -932,11 +971,18 @@ FocusScope {
             stepping = false
         }
         if (a !== b) {
+            // Over what a new cell says by itself it is but begun.
+            if (c === "$" && given === a + ":" + b) begun = a
             if ("*_`$".indexOf(c) >= 0 && !f) formatInPlace({ "*": "bold", "_": "italic", "`": "code", "$": "math" }[c])
             else cut(a, b, c)
             return true
         }
-        if (c === "$") return apply(Markup.dollar(t, p))
+        if (c === " " && Markup.endsIndex(t, p)) return apply({ pos: p + 1, removed: 0, inserted: " ", caret: p + 2 })
+        if (c === "$") {
+            var d = Markup.dollar(t, p)
+            begun = d.inserted === "$$" ? p : -1
+            return apply(d)
+        }
         // After a word it may have been a function after all.
         var call = a === b && (c === "[" || c === "(") && /\\#(footnote|link|super|sub|h|cite|highlight|text|emph|strong|underline|strike)$/.exec(t.substring(0, p))
         if (call) {
@@ -953,6 +999,8 @@ FocusScope {
             sign = p
             return true
         }
+        // Nor does it go between an equation and its label.
+        if (a === b && !f && Markup.pastLabel(t, p) !== p) { p = a = b = Markup.pastLabel(t, p); moveTo(p) }
         // Text has no place beside a table or a picture: it is what comes next.
         if (p === t.length && !f && Markup.endsAlone(t)) {
             view.hub.together(function() {
@@ -964,7 +1012,8 @@ FocusScope {
         }
         // A name with nothing it could refer to: ask @Ines.
         var name = /[^\w:-]/.test(c) && !f ? /(?:^|[\s(])@([A-Za-z][\w-]*:?)$/.exec(t.substring(Markup.lineStart(t, p), p)) : null
-        if (name && !Markup.inside(t, p) && !refersTo(name[1].replace(":", ""))) {
+        // (One like a label, eq-heat or fig:2, may come yet: it says so until it does.)
+        if (name && !/[-\d]|:./.test(name[1]) && !Markup.inside(t, p) && !refersTo(name[1].replace(":", ""))) {
             var before = p - name[1].length - 1
             return apply({ pos: before, removed: p - before, inserted: "\\@" + name[1] + c, caret: p + 1 + c.length })
         }
@@ -1151,7 +1200,7 @@ FocusScope {
         case "markBlock":  // the page, but for code, which is read as a file of its own
             if ((!isSource || faceOnly) && view.flatLeaves.length > 1) { view.picked.all(); break }
             mark = t.length; marking = true; moveTo(0); break
-        case "copyRegion": if (a !== b) { view.kill(t.substring(a, b), false, faceOnly); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
+        case "copyRegion": if (a !== b) { view.kill(t.substring(a, b), false, faceOnly, function(from, to) { return leafRoot.says(a + from, a + to) }); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
         case "killRegion": killed(a, b); break
         case "killWord": killed(p, Emacs.wordRight(t, p)); break
         case "killWordBack": killed(Emacs.wordLeft(t, p), p, true); break
@@ -1514,6 +1563,7 @@ FocusScope {
     // it along), and a focus request past the old end lands now.
     function applyRemote(t) {
         var old = plainText()
+        if (view.undoing > 0) atEnd = false
         if (old === t) {
             renderAuth(false)
             shadow = t
@@ -1527,6 +1577,7 @@ FocusScope {
         var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
         var c = moved(blockEditor.cursorPosition)
         mark = mark < 0 ? -1 : moved(mark)
+        begun = begun < 0 ? -1 : moved(begun)
         view.picked.shift(object, moved)
         if (view.slashMenu.visible && view.slashMenu.target === leafRoot)
             view.slashMenu.startPos = moved(view.slashMenu.startPos)
@@ -1534,7 +1585,12 @@ FocusScope {
         if (seeded && view.undoing === 0 && Date.now() - view.pageOpenedAt > 1500)
             inkBar.flash(view.inkFor(origin))
         renderAuth(true)
-        if (view.filling === object) { view.filling = ""; pendingCaret = t.length }
+        if (view.filling === object) {
+            view.filling = ""
+            pendingCaret = t.length
+            // One goes on below a picture.
+            if (Markup.picture(t)) Qt.callLater(function() { if (blockEditor.activeFocus && view.mayEdit()) view.openBlock(object) })
+        }
         if (pendingCaret >= 0) {
             c = pendingCaret
             pendingCaret = -1
@@ -1648,6 +1704,8 @@ FocusScope {
                     }
                     onPressed: function(mouse) {
                         view.dragFrom = track(mouse).x
+                        view.dragged = view.picked.active ? view.picked.parts().map(function(p) { return p.leaf.origin }) : []
+                        if (view.dragged.indexOf(leafRoot.origin) < 0) view.dragged = []
                         view.dragOrigin = leafRoot.origin
                     }
                     onPositionChanged: function(mouse) {
@@ -1829,9 +1887,10 @@ FocusScope {
                         }
                         view.queueAnnounce(leafRoot.origin, cursorPosition, leafRoot.object)
                         view.revealCaret(leafRoot.ground)
-                    } else view.hints.leave(leafRoot)
+                    } else { view.hints.leave(leafRoot); if (leafRoot.begun >= 0) Qt.callLater(leafRoot.leaveFormula) }
                     onCursorPositionChanged: if (activeFocus) {
                         leafRoot.keepPlace()
+                        if (leafRoot.begun >= 0) Qt.callLater(leafRoot.leaveFormula)
                         if (!leafRoot.applyingRemote) {
                             // (Or all there was to see of it, as the last letters are still being drawn.)
                             leafRoot.atEnd = cursorPosition === length || leafRoot.faceOnly && cursorPosition === typstFace.last
@@ -2064,9 +2123,13 @@ FocusScope {
                     Keys.onReturnPressed: function(event) {
                         if (view.slashMenu.visible && view.slashMenu.none) view.slashMenu.close()
                         if (view.slashMenu.visible && view.slashMenu.target === leafRoot) {
-                            event.accepted = true
-                            view.slashMenu.runActive()
-                            return
+                            // A name that is all there needs nothing more: it is a new line.
+                            if (view.slashMenu.named) view.slashMenu.close()
+                            else {
+                                event.accepted = true
+                                view.slashMenu.runActive()
+                                return
+                            }
                         }
                         if (view.hints.takes(leafRoot, event)) { event.accepted = true; return }
                         // Out of code, all of which stays, to a paragraph below.
@@ -2588,32 +2651,39 @@ FocusScope {
                     }
                     Row {
                         id: selRow
+                        readonly property string cmd: view.mac ? "⌘" : "Ctrl+"
                         anchors.centerIn: parent
                         spacing: 2
                         Repeater {
                             model: leafRoot.chosenPicture ? [
-                                { t: "S", kind: "35%" }, { t: "M", kind: "60%" }, { t: "L", kind: "100%" },
-                            ].concat(leafRoot.chosenPicture.caption ? [] : [{ t: "Caption", kind: "caption", wide: 62 }]) : [
-                                { t: "B",  kind: "bold" },
-                                { t: "I",  kind: "italic" },
-                                { t: "</>", kind: "code" },
-                                { t: "∑",  kind: "math" },
-                            ].concat(leafRoot.typeset ? [{ t: "link", kind: "link", wide: 38 }] : [])
+                                { t: "S", kind: "35%", tip: "small" }, { t: "M", kind: "60%", tip: "middling" }, { t: "L", kind: "100%", tip: "as wide as the page" },
+                            ].concat(leafRoot.chosenPicture.caption ? [] : [{ t: "caption", kind: "caption", wide: 62 }]) : [
+                                { t: "B",  kind: "bold", tip: "bold (" + selRow.cmd + "B)" },
+                                { t: "I",  kind: "italic", tip: "italic (" + selRow.cmd + "I)" },
+                                { t: "</>", kind: "code", tip: "as code (" + selRow.cmd + "E)" },
+                                { t: "∑",  kind: "math", tip: "as a formula" },
+                            ].concat(leafRoot.typeset ? [{ t: "link", kind: "link", wide: 38, tip: "to a page, or the address that was copied" }] : [])
                             delegate: Rectangle {
                                 required property var modelData
                                 width: modelData.wide || 28; height: 26; radius: 6
-                                color: selBtnArea.containsMouse || leafRoot.chosenPicture && leafRoot.chosenPicture.width === modelData.kind
-                                       ? view.th.hover : "transparent"
+                                // What it is already: a picture of that size, words that are bold.
+                                readonly property bool on: leafRoot.chosenPicture ? leafRoot.chosenPicture.width === modelData.kind
+                                    : leafRoot.typeset && blockEditor.selectionStart < blockEditor.selectionEnd && (modelData.kind === "bold" || modelData.kind === "italic")
+                                      && (leafRoot.textNow, leafRoot.hasFormat(blockEditor.selectionStart, blockEditor.selectionEnd, modelData.kind))
+                                color: on ? view.th.accentSoft : selBtnArea.containsMouse ? view.th.hover : "transparent"
                                 Label {
                                     textFormat: Text.PlainText
                                     anchors.centerIn: parent
                                     text: parent.modelData.t
-                                    color: view.th.textMid
+                                    color: parent.on ? view.th.accent : view.th.textMid
                                     font.family: parent.modelData.t === "</>" ? "Menlo" : view.proseFont
                                     font.pixelSize: parent.modelData.t === "</>" ? 11 : parent.modelData.wide ? 13 : 14
                                     font.bold: parent.modelData.t === "B"
                                     font.italic: parent.modelData.t === "I"
                                 }
+                                ToolTip.visible: selBtnArea.containsMouse && !!modelData.tip
+                                ToolTip.delay: 600
+                                ToolTip.text: modelData.tip || ""
                                 MouseArea {
                                     id: selBtnArea
                                     anchors.fill: parent

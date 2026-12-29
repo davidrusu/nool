@@ -738,7 +738,7 @@ nool_view.request_image_response =
 ; pictures not in the answer before (`since`), as are the places for the caret in its `text` (`lines`, `things`). To be asked again
 ; while a block `waits`. With `card`, not the open one but this page, only to be looked at.
 nool_view.line = { top: int32, height: int32, x: [* int32], at: [* uint32] }
-nool_view.thing = { start: uint32, end: uint32, x: int32, y: int32, width: int32, height: int32 }
+nool_view.thing = { start: uint32, end: uint32, x: int32, y: int32, width: int32, height: int32, ? says: tstr }
 nool_view.link = { to: tstr, x: int32, y: int32, width: int32, height: int32 }
 nool_view.picture = { name: tstr, top: int32, width: int32, height: int32, ? data_url: tstr, ? text: tstr, lines: [* nool_view.line], things: [* nool_view.thing], links: [* nool_view.link] }
 nool_view.mistake = { start: uint32, end: uint32, what: tstr, hints: [* tstr] }
