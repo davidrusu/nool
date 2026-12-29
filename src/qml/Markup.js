@@ -596,6 +596,18 @@ function fromMark(t, a, b) {
     var m = lineMark(t, a)
     return m && m.mark[0] !== "=" && a > m.from && a <= m.to && t.substring(a, b).indexOf("\n") > 0 ? lineStart(t, a) : a
 }
+// What is chosen from the start of an item to that of a later line is all lines: { from, to }, and how long the `sign` is of what comes after.
+function asLines(t, a, b) {
+    var m = lineMark(t, a), n = lineMark(t, b), to = lineStart(t, b)
+    return m && m.mark[0] !== "=" && a > m.from && a <= m.to && to > a && (b === to || n && b === n.to) && !inside(t, a) && !cellAt(t, a, b) ? { from: lineStart(t, a), to: to, sign: n ? n.to - to : 0 } : null
+}
+// What is taken along of `t`: { from, text }.
+function along(t, a, b) {
+    var all = asLines(t, a, b) || { from: fromMark(t, a, b), to: b }
+    return { from: all.from, text: t.substring(all.from, all.to) }
+}
+// Whether it is lines of a list, to the end of the last.
+function areLines(t) { return /^[ \t]*([-+]|\d{1,3}\.) [^]*\n$/.test(t) && !/\n[ \t]*\n/.test(t) }
 // Nothing to see yet: no text, or only the start of a heading or a list.
 function bare(t) { return t.trim().length < 20 && /^\s*(=+|-|\+|\/|\d{1,3}\.)?\s*$/.test(t) }
 // Whether text put behind it would be behind what code makes. (A formula is part of the text.)

@@ -712,6 +712,9 @@ FocusScope {
     function take(a, b) { edit(typeset ? Markup.change(plainText(), a, b, "") : { pos: a, removed: b - a, inserted: "" }) }
     function cut(a, b, put) {
         if (a === b && !put) return false
+        // Whole items go with their signs, and what comes after keeps its own.
+        var rows = put ? null : Markup.asLines(plainText(), a, b)
+        if (rows) return apply({ pos: rows.from, removed: rows.to - rows.from, inserted: "", caret: rows.from + rows.sign })
         if (!put) b = Markup.withLabel(plainText(), a, b)
         var t = plainText(), e = Markup.change(t, a, b, put || ""), end = e.pos + e.removed
         // All of it is typed over, also when it began with the same letter: that is one step to undo.
@@ -743,12 +746,15 @@ FocusScope {
         }
         var before = whole && /^\s*\n\s*\n/.test(t), after = whole && /\n\s*\n\s*$/.test(t), now = plainText(), p = blockEditor.selectionStart
         var line = now.substring(Markup.lineStart(now, p), p), free = !Markup.inside(now, p) && !Markup.cellAt(now, p, p)
+        // Lines of a list go above the item they are put at the start of.
+        var at = whole && free && p === blockEditor.selectionEnd && Markup.areLines(t) ? Markup.lineMark(now, p) : null
+        if (at && at.mark[0] !== "=" && p > at.from && p <= at.to) { apply({ pos: p - line.length, removed: 0, inserted: t, caret: at.to + t.length }); return }
         if (free && Markup.begins(t)) {
             // Before a heading, and not in it.
             var head = Markup.lineMark(now, p)
             if (head && head.mark[0] === "=" && p <= head.to && p === blockEditor.selectionEnd) { moveTo(head.from); line = "" }
             // An item goes on the list it is pasted in.
-            var item = /^\s*([-+]|\d+\.) /, on = item.test(t) && item.test(line)
+            var item = /^\s*([-+]|\d+\.) +([☐☑] *)?/, on = item.test(t) && item.test(line)
             if (on && line.replace(item, "").trim() === "") t = t.replace(item, "")
             else if (on && !/\n\s*\n/.test(t.trim())) t = "\n" + t.replace(/^\s*\n|\s+$/g, "")
             else if (line.trim() !== "") before = true
@@ -974,6 +980,17 @@ FocusScope {
                 // Where a line is only wrapped there is no end to kill.
                 var on = f || Markup.cellAt(t, p, p) ? -1 : beside(p, 1)
                 if (on > p && t.substring(p, on).indexOf("\n") < 0) return true
+                // Of an item with nothing in it all of the line goes, and what was in it was an item too.
+                var row = t[p] === "\n" ? Markup.asLines(t, p, p + 1) : null
+                if (row) {
+                    var sign = t.substring(row.from, p), more = view.emacsLast === "kill" && !!view.yanked && view.yanked.obj === object && view.yanked.pos === p
+                    if (more) view.kills[0] = view.kills[0].replace(/[^\n]*$/, function(s) { return sign + s })
+                    view.kill((more ? "" : sign) + "\n", false, true)
+                    cut(p, p + 1)
+                    view.emacsLast = "kill"
+                    view.yanked = { obj: object, pos: blockEditor.cursorPosition, len: 0 }
+                    return true
+                }
                 // The end of a line is killed too, and comes back with it: of an item, with the sign of the next.
                 var next = t[p] === "\n" ? Markup.lineMark(t, p + 1) : null
                 var ends = Markup.cellAt(t, p, p) ? "" : t[p] === "\n" ? t.substring(p, next ? next.to : p + 1) : textBelow() !== "" ? "\n\n" : ""
@@ -984,7 +1001,7 @@ FocusScope {
                 return true
             }
             if (view.yanked && (view.yanked.obj !== object || view.yanked.pos !== p)) view.emacsLast = ""
-            view.kill(t.substring(Markup.fromMark(t, Math.min(from, to), Math.max(from, to)), Math.max(from, to)), cmd === "killWordBack", !f)
+            view.kill(Markup.along(t, Math.min(from, to), Math.max(from, to)).text, cmd === "killWordBack", !f)
             cut(Math.min(from, to), Math.max(from, to))
             // The next one goes on from here.
             view.emacsLast = "kill"
@@ -1000,8 +1017,8 @@ FocusScope {
             b = all.to
             if (all.to === t.length) a = all.from
             view.emacsLast = ""
-            var first = Markup.fromMark(t, a, b)
-            view.kill(t.substring(first, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code, function(from, to) { return leafRoot.says(first + from, first + to) })
+            var kept = Markup.along(t, a, b), first = kept.from
+            view.kill(kept.text, false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code, function(from, to) { return leafRoot.says(first + from, first + to) })
             if (event.matches(StandardKey.Cut)) cut(a, b)
             return true
         }
@@ -1278,7 +1295,7 @@ FocusScope {
         case "markBlock":  // the page, but for code, which is read as a file of its own
             if ((!isSource || faceOnly) && view.flatLeaves.length > 1) { view.picked.all(); break }
             mark = t.length; marking = true; moveTo(0); break
-        case "copyRegion": if (a !== b) { q = faceOnly ? Markup.fromMark(t, a, b) : a; view.kill(t.substring(q, b), false, faceOnly, function(from, to) { return leafRoot.says(q + from, q + to) }); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
+        case "copyRegion": if (a !== b) { var kept = faceOnly ? Markup.along(t, a, b) : { from: a, text: t.substring(a, b) }; q = kept.from; view.kill(kept.text, false, faceOnly, function(from, to) { return leafRoot.says(q + from, q + to) }); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
         case "killRegion": killed(a, b); break
         case "killWord": killed(p, Emacs.wordRight(t, p)); break
         case "killWordBack": killed(Emacs.wordLeft(t, p), p, true); break

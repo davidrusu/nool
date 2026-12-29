@@ -862,6 +862,33 @@ Item {
             compare(l.plainText(), "one two")
             backend.pageKind = ""
         }
+        // Whole items are cut with their signs, and what comes after them keeps its own; put before another they are above it.
+        function test_items_are_cut_as_lines_data() {
+            return [
+                { tag: "the one after is of another level", t: "- pa\n  - a1\n  - |a2\n- pb\n- pc", keys: "KK", to: "- pa\n  - a1\n- |pb\n- pc" },
+                { tag: "and comes back", t: "- pa\n  - a1\n  - |a2\n- pb", keys: "KKY", to: "- pa\n  - a1\n  - a2\n- |pb" },
+                { tag: "a region", t: "- pa\n  - a1\n  - |a2\n- ^pb\n- pc", keys: "W", to: "- pa\n  - a1\n- |pb\n- pc" },
+                { tag: "nested ones stay beside each other", t: "- one\n  - |ka\n  - kb\n- ^two\n- three", keys: "WEFY", to: "- one\n- two\n  - ka\n  - kb\n- |three" },
+                { tag: "one with children", t: "- |top\n  - k1\n  - k2", keys: "KK", to: "  - |k1\n  - k2" },
+                { tag: "to-dos", t: "- ☐ aa\n- ☐ |bb\n- ☐ cc\n- ☐ dd", keys: "KKEFY", to: "- ☐ aa\n- ☐ cc\n- ☐ bb\n- ☐ |dd" },
+                { tag: "several", t: "- |a\n- b\n- c\n- d", keys: "KKKKEFY", to: "- c\n- a\n- b\n- |d" },
+                { tag: "a part of one", t: "- one |two\n- ^three", keys: "W", to: "- one |three" }
+            ]
+        }
+        function test_items_are_cut_as_lines(d) {
+            backend.pageKind = "typst"
+            var t = d.t.replace("^", ""), at = t.indexOf("|"), from = d.t.replace("|", "").indexOf("^")
+            var name = "c" + test_items_are_cut_as_lines_data().findIndex(function(o) { return o.tag === d.tag })
+            reset([top.leaf(name, t.replace("|", ""))])
+            var l = v().leafOf(top.oid(name))
+            tryVerify(function() { return l.face })
+            v().focusBlockAt(l.object, at)
+            if (from >= 0) l.pick(at, from)
+            for (var i = 0; i < d.keys.length; i++) { l.press({ key: Qt["Key_" + d.keys[i]], modifiers: Qt.MetaModifier, text: "", matches: function() { return false } }); wait(30) }
+            var p = l.caretPos(), is = l.plainText()
+            compare(JSON.stringify(is.substring(0, p) + "|" + is.substring(p)), JSON.stringify(d.to))
+            backend.pageKind = ""
+        }
         // A space at the end of a line is not drawn: what is typed after it does not take the caret back over it.
         function test_the_caret_only_goes_on_after_a_space() {
             backend.pageKind = "typst"
