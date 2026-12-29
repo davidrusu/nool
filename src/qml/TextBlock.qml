@@ -971,7 +971,7 @@ FocusScope {
                 return true
             }
             if (view.yanked && (view.yanked.obj !== object || view.yanked.pos !== p)) view.emacsLast = ""
-            view.kill(t.substring(Math.min(from, to), Math.max(from, to)), cmd === "killWordBack", !f)
+            view.kill(t.substring(Markup.fromMark(t, Math.min(from, to), Math.max(from, to)), Math.max(from, to)), cmd === "killWordBack", !f)
             cut(Math.min(from, to), Math.max(from, to))
             // The next one goes on from here.
             view.emacsLast = "kill"
@@ -986,11 +986,9 @@ FocusScope {
             // A part of it is but words; to its end it is that with what is there.
             b = all.to
             if (all.to === t.length) a = all.from
-            // Of some items the first is one too.
-            var head = Markup.lineMark(t, a), many = t.substring(a, b).indexOf("\n") > 0
-            if (head && many && head.mark[0] !== "=" && a > head.from && a <= head.to && event.matches(StandardKey.Copy)) a = Markup.lineStart(t, a)
             view.emacsLast = ""
-            view.kill(t.substring(a, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code, function(from, to) { return leafRoot.says(a + from, a + to) })
+            var first = Markup.fromMark(t, a, b)
+            view.kill(t.substring(first, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code, function(from, to) { return leafRoot.says(first + from, first + to) })
             if (event.matches(StandardKey.Cut)) cut(a, b)
             return true
         }
@@ -1267,7 +1265,7 @@ FocusScope {
         case "markBlock":  // the page, but for code, which is read as a file of its own
             if ((!isSource || faceOnly) && view.flatLeaves.length > 1) { view.picked.all(); break }
             mark = t.length; marking = true; moveTo(0); break
-        case "copyRegion": if (a !== b) { view.kill(t.substring(a, b), false, faceOnly, function(from, to) { return leafRoot.says(a + from, a + to) }); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
+        case "copyRegion": if (a !== b) { q = faceOnly ? Markup.fromMark(t, a, b) : a; view.kill(t.substring(q, b), false, faceOnly, function(from, to) { return leafRoot.says(q + from, q + to) }); marking = false; stepping = true; ed.cursorPosition = p; ed.deselect(); stepping = false } break
         case "killRegion": killed(a, b); break
         case "killWord": killed(p, Emacs.wordRight(t, p)); break
         case "killWordBack": killed(Emacs.wordLeft(t, p), p, true); break

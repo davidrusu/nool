@@ -105,6 +105,7 @@ TestCase {
     function test_enter(d) { var c = at(d.t), e = Markup.enter(c.t, c.i); compare(did(c.t, e), d.to); compare(e.split, d.split) }
 
     function test_lines() {
+        compare([Markup.fromMark("x\n- ☐ a\n- ☐ b", 6, 13), Markup.fromMark("- a b", 2, 4), Markup.fromMark("= a\nb", 2, 5)], [2, 2, 2])
         compare(did("ab", Markup.setLine("ab", 1, "=")), "= ab")
         compare(did("= ab", Markup.setLine("= ab", 3, "=")), "ab")
         compare(did("- a", Markup.indent("- a", 3, 1)), "  - a")

@@ -590,6 +590,12 @@ function lineMark(t, p) {
     var s = lineStart(t, p), m = /^([ \t]*)(=+[ \t]+|(?:[-+]|\d{1,3}\.)[ \t]+(?:([☐☑]+)(?:[ \t]+|$))?)/.exec(t.substring(s, lineEnd(t, p)))
     return m ? { from: s + m[1].length, to: s + m[0].length, mark: m[3] ? m[2].replace(/\s*[☐☑]+\s*$/, "") : m[2].trim(), box: m[3] || "", indent: m[1] } : null
 }
+// Where what is chosen from `a` to `b` begins, when it is taken along: of several lines the first is an item
+// too, though its sign cannot be chosen.
+function fromMark(t, a, b) {
+    var m = lineMark(t, a)
+    return m && m.mark[0] !== "=" && a > m.from && a <= m.to && t.substring(a, b).indexOf("\n") > 0 ? lineStart(t, a) : a
+}
 // Nothing to see yet: no text, or only the start of a heading or a list.
 function bare(t) { return t.trim().length < 20 && /^\s*(=+|-|\+|\/|\d{1,3}\.)?\s*$/.test(t) }
 // Whether text put behind it would be behind what code makes. (A formula is part of the text.)
