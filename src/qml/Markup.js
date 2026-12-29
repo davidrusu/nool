@@ -760,7 +760,12 @@ function indent(t, p, by) {
         return { pos: s, removed: to - s, inserted: put, caret: Math.max(m.from, p - m.mark.length + 1) + 2 }
     }
     var n = Math.min(2, m.indent.length)
-    return n === 0 ? null : { pos: s, removed: n, inserted: "", caret: Math.max(s, p - n) }
+    if (n === 0) return null
+    // There it goes on with the list it comes into, and with its numbers.
+    var above = t.substring(0, s).split("\n").slice(0, -1).reverse(), deep = m.indent.length - n
+    var on = above.find(function(l) { return /^\s*/.exec(l)[0].length <= deep }), beside = on ? lineMark(on, on.length) : null
+    var sign = beside && beside.indent.length === deep && beside.mark[0] !== "=" ? /^\d/.test(beside.mark) ? parseInt(beside.mark) + 1 + "." : beside.mark : m.mark
+    return { pos: s, removed: m.from + m.mark.length - s, inserted: m.indent.substring(n) + sign, caret: Math.max(s, p - n + sign.length - m.mark.length) }
 }
 
 // All the items from `a` to `b`, with where they are then.

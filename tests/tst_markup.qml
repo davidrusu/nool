@@ -120,6 +120,10 @@ TestCase {
         var some = Markup.indentAll("- a\n- b\nx\n- c", 2, 13, 1)
         compare(did("- a\n- b\nx\n- c", some), "  - a\n  - b\nx\n  - c"); compare([some.from, some.to], [4, 19])
         compare(did("  - a\n- b\n  - c", Markup.indentAll("  - a\n- b\n  - c", 4, 15, -1)), "- a\n- b\n- c")
+        compare(did("1. a\n  - b\n  - ", Markup.indent("1. a\n  - b\n  - ", 15, -1)), "1. a\n  - b\n2. ")
+        compare(Markup.indent("1. a\n  - b\n  - ", 15, -1).caret, 14)
+        compare(did("- a\n  - b", Markup.indent("- a\n  - b", 9, -1)), "- a\n- b")
+        compare(did("    - a", Markup.indent("    - a", 6, -1)), "  - a")
         var n = Markup.indent("1. a\n2. b\n3. c", 9, 1)
         compare(did("1. a\n2. b\n3. c", n), "1. a\n  + b\n+ c"); compare(n.caret, 10)
         // Another's row below is not gone into, and a figure gets a row before its caption.
