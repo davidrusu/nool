@@ -123,6 +123,8 @@ Item {
             // Within a formula there is only about where, until its source is there.
             var part = end === t.to ? 1 : isFormula(t) ? (pos - t.from) / (t.to - t.from) : 0
             best = { x: t.x + t.w * part, y: l ? l.y : t.y, h: l ? l.h : Math.min(t.h, lineHeight), line: on }
+            var its = open ? grids.find(function(e) { return e.t === t }) : null
+            if (its) { var r = its.g.ys[end === t.to ? its.g.ys.length - 1 : 0]; if (r.from === r.to) { best.y = r.from; best.h = r.h } }
         }
         if (!best) {
             var first = lines[0]
@@ -174,6 +176,8 @@ Item {
     property real landing: 0     // the middle of the line that a motion went to
     function lineBeside(pos, x, down) {
         var s = spot(pos), mid = s.y + s.h / 2, y = null, all = lines.concat(things)
+        // A row with nothing in it is a line too.
+        grids.forEach(function(e) { e.g.ys.forEach(function(r) { if (r.from === r.to) all.push({ y: r.from, h: r.h }) }) })
         all.forEach(function(l) {
             var m = l.y + l.h / 2, past = down ? l.y - mid : mid - l.y - l.h
             if (past > -2 && (y === null || (down ? m < y : m > y))) y = m

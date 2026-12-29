@@ -561,7 +561,8 @@ Item {
             var many = []
             for (var i = 0; i < 250; i++) many.push("Paragraph " + i)
             clip(many.join("\n\n")); keyClick(Qt.Key_V, Qt.ControlModifier); settled()
-            compare(leaves().length, 250)
+            // (A long page is made a few blocks at a time.)
+            tryVerify(function() { return leaves().length === 250 }, 5000)
             compare([leaf(0).plainText(), leaf(1).plainText(), leaf(-1).plainText()], ["aParagraph 0", "Paragraph 1", "Paragraph 249b"])
             compare([top.view.caretBlock() === leaf(-1), leaf(-1).caretPos()], [true, 13])
             var y = function() { return leaf(-1).mapToItem(top.view.docScroll, 0, 0).y }
