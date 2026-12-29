@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "Markup.js" as Markup
+import "KbText.js" as KbText
 
 // The comments on the page, beside it.
 Rectangle {
@@ -12,6 +13,8 @@ Rectangle {
     visible: view.threads.length > 0 && !view.commentsShut
     color: view.th.panel
     property string rewording: ""  // the message of one's own that is written again: its thread and lead
+
+    property Item read: null       // the message that words are chosen in
 
     // The cards stay when something is said in one: who writes there goes on.
     property var tags: []
@@ -122,7 +125,7 @@ Rectangle {
                 readonly property bool settled: !!thread.resolved && !resolving
                 // The words it is about show which they are.
                 HoverHandler { onHoveredChanged: view.threadLit = hovered ? commentCard.thread.tag : view.threadLit === commentCard.thread.tag ? "" : view.threadLit }
-                TapHandler { onTapped: replyField.forceActiveFocus() }
+                TapHandler { onTapped: if (!commentsRail.read || commentsRail.read.selectedText === "") replyField.forceActiveFocus() }
                 // Resolving is the win: the check draws itself, a
                 // little burst, the card folds away — then it's sent.
                 SequentialAnimation {
@@ -300,10 +303,19 @@ Rectangle {
                                     }
                                 }
                             }
-                            Label {
-                                textFormat: Text.PlainText
+                            // Its words can be chosen, and copied. (Only rich text has room between its lines.)
+                            TextEdit {
+                                id: words
                                 objectName: "commentText"
                                 visible: !msg.open
+                                readOnly: true
+                                selectByMouse: true
+                                selectionColor: view.th.sel; selectedTextColor: view.th.text
+                                textFormat: TextEdit.RichText
+                                text: "<p style=\"line-height:125%; white-space:pre-wrap\">" + KbText.esc(msg.modelData.text).replace(/\n/g, "<br>") + "</p>"
+                                onSelectedTextChanged: if (selectedText !== "") commentsRail.read = words
+                                Keys.onEscapePressed: view.leaveWriting()
+                                Keys.onPressed: function(event) { event.accepted = view.fields.press(words, event) }
                                 Layout.fillWidth: true
                                 rightPadding: msg.own ? 28 : 0
                                 HoverHandler { id: over }
@@ -317,12 +329,10 @@ Rectangle {
                                     MouseArea { id: rewordArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                                 onClicked: msg.reword() }
                                 }
-                                text: msg.modelData.text
                                 wrapMode: Text.Wrap
                                 color: view.th.text
                                 font.family: view.proseFont
                                 font.pixelSize: 13
-                                lineHeight: 1.25
                             }
                         }
                     }

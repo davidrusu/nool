@@ -1089,7 +1089,12 @@ Item {
             wait(100)
             function all(name) { var out = []; (function walk(it) { if (it.objectName === name) out.push(it); for (var i = 0; i < it.children.length; i++) walk(it.children[i]) })(view.item); return out }
             var texts = all("commentText")
-            compare(texts.map(function(t) { return t.text }), ["hm", "wrnog"])
+            compare(texts.map(function(t) { return t.getText(0, t.length) }), ["hm", "wrnog"])
+            // Its words can be chosen, which does not go to the reply.
+            mouseDoubleClickSequence(texts[0], 5, 8)
+            compare(texts[0].selectedText, "hm"); verify(texts[0].activeFocus)
+            mouseClick(texts[0], 5, 8)
+            compare(texts[0].selectedText, "")
             mouseMove(texts[0], 5, 5); wait(50)
             verify(!all("rewordButton").some(function(b) { return b.visible }), "somebody else's stays as it is")
             mouseMove(texts[1], 5, 5); wait(50)
