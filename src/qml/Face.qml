@@ -53,10 +53,49 @@ Item {
     function isOpen(t) { return !isFormula(t) && lines.some(function(l) { return l.stops.some(function(s) { return s.at > t.from && s.at < t.to }) }) }
     readonly property bool blank: lines.length === 0 && things.length === 0
 
+    // Where the cells of a table are drawn: those with nothing in them by the others of their row and
+    // column. { cells: [{ from, to }], wide, xs: [{ from, to }], ys: [{ from, to, h }] }, or null.
+    function gridOf(t) {
+        var g = Markup.tableAt(text, t.from)
+        if (!g || g.from !== t.from) return null
+        var high = g.cells.length / g.wide, xs = [], ys = []
+        for (var c = 0; c < g.wide; c++) xs.push({ from: 1e9, to: -1e9 })
+        for (var r = 0; r < high; r++) ys.push({ from: 1e9, to: -1e9, h: lineHeight * 0.6 })
+        g.cells.forEach(function(cell, i) {
+            var x = xs[i % g.wide], y = ys[Math.floor(i / g.wide)]
+            lines.forEach(function(l) {
+                l.stops.forEach(function(s) {
+                    if (s.at < cell.from || s.at > cell.to) return
+                    if (y.from > l.y) { y.from = l.y; y.h = l.h }
+                    x.from = Math.min(x.from, s.x); x.to = Math.max(x.to, s.x); y.to = Math.max(y.to, l.y + l.h)
+                })
+            })
+        })
+        function fill(all, from, size) {
+            all.forEach(function(e, i) {
+                if (e.from > e.to) e.from = e.to = i > 0 && all[i - 1].to >= from + size * i / all.length ? all[i - 1].to + 12 : from + size * i / all.length + 6
+            })
+        }
+        fill(xs, t.x, t.w)
+        fill(ys, t.y, t.h)
+        return { cells: g.cells, wide: g.wide, xs: xs, ys: ys }
+    }
+    readonly property var grids: things.filter(isOpen).map(function(t) { return { t: t, g: face.gridOf(t) } }).filter(function(e) { return !!e.g })
+    // The cell drawn at a point.
+    function cellAt(x, y) {
+        var e = grids.filter(function(e) { return x >= e.t.x && x <= e.t.x + e.t.w && y >= e.t.y && y <= e.t.y + e.t.h })[0]
+        if (!e) return null
+        function which(all, v) { for (var i = 0; i + 1 < all.length; i++) if (v < (all[i].to + all[i + 1].from) / 2) return i; return all.length - 1 }
+        return e.g.cells[which(e.g.ys, y) * e.g.wide + which(e.g.xs, x)]
+    }
     // Where the caret stood last tells which it is of two places for the same text.
     property var hint: null
     // { x, y, h, line } for `pos`; for one that is not drawn, the end of what is before it.
     function spot(pos) {
+        for (var e = 0; e < grids.length; e++) {
+            var g = grids[e].g, i = g.cells.findIndex(function(c) { return c.from === pos && c.to === pos })
+            if (i >= 0) { var row = g.ys[Math.floor(i / g.wide)]; return { x: g.xs[i % g.wide].from, y: row.from, h: row.h, line: -1 } }
+        }
         var best = null, less = -1, near = 1e9
         for (var i = 0; i < lines.length; i++) {
             var s = lines[i].stops
@@ -105,15 +144,17 @@ Item {
     function positionAt(x, y) {
         var t = thingAt(x, y)
         if (t && !isOpen(t)) return x < t.x + t.w / 2 ? t.from : t.to
-        var best = 0, by = 1e12
+        var best = 0, by = 1e12, cell = cellAt(x, y)
+        if (cell) { best = cell.from; if (cell.from === cell.to) return best }
         lines.forEach(function(l) {
             var dy = y < l.y ? l.y - y : y > l.y + l.h ? y - l.y - l.h : 0
             l.stops.forEach(function(s) {
+                if (cell && (s.at < cell.from || s.at > cell.to)) return
                 var d = dy * 1000 + Math.abs(s.x - x)
                 if (d < by) { by = d; best = s.at }
             })
         })
-        things.forEach(function(t) {
+        if (!cell) things.forEach(function(t) {
             var dy = y < t.y ? t.y - y : y > t.y + t.h ? y - t.y - t.h : 0
             ;[[t.x, t.from], [t.x + t.w, t.to]].forEach(function(e) {
                 var d = dy * 1000 + Math.abs(e[0] - x)
@@ -123,12 +164,14 @@ Item {
         return best
     }
     // The place on the next line down, or up, nearest to `x`.
+    property real landing: 0     // the middle of the line that a motion went to
     function lineBeside(pos, x, down) {
         var s = spot(pos), mid = s.y + s.h / 2, y = null, all = lines.concat(things)
         all.forEach(function(l) {
             var m = l.y + l.h / 2, past = down ? l.y - mid : mid - l.y - l.h
             if (past > -2 && (y === null || (down ? m < y : m > y))) y = m
         })
+        landing = y === null ? mid : y
         return y === null ? pos : positionAt(x, y)
     }
     // Letters are, also those on a plot.
@@ -144,6 +187,9 @@ Item {
     }
     // What is not letters there, a formula or a picture.
     function thingAt(x, y) {
+        // In a cell, what is all there is in it, or part of that.
+        var cell = cellAt(x, y)
+        if (cell) return things.filter(function(t) { return t.from >= cell.from && t.to <= cell.to && x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h })[0] || null
         if (lettersAt(x, y)) return null
         for (var i = 0; i < things.length; i++) {
             var t = things[i]
@@ -165,6 +211,7 @@ Item {
         var all = {}
         lines.forEach(function(l) { l.stops.forEach(function(s) { all[s.at] = true }) })
         things.forEach(function(t) { all[t.from] = all[t.to] = true })
+        grids.forEach(function(e) { e.g.cells.forEach(function(c) { if (c.from === c.to) all[c.from] = true }) })
         things.filter(isFormula).forEach(function(t) { for (var i = t.from; i < t.to; i++) all[i] = true })
         var out = Object.keys(all).map(Number).sort(function(a, b) { return a - b })
         // After spaces that are typed and not drawn.

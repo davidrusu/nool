@@ -689,6 +689,27 @@ public:
         });
     }
 
+    Result<ui::Canvas_keep_response> canvas_keep(Invocation&, const ui::Canvas_keep_request& r) override {
+        return run<ui::Canvas_keep_response>([&](Err& e) {
+            auto board = id_arg(r.board, e);
+            if (!board || !need_space(e)) return false;
+            hw::Kb_keep_request q;
+            q.space = space_;
+            q.board = *board;
+            for (const auto& k : r.at) {
+                auto child = id_arg(k.child, e);
+                if (!child) return false;
+                hw::Kb_kept to;
+                to.child = *child;
+                to.x = k.x;
+                to.y = k.y;
+                q.at.push_back(to);
+            }
+            auto c = hub_locked(e);
+            return c && ok_of(c->kb_keep(q), e).has_value();
+        });
+    }
+
     Result<ui::Canvas_tidy_response> canvas_tidy(Invocation&, const ui::Canvas_tidy_request& r) override {
         return run<ui::Canvas_tidy_response>([&](Err& e) {
             std::optional<Id> board;
@@ -1803,6 +1824,8 @@ public:
                 q.space = space_;
                 q.page = card ? *card : *page_;
                 if (card) q.card = true;
+                if (card && view_.read_only) q.committed = true;
+                if (!card && !view_.shown_version.empty()) q.version = parse_id(view_.shown_version);
             }
         }
         if (!c) return ui_fail<ui::Typeset_response>(e);

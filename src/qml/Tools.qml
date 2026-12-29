@@ -11,11 +11,11 @@ Row {
     Parts.KbTool {
         view: tools.view
         objectName: "findButton"
-        text: "Find"
+        text: "find"
         onClicked: view.finder.ask(null)
         ToolTip.visible: hovered
         ToolTip.delay: 600
-        ToolTip.text: "a document or board, by a few letters of its name (" + (view.finder.mac ? "⌘K" : "Ctrl+K") + ")"
+        ToolTip.text: "a page or board, by a few letters of its name (" + (view.finder.mac ? "⌘K" : "Ctrl+K") + ")"
     }
     Parts.KbTool {
         view: tools.view
@@ -40,7 +40,7 @@ Row {
     Parts.KbTool {
         view: tools.view
         id: historyTool
-        text: "History"
+        text: "history"
         visible: view.canvasOpen
         active: view.canvasView.historyOpen
         leftPadding: 11; rightPadding: 11

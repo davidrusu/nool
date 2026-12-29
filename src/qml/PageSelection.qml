@@ -197,7 +197,7 @@ Item {
             var gone = ps.filter(function(p, i) { return !p.leaf.hidden && (p.whole || (i > 0 && i < ps.length - 1)) })
                          .map(function(p) { return p.obj })
             // A page keeps a block.
-            if (gone.length === page.flatLeaves.length) caret = { obj: page.openBlock(b.obj), pos: 0 }
+            if (gone.length === page.leaves().filter(function(l) { return !l.hidden }).length) caret = { obj: page.openBlock(b.obj), pos: 0 }
             else if (!a.whole) caret = { obj: a.obj, pos: a.from }
             else if (!b.whole) caret = { obj: b.obj, pos: 0 }
             else {
@@ -233,7 +233,15 @@ Item {
         var ps = texts().filter(function(p) { return p.from < p.to })
         if (ps.length > 0 && ps[0].leaf.typeset) {
             var all = ps.every(function(p) { return p.leaf.hasFormat(p.from, p.to, kind) })
-            page.together(function() { ps.forEach(function(p) { if (p.leaf.hasFormat(p.from, p.to, kind) === all) p.leaf.formatPart(p.from, p.to, kind, !all) }) })
+            page.together(function() {
+                ps.forEach(function(p) {
+                    var now = p.leaf.hasFormat(p.from, p.to, kind) === all ? p.leaf.formatPart(p.from, p.to, kind, !all) : p
+                    p.start = now.from
+                    p.end = now.to
+                })
+            })
+            // It stays chosen: the marks are not part of it.
+            set({ obj: ps[0].obj, pos: ps[0].start }, { obj: ps[ps.length - 1].obj, pos: ps[ps.length - 1].end })
             return
         }
         var on = !ps.every(function(p) { return p.leaf.rangeHasMark(p.from, p.to, kind) })

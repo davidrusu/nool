@@ -80,7 +80,8 @@ Item {
     readonly property color bar: light ? "#d9d3ca" : "#403a34"
     readonly property color barH: light ? "#8f887e" : "#857c72"
     readonly property color accent: light ? "#a0422d" : "#ed8b75"
-    readonly property color accentInk: light ? "#ffffff" : "#141312"
+    // The one filled button: clay in the dark too, not the salmon that words are in there.
+    readonly property color primary: light ? "#a0422d" : "#b0523c"
     readonly property color flag: light ? "#0f8478" : "#3fc4b3"
     readonly property color flagInk: light ? "#ffffff" : "#141312"
     readonly property color flagText: light ? "#0c6b63" : "#5fd6c6"
@@ -99,8 +100,6 @@ Item {
     readonly property int cardH: 560
     readonly property int pad: 80
     readonly property int gap: 80
-    // Extra room above a row of boards, for their name tabs.
-    readonly property int tabRoom: 60
     // A board card fits in this box on its parent.
     readonly property int boardFootW: 1040
     readonly property int boardFootH: 760
@@ -168,6 +167,8 @@ Item {
         if (out.length !== 2) return null
         return boards[out[0].obj].fx <= boards[out[1].obj].fx ? out : [out[1], out[0]]
     }
+    // Those whose board is gone.
+    readonly property var orphans: flagItems.filter(function(f) { return f.orphan && !f.looped })
     // The node a history row under the pointer refers to: ringed on the canvas.
     property string histHover: ""
 
@@ -215,6 +216,7 @@ Item {
         model = null
         everLoaded = false
         camSet = false
+        restView = null
         localPos = ({})
         historyEntries = []
         rebuild()
@@ -237,7 +239,7 @@ Item {
     onTxChanged: Qt.callLater(moved)
     onTyChanged: Qt.callLater(moved)
     function moved() { look(); updateChrome() }
-    onHistoryOpenChanged: { if (historyOpen) loadHistory(); else histHover = "" }
+    onHistoryOpenChanged: { resizeTimer.restart(); if (historyOpen) loadHistory(); else histHover = "" }
 
     // ── reading ───────────────────────────────────────────────────────────
     // A change event only restarts this timer: reads never run inside event callbacks.
@@ -259,7 +261,7 @@ Item {
         }, function(e) {
             // An older hub: show the page list as boards and documents.
             live = false
-            note = "Showing pages only: this hub cannot store board layouts yet."
+            note = "showing pages only: this hub cannot store board layouts yet."
             fallbackModel()
             readDone()
         })
@@ -321,10 +323,40 @@ Item {
     // ── layout ────────────────────────────────────────────────────────────
     function isNum(v) { return typeof v === "number" && isFinite(v) }
     // A stored position, or none: the hub's auto-layout slots (320 x 240 apart) are tighter
-    // than a card (480 x 560), so unplaced cards are laid out here instead (a grid in child
-    // order, below anything placed by hand).
+    // than a card (480 x 560), so unplaced cards are laid out here instead.
     function posX(n) { return n.placed === false ? undefined : n.x }
     function posY(n) { return n.placed === false ? undefined : n.y }
+
+    // What stands on a board without a place of its own stands on a grid: a card takes 1 x 2 of
+    // its cells; a board 2 x 3, the most it can grow to. The free corners for it, the one that
+    // keeps the whole closest to `aspect` (width / height) first. `many`: cells enough for all.
+    readonly property int colW: cardW + gap
+    readonly property int rowH: (cardH + gap) / 2
+    function corners(board, many, aspect) {
+        var w = board ? 2 : 1, h = board ? 3 : 2, out = []
+        var limit = Math.sqrt(many * colW * rowH / aspect) + 3 * rowH
+        for (var c = 0; (c + w) * colW / aspect <= limit; c++)
+            for (var r = 0; (r + h) * rowH <= limit; r++)
+                out.push({ c: c, r: r, x: pad + c * colW, y: pad + r * rowH, w: w, h: h,
+                           far: Math.max((c + w) * colW / aspect, (r + h) * rowH) })
+        return out.sort(function(a, b) { return a.far - b.far || a.r - b.r || a.c - b.c })
+    }
+    function aspectOf(bid) { return bid === rootId ? 1.6 : boardFootW / boardFootH }
+    // With `room`, a board counts for all it can grow to.
+    function apart(a, b, room) {
+        function size(k, foot, now) { return room && k.type === "board" ? Math.max(foot, now) : now }
+        var m = gap / 2
+        return a.x >= b.x + size(b, boardFootW, b.w) + m || b.x >= a.x + size(a, boardFootW, a.w) + m
+            || a.y >= b.y + size(b, boardFootH, b.h) + m || b.y >= a.y + size(a, boardFootH, a.h) + m
+    }
+    // The first corner that is clear of all that stands on a board.
+    function freeCorner(board, stand, aspect) {
+        var it = { type: board ? "board" : "doc", w: board ? boardFootW : cardW, h: board ? boardFootH : cardH }
+        return corners(board, 20 * stand.length + 20, aspect).find(function(at) {
+            it.x = at.x; it.y = at.y
+            return stand.every(function(k) { return cv.apart(it, k, true) })
+        })
+    }
 
     // Make `slots` show `items` in order, by `id`. Returns the entries by id; those of items
     // just taken away stay one more round, for delegates on their way out.
@@ -381,7 +413,7 @@ Item {
         for (i = 0; i < m.nodes.length; i++) {
             n = m.nodes[i]
             if (isBoard(n))
-                bds[n.obj] = { obj: n.obj, title: n.title || "Untitled board", parent: homeOf(n), node: n,
+                bds[n.obj] = { obj: n.obj, title: n.title || "untitled", parent: homeOf(n), node: n,
                                kids: [], docs: 0, subs: 0 }
         }
         // Each board's children, in child order. A legacy page with subpages is a board, and
@@ -454,67 +486,30 @@ Item {
             }
         }
 
-        // Auto-layout: documents as a grid in child order, boards (in child order) as a
-        // block beside it or under it; of every grid width and placement, the one whose
-        // extent best fills `aspect` (width / height), so the board's content is shown as
-        // large as it can be. Ties go to the earlier (narrower) choice.
-        function shelf(items, cols, vgap) {  // rows of `cols`, each row as tall as its tallest
-            var w = 0, h = 0, rowH = 0, x = 0, out = []
-            for (var i = 0; i < items.length; i++) {
-                if (i > 0 && i % cols === 0) { h += rowH + vgap; rowH = 0; x = 0 }
-                out.push({ x: x, y: h })
-                x += items[i].w + gap
-                w = Math.max(w, x - gap)
-                rowH = Math.max(rowH, items[i].h)
-            }
-            return { w: w, h: items.length ? h + rowH : 0, at: out }
-        }
-        // Boards differ in size, so they go in columns: each, in child order, to the
-        // shortest column so far; a column is as wide as its widest board.
-        function masonry(items, cols, vgap) {
-            var colH = [], colW = [], col = [], i, c
-            for (c = 0; c < cols; c++) { colH.push(0); colW.push(0) }
-            for (i = 0; i < items.length; i++) {
-                var best = 0
-                for (c = 1; c < cols; c++) if (colH[c] < colH[best] - 0.5) best = c
-                col.push({ c: best, y: colH[best] })
-                colH[best] += items[i].h + vgap
-                colW[best] = Math.max(colW[best], items[i].w)
-            }
-            var xs = [], x = 0, used = 0
-            for (c = 0; c < cols; c++) { xs.push(x); if (colW[c] > 0) { x += colW[c] + gap; used = x - gap } }
-            var h = 0, out = []
-            for (c = 0; c < cols; c++) if (colH[c] > 0) h = Math.max(h, colH[c] - vgap)
-            for (i = 0; i < items.length; i++) out.push({ x: xs[col[i].c], y: col[i].y })
-            return { w: used, h: h, at: out }
-        }
-        function pack(items, x0, y0, aspect) {
-            if (items.length === 0) return
-            var ds = items.filter(function(c) { return c.type !== "board" })
-            var bs = items.filter(function(c) { return c.type === "board" })
-            var best = null
-            for (var dc = 1; dc <= Math.max(1, Math.min(ds.length, 8)); dc++) {
-                var D = shelf(ds, dc, gap)
-                for (var bc = 1; bc <= Math.max(1, Math.min(bs.length, 6)); bc++) {
-                    var B = masonry(bs, bc, gap + tabRoom)
-                    for (var side = 0; side < 2; side++) {
-                        if (side === 1 && (ds.length === 0 || bs.length === 0)) continue
-                        var beside = side === 0 && ds.length > 0 && bs.length > 0
-                        var w = beside ? D.w + gap + B.w : Math.max(D.w, B.w)
-                        var h = beside ? Math.max(D.h, B.h) : D.h + (ds.length && bs.length ? gap + tabRoom : 0) + B.h
-                        var fit = Math.min(aspect / w, 1 / h)
-                        if (!best || fit > best.fit * 1.0001)
-                            best = { fit: fit, D: D, B: B, bx: beside ? D.w + gap : 0,
-                                     by: beside || ds.length === 0 ? 0 : D.h + gap + tabRoom }
-                    }
+        // Auto-layout: each child, in child order, has the first corner of the grid that those
+        // before it left, whatever was moved by hand since; so what comes later, grows or is
+        // moved leaves the others where they are. Only where something was put by hand on
+        // that corner does it go to another.
+        function pack(ks, aspect) {
+            var lists = [], next = [0, 0], used = {}, stand = ks.filter(function(k) { return k.placed })
+            if (stand.length === ks.length) return
+            function each(at, f) { for (var c = 0; c < at.w; c++) for (var r = 0; r < at.h; r++) if (f(at.c + c + " " + (at.r + r))) return true }
+            for (var i = 0; i < ks.length; i++) {
+                var k = ks[i], b = k.type === "board" ? 1 : 0, at
+                lists[b] = lists[b] || corners(b === 1, 12 * ks.length + 12, aspect)
+                while (each(at = lists[b][next[b]], function(cell) { return used[cell] })) next[b]++
+                each(at, function(cell) { used[cell] = true; return false })
+                if (k.placed) continue
+                k.x = at.x; k.y = at.y
+                if (!stand.every(function(o) { return cv.apart(k, o, false) })) {
+                    at = freeCorner(b === 1, stand, aspect)
+                    k.x = at.x; k.y = at.y
                 }
+                stand.push(k)
             }
-            for (var i = 0; i < ds.length; i++) { ds[i].x = x0 + best.D.at[i].x; ds[i].y = y0 + best.D.at[i].y }
-            for (i = 0; i < bs.length; i++) { bs[i].x = x0 + best.bx + best.B.at[i].x; bs[i].y = y0 + best.by + best.B.at[i].y }
         }
 
-        // Bottom-up: each board's inner extent, and its children's places (a missing
-        // position is a grid in child order, below anything placed by hand).
+        // Bottom-up: each board's inner extent, and its children's places.
         var seen = {}
         function measure(bid) {
             var b = bds[bid]
@@ -536,14 +531,7 @@ Item {
                 }
                 c.placed = isNum(c.x) && isNum(c.y)
             }
-            // Children without a stored place are packed into the shape the board is shown at
-            // (the root: a wide screen). Those placed by hand keep their slot in the packing,
-            // empty, so moving one card leaves the others where they are.
-            var aspect = bid === root ? 1.6 : boardFootW / boardFootH
-            var hand = ks.filter(function(c) { return c.placed })
-                         .map(function(c) { return { c: c, x: c.x, y: c.y } })
-            pack(ks, pad, pad, aspect)
-            for (k = 0; k < hand.length; k++) { hand[k].c.x = hand[k].x; hand[k].c.y = hand[k].y }
+            pack(ks, bid === root ? 1.6 : boardFootW / boardFootH)
             unoverlap(ks)
             var x0 = 0, y0 = 0, x1 = minBoardW, y1 = minBoardH
             for (k = 0; k < ks.length; k++) {
@@ -579,7 +567,7 @@ Item {
                 var p = { key: c.key, obj: c.obj, board: bid, ref: !!c.ref, notes: !!c.notes,
                           lx: c.x, ly: c.y, wx: ox + c.x * ws, wy: oy + c.y * ws, ws: ws, depth: depth + 1,
                           anc: inner,
-                          title: c.notes ? (cn.title || "Untitled") + " notes" : (cn.title || "Untitled"),
+                          title: cn.title || "untitled",
                           outline: cn.outline || [], blocks: cn.blocks || 0, comments: cn.comments || 0,
                           set: c.notes ? "" : cn.set || "",
                           also: (cn.refs || []).length, posConflict: !!cn.pos_conflict,
@@ -592,7 +580,6 @@ Item {
                 } else {
                     var kept = old && old.text === text
                     p.bars = kept ? old.bars : barsOf(p.outline)
-                    p.heads = kept ? old.heads : headsOf(p.outline)
                     p.lines = kept ? old.lines : linesOf(p.outline)
                     p.pictured = text.indexOf('"kind":"img"') >= 0
                     p.text = text
@@ -668,12 +655,18 @@ Item {
         ruler.text = text
         return ruler.implicitHeight
     }
-    function nearHeight(l, width) {
-        var head = l.kind === "h1" || l.kind === "h2"
-        return (head ? 18 : 4) + heightOf((l.kind === "li" ? "•  " : "") + (l.text || ""), width,
-                                          l.kind === "h1" ? 16 : l.kind === "h2" ? 14 : l.kind === "code" ? 11 : 13,
-                                          head ? 650 : Font.Normal, head ? 2 : 4, head ? 1.2 : 1.55, l.kind === "code" ? "Menlo" : proseFont)
+    // How large a card sets a line: on its board, or close up.
+    function sizeOf(l, near) {
+        return l.kind === "h1" ? (near ? 19 : 25) : l.kind === "h2" ? (near ? 17 : 23) : l.kind === "code" ? (near ? 12 : 17) : near ? 15 : 21
     }
+    function leadOf(l) { return l.kind === "h1" || l.kind === "h2" ? 1.2 : l.kind === "code" ? 1.35 : 1.4 }
+    function gapOf(l, near) { return l.kind === "h1" || l.kind === "h2" ? (near ? 16 : 18) : near ? 5 : 8 }
+    function wordsOf(l) { return (l.kind === "li" ? "•  " : "") + (l.text || "") }
+    function lineHeight(l, width, near, most) {
+        return heightOf(wordsOf(l), width, sizeOf(l, near), l.kind === "h1" || l.kind === "h2" ? 650 : Font.Normal, most || 6, leadOf(l),
+                        l.kind === "code" ? "Menlo" : proseFont)
+    }
+    function nearHeight(l, width) { return gapOf(l, true) + lineHeight(l, width, true) }
     // {title: its height, pics: [{artifact, x, y, w, h}], zones: [{x, y, w, h, lines, mid, bars}]}
     function faceOf(p) {
         var width = cardW - 2 * faceX
@@ -686,7 +679,7 @@ Item {
             if (lines.length === 0 || h <= 8) return
             // Close up, a line that would be cut by what is below is left out.
             var used = 0, whole = lines.filter(function(l) { used += nearHeight(l, w); return used <= h + 5 })
-            face.zones.push({ x: x, y: y, w: w, h: h, lines: whole, mid: midFit(headsOf(lines), w, h), bars: barsOf(lines) })
+            face.zones.push({ x: x, y: y, w: w, h: h, lines: whole, mid: midFit(lines, w, h), bars: barsOf(lines) })
         }
         function place(items, x, y, w) {
             var from = y, lines = []
@@ -722,20 +715,16 @@ Item {
         place(p.outline, faceX, faceY + title + 10, width)
         return face
     }
-    // What of a zone's headings and first lines fits at the board's size, and where: {y, text, head, n}.
-    function midFit(heads, w, h) {
+    // What of a zone's lines fits at the board's size, and where: {y, line, n}, `n` lines tall.
+    function midFit(lines, w, h) {
         var out = [], y = 0
-        function add(text, head) {
-            var gap = out.length === 0 ? 2 : head ? 16 : 5, line = head ? 30 : 29
-            var n = Math.min(head ? 1 : 2, Math.floor((h - y - gap + 3) / line))
-            if (text === "" || n < 1) return text === ""
-            y += gap
-            out.push({ y: y, text: text, head: head, n: n })
-            y += head ? line : Math.min(n, heightOf(text, w, 24, Font.Normal, n, 1.2, proseFont) / line) * line
-            return true
+        for (var i = 0; i < lines.length; i++) {
+            var l = lines[i], top = y + (i === 0 ? 2 : gapOf(l, false)), one = lineHeight(l, w, false, 1)
+            var n = Math.floor((h - top + 3) / one)
+            if (n < 1) break
+            out.push({ y: top, line: l, n: n })
+            y = top + lineHeight(l, w, false, n)
         }
-        for (var i = 0; i < heads.length; i++)
-            if (!add(heads[i].h || "", true) || !add(heads[i].first || "", false)) break
         return out
     }
 
@@ -743,7 +732,6 @@ Item {
     function colsOf(row, read) {
         return { cols: (row.children || []).map(function(c) { return { items: read(c.kind === "col" ? c.children || [] : [c]) } }) }
     }
-    // The close view shows every line.
     function linesOf(outline) {
         return outline.map(function(l) { return l.kind === "row" ? colsOf(l, linesOf) : l })
     }
@@ -764,34 +752,19 @@ Item {
                     out.push({ h: false, w: j === lines - 1 ? 0.3 + (t.length * 7 % 50) / 100 : 0.9 })
             }
         }
-        if (out.length === 0) out = [{ h: true, w: 0.38 }, { h: false, w: 0.9 }, { h: false, w: 0.55 }]
         return out
     }
-    // Headings, each with the first line under it, and images in place (the mid view).
-    function headsOf(outline) {
-        var out = [], cur = null
-        for (var i = 0; i < outline.length; i++) {
-            var l = outline[i]
-            if (l.kind === "row") {
-                cur = null  // what follows the row is not under the heading before it
-                out.push(colsOf(l, headsOf))
-            } else if (l.kind === "img") {
-                if (l.artifact) out.push({ h: "", first: "", img: l.artifact })
-            } else if (l.kind === "h1" || l.kind === "h2") {
-                cur = { h: l.text || "", first: "" }
-                out.push(cur)
-            } else if (cur && cur.first === "") {
-                cur.first = l.text || ""
-            } else if (!cur) {
-                cur = { h: "", first: l.text || "" }
-                out.push(cur)
-            }
-        }
-        return out
-    }
-
     function afterBuild() {
         if (!boards[rootId]) return
+        // What the view was in is gone (undone, or deleted): out to what held it.
+        if (camSet && ((curBoard !== "" && !boards[curBoard]) || (closeKey !== "" && !byKey[closeKey]))) {
+            var up = crumbs.filter(function(c) { return !c.key && c.id !== rootId && boards[c.id] }).pop()
+            restView = up ? { k: "board", id: up.id } : { k: "root" }
+            animateTo(resolve(restView), 240)
+        }
+        // The board the view rests in shrank, so that it is no longer close to it: frame it anew.
+        else if (camSet && restView && restView.id === curBoard && curBoard !== rootId && !camAnim.running && currentBoard().obj !== curBoard)
+            animateTo(resolve(restView), 240)
         if (pendingOpen !== "" && homeKeys[pendingOpen]) {
             var k = homeKeys[pendingOpen]
             pendingOpen = ""
@@ -807,7 +780,7 @@ Item {
             var b = pendingName
             pendingName = ""
             goTo({ k: "board", id: b })
-            renamer.ask(b, boards[b].title)
+            renamer.ask(b, "", true)
         }
         if (arrivePage !== "") {
             var key = homeKeys[arrivePage]
@@ -866,6 +839,24 @@ Item {
         }
         return hit
     }
+    // The card or board at a point of the screen, but for the board in view; what is too small
+    // there to be meant is part of its board.
+    function thingAt(sx, sy) {
+        var w = toWorld(sx, sy), p = cardAt(w), b = boardAt(w), here = currentBoard()
+        if (p && (p.board === here.obj || cardW * p.ws * zoom >= 40)) return p
+        for (var id in boards) {
+            var it = boards[id], r = boardRect(it)
+            // Its name stands above it.
+            if (it.ws !== undefined && it.parent === b.obj && inRect({ x: r.x, y: r.y - 22 / zoom, w: r.w, h: r.h }, w.x, w.y)) b = it
+        }
+        while (b && b.parent !== here.obj && b.obj !== here.obj && b.fw * zoom < 80) b = boards[b.parent]
+        return b && b.obj !== here.obj && inside(b.obj, here.obj) ? b : null
+    }
+    // As the menu and the question before deleting take it.
+    function aboutOf(it) {
+        return it.key ? { board: false, obj: it.obj, title: it.title, ref: it.ref, boardObj: it.board, notes: it.notes, blank: it.outline.length === 0 }
+                      : { board: true, obj: it.obj, title: it.title, blank: it.kids.length === 0 }
+    }
     function nearestOn(bid, w) {
         var best = null, bd = Infinity
         for (var i = 0; i < cardItems.length; i++) {
@@ -919,6 +910,12 @@ Item {
         var w = x1 - x0, h = y1 - y0
         var z = Math.min(aw / w, ah / h, 1.0)
         return { z: z, tx: pd.l + m + (aw - w * z) / 2 - x0 * z, ty: pd.t + m + tab + (ah - h * z) / 2 - y0 * z }
+    }
+    // How far a board's tab stands over it on screen; from afar the name is on the board.
+    function tabFit(gapOver) { return Math.min(1, (gapOver - 4) / 22) }
+    function tabOver(b) {
+        var on = boards[b.parent], fit = !on || b.obj === curBoard ? 0 : tabFit(gap * on.ws * zoom)
+        return fit >= 0.7 ? 22 * fit : 0
     }
     function screenRect(p) {
         var r = cardRect(p)
@@ -985,6 +982,7 @@ Item {
         if (d.k === "editor") {
             var p = byKey[d.key]
             animateTo(resolve({ k: "card", key: d.key }), 420, function() { cv.enterEditor(p) })
+            restView = { k: "card", key: d.key }
             return
         }
         animateTo(resolve(d), 420, done)
@@ -1030,7 +1028,8 @@ Item {
     }
     function currentLevel() {
         var p = cardAt(toWorld(width / 2, (height + 20) / 2))
-        if (p && p.ws * zoom >= 0.7 * closeK) return 2
+        // Nearer to where the card rests than to its board: a board of one card is seen from close by.
+        if (p && p.ws * zoom >= Math.max(0.7 * closeK, p.board === rootId ? 0 : Math.sqrt(closeK * p.ws * fitRect(boardRect(boards[p.board])).z))) return 2
         return currentBoard().obj === rootId ? 0 : 1
     }
     function updateChrome() {
@@ -1201,7 +1200,7 @@ Item {
     function follow(peer) {
         var key = homeKeys[peer.page]
         if (key) goTo({ k: "editor", key: key })
-        else notify((peer.name || "They") + " is not in a document right now")
+        else notify((peer.name || "they") + " is not in a page right now")
     }
 
     // How much of a card shows, by its size on screen.
@@ -1238,10 +1237,12 @@ Item {
     // undone in it.
     function undo(redo) {
         gesture("undo", { redo: redo, canvas: true }, function(r) {
-            if (!r || !r.did) notify(redo ? "Nothing to redo." : "Nothing to undo.")
-            else cv.pendingShow = r.node || ""
+            // In place of what was said when it was done.
+            notify((r && r.did ? "" : "nothing to ") + (redo ? r && r.did ? "done again" : "redo" : r && r.did ? "taken back" : "undo"))
+            if (r && r.did) cv.pendingShow = r.node || ""
         })
     }
+    readonly property string cmdKey: Qt.platform.os === "osx" ? "⌘" : "Ctrl+"
     readonly property string undoKey: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
     function boardLocal(bid, w) {
         var b = boards[bid]
@@ -1253,35 +1254,29 @@ Item {
         var w = toWorld(inView ? width / 2 : pointerX, inView ? height / 2 : pointerY)
         newOn(kind, inView ? currentBoard() : boardAt(w), inView ? null : w)
     }
-    // On board `b`: centred on the world point `w`, or without `w` where the board's own
-    // layout puts it (after its other unplaced cards).
+    // On board `b`: centred on the world point `w`, or without it on the first free corner.
+    // `kind`: board, typst, or doc (a plain page). Again at once is a double click, not two.
+    property double madeAt: 0
     function newOn(kind, b, w) {
-        if (!b) return
-        var parent = b.obj === rootId ? "" : b.obj
+        if (!b || Date.now() - madeAt < 1000) return
+        madeAt = Date.now()
         if (!live) {
-            if (kind === "board") {
-                notify("Boards need a newer hub. For now, put a page inside another one.")
-                return
-            }
-            hub.call("new_page", {}, function() { cv.editorReachedSoon() })
+            if (kind === "board") notify("boards need a newer hub. for now, put a page inside another one.")
+            else hub.call("new_page", {}, function() { cv.editorReachedSoon() })
             return
         }
-        var args = { parent: parent }
+        var board = kind === "board", at
         if (w) {
-            var at = boardLocal(b.obj, w)
-            args.x = at.x - (kind === "board" ? 300 : cardW / 2)
-            args.y = at.y - (kind === "board" ? 200 : cardH / 2)
-        }
-        if (kind === "board") {
-            gesture("canvas_create_board", args, function(r) {
-                if (r && r.node) cv.pendingName = r.node
-            })
-        } else {
-            if (kind === "typst") args.typst = true
-            gesture("canvas_create_doc", args, function(r) {
-                if (r && r.node) cv.pendingOpen = r.node
-            })
-        }
+            var bw = board ? 384 : cardW, bh = board ? 288 : cardH  // a board with nothing on it
+            at = boardLocal(b.obj, w)
+            at = freeSpot(b.obj, "", { x: at.x - bw / 2, y: at.y - bh / 2 }, bw, bh)
+        } else at = freeCorner(board, b.kids, aspectOf(b.obj))
+        var args = { parent: b.obj === rootId ? "" : b.obj }
+        if (at) { args.x = Math.round(at.x); args.y = Math.round(at.y) }
+        if (kind === "typst") args.typst = true
+        gesture(board ? "canvas_create_board" : "canvas_create_doc", args, function(r) {
+            if (r && r.node) cv[board ? "pendingName" : "pendingOpen"] = r.node
+        })
     }
     // Page-list mode: new_page opened the page already.
     function editorReachedSoon() { lensFull(); }
@@ -1317,8 +1312,31 @@ Item {
         dropTarget = ""
         if (pendingModel) { model = pendingModel; pendingModel = null; rebuild() }
         if (cancelled || (Math.abs(dx) * zoom < 3 && Math.abs(dy) * zoom < 3)) return
-        if (rootObj !== "") dropBoard(rootObj, dx, dy, sx, sy)
-        else dropCard(byKey[key], dx, dy, alt, sx, sy)
+        var it = rootObj !== "" ? boards[rootObj] : byKey[key]
+        if (!it) return
+        keeping([rootObj !== "" ? it.parent : it.board, boardAt(toWorld(sx, sy), rootObj).obj], function() {
+            if (rootObj !== "") dropBoard(rootObj, dx, dy, sx, sy)
+            else dropCard(it, dx, dy, alt, sx, sy)
+        })
+    }
+    // Does `f`, which rearranges `on` (boards), and what stands there without a place of its own
+    // keeps the one it has: the layout would find it another. One step, to undo too.
+    function keeping(on, f) {
+        var backend = live && hub && hub.view ? hub.view.session.backend : null
+        var loose = !backend || typeof backend.canvas_keep !== "function" ? [] : on.filter(function(b, i) { return boards[b] && on.indexOf(b) === i }).map(function(b) {
+            return { board: b, at: boards[b].kids.filter(function(k) { return !k.placed && !k.notes }).map(function(k) { return { child: k.obj, x: Math.round(k.x), y: Math.round(k.y) } }) }
+        }).filter(function(b) { return b.at.length > 0 })
+        if (loose.length === 0) { f(); return }
+        hub.together(function() {
+            loose.forEach(function(b) {
+                cv.gesture("canvas_keep", b)
+                b.at.forEach(function(k) {
+                    var n = cv.model.nodes.find(function(n) { return n.obj === k.child })
+                    n.x = k.x; n.y = k.y; n.placed = true
+                })
+            })
+            f()
+        })
     }
     function dropCard(p, dx, dy, alt, sx, sy) {
         if (!p) return
@@ -1341,7 +1359,7 @@ Item {
                 hub.call("drop_page", { src: p.obj, target: t.obj, zone: "into" }, function() { cv.requestRefresh() })
                 notify(p.title + " moved into " + t.title)
             } else {
-                notify("Pages can be moved onto other pages here, not back to the top yet.")
+                notify("pages can be moved onto other pages here, not back to the top yet.")
             }
             return
         }
@@ -1350,16 +1368,16 @@ Item {
             placeLocally(p.obj, p.board, at, p.ref)
             return
         }
-        if (p.notes) { notify("A board's own notes stay on it."); return }
+        if (p.notes) { notify("this is the board's own page: it stays on it."); return }
         if (t.obj === p.board) { reparent(p.obj, p.title, board.title, t, at); return }
         if ((keysOf[p.obj] || []).some(function(k) { return cv.byKey[k].board === t.obj })) {
-            notify(p.title + " is already on " + t.title + ". A board shows a document once.")
+            notify(p.title + " is already on " + t.title + ". a board shows a page once.")
             return
         }
         if (alt) {
             gesture("canvas_add_ref", { board: t.obj, doc: p.obj, x: at.x, y: at.y })
             placeLocally(p.obj, t.obj, at, true)
-            notify(p.title + " is now on " + t.title + " as well. It is still on " + board.title + ".")
+            notify(p.title + " is now on " + t.title + " as well. it is still on " + board.title + ".")
             return
         }
         if (p.ref) {
@@ -1416,7 +1434,7 @@ Item {
             if (/loop/i.test(why))
                 cv.notify(title + " cannot go inside " + into + ", because " + into + " is already inside it.")
             else
-                cv.notify("Could not move " + title + (why ? ": " + why : ""))
+                cv.notify("could not move " + title + (why ? ": " + why : ""))
         })
         placeLocally(obj, t.obj, at, false)
     }
@@ -1474,16 +1492,16 @@ Item {
         }
     }
     // Settle a flagged node where it is shown: a fresh move there, for everyone.
-    function settle(f) {
+    function settle(f, quietly) {
         var parent = f.board ? (boards[f.obj] ? boards[f.obj].parent : rootId) : f.parent
         var x = 0, y = 0
         if (f.board && boards[f.obj]) { x = boards[f.obj].lx || 0; y = boards[f.obj].ly || 0 }
         else if (f.key && byKey[f.key]) { x = byKey[f.key].lx; y = byKey[f.key].ly }
-        if (!live) { notify("Settling this needs a newer hub."); return }
+        if (!live) { notify("settling this needs a newer hub."); return }
         hub.call("canvas_reparent", { node: f.obj, board: parent || rootId, x: Math.round(x), y: Math.round(y) }, function() {
-            cv.notify(f.title + " now stays here, for everyone.")
+            if (!quietly) cv.notify(f.title + " now stays here, for everyone.")
             cv.requestRefresh()
-        }, function(e) { cv.notify("Could not settle " + f.title + ": " + ((e && (e.detail || e.code)) || "")) })
+        }, function(e) { cv.notify("could not settle " + f.title + ": " + ((e && (e.detail || e.code)) || "")) })
     }
     function cycleAlso(p) {
         var list = keysOf[p.obj] || []
@@ -1492,7 +1510,7 @@ Item {
         var next = byKey[list[(i + 1) % list.length]]
         focusKey = next.key
         goTo({ k: "board", id: next.board })
-        notify("The same document, on " + (next.board === rootId ? rootName : boards[next.board].title))
+        notify("the same page, on " + (next.board === rootId ? rootName : boards[next.board].title))
     }
     function peersOn(obj) {
         var out = []
@@ -1504,7 +1522,7 @@ Item {
     // ── board history ─────────────────────────────────────────────────────
     function loadHistory() {
         if (!hub || !ready || space === "") return
-        if (!live) { historyError = "Board history needs a newer hub."; historyEntries = []; return }
+        if (!live) { historyError = "board history needs a newer hub."; historyEntries = []; return }
         historyLoading = true
         hub.direct("board_log", { limit: 300 }, function(r) {
             historyLoading = false
@@ -1516,17 +1534,29 @@ Item {
                 o.day = dayOf(o.at_ms)
                 out.push(o)
             }
-            historyEntries = out
+            historyEntries = madeOnce(out)
         }, function(e) {
             historyLoading = false
-            historyError = "Could not read the history: " + ((e && (e.detail || e.message || e.code)) || "unknown")
+            historyError = "could not read the history: " + ((e && (e.detail || e.message || e.code)) || "unknown")
         })
+    }
+    // A thing is named right after it is made: one row, with that name. Newest first.
+    function madeOnce(es) {
+        var named = {}, gone = []
+        es.forEach(function(e) {
+            var last = named[e.node]
+            if (e.op === "rename" && (!last || last.author === e.author)) named[e.node] = last || e
+            if (e.op !== "create" || !last || last.author !== e.author || last.at_ms - e.at_ms > 600000) return
+            e.title = last.title
+            gone.push(e.node)
+        })
+        return es.filter(function(e) { return !(e.op === "rename" && gone.indexOf(e.node) >= 0 && named[e.node].at_ms >= e.at_ms && e.at_ms >= named[e.node].at_ms - 600000) })
     }
     function dayOf(ms) {
         var d = new Date(ms), now = new Date()
         var start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-        if (ms >= start) return "Today"
-        if (ms >= start - 86400000) return "Yesterday"
+        if (ms >= start) return "today"
+        if (ms >= start - 86400000) return "yesterday"
         return Qt.formatDate(d, "ddd d MMM")
     }
     function boardName(id) {
@@ -1537,8 +1567,8 @@ Item {
     function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
     // A history row: one grey sentence, only the thing that changed in the text colour.
     function describe(e) {
-        var who = esc(e.author || "Someone")
-        var t = '<span style="color:' + fg + '; font-weight:500">' + esc((e.node === rootId ? rootName : e.title) || "Untitled") + "</span>"
+        var who = esc(e.author || "someone")
+        var t = '<span style="color:' + fg + '; font-weight:500">' + esc((e.node === rootId ? rootName : e.title) || "untitled") + "</span>"
         var to = esc(boardName(e.to)), from = esc(boardName(e.from))
         switch (e.op) {
         case "create": return who + " made " + t + (e.to ? " on " + to : "")
@@ -1605,10 +1635,10 @@ Item {
             var past = across ? (sign > 0 ? q.x - r.x - r.w / 2 : r.x + r.w / 2 - q.x - q.w)
                               : (sign > 0 ? q.y - r.y - r.h / 2 : r.y + r.h / 2 - q.y - q.h)
             if (on <= 0 || past < 0) continue
-            // Straight ahead first: how far it is out of the way, past any overlap.
-            var off = across ? Math.max(0, Math.max(q.y - r.y - r.h, r.y - q.y - q.h)) + Math.abs(dy) / 8
-                             : Math.max(0, Math.max(q.x - r.x - r.w, r.x - q.x - q.w)) + Math.abs(dx) / 8
-            var d = on + 3 * off
+            // Straight ahead first: how far it is out of the way, more so past any overlap.
+            var off = across ? 3 * Math.max(0, q.y - r.y - r.h, r.y - q.y - q.h) + Math.abs(dy)
+                             : 3 * Math.max(0, q.x - r.x - r.w, r.x - q.x - q.w) + Math.abs(dx)
+            var d = on + off
             if (d < bd) { bd = d; best = items[i] }
         }
         return best
@@ -1718,12 +1748,16 @@ Item {
             zoomStep(-1)
         } else if (cmd && (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)) {
             zoomStep(1)
-        } else if (!cmd && event.key === Qt.Key_0) {
+        } else if (event.key === Qt.Key_0) {
             fitCurrent()
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (!openPick()) return
+        } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+            var it = level === 2 ? byKey[closeKey] : pick === "" ? null : pick.indexOf("card:") === 0 ? byKey[pick.slice(5)] : boards[pick.slice(6)]
+            if (!it) return
+            askDelete(aboutOf(it))
         } else if (!cmd && event.key === Qt.Key_N) {
-            newAt("doc")
+            newAt("typst")
         } else if (!cmd && event.key === Qt.Key_B) {
             newAt("board")
         } else {
@@ -1744,12 +1778,13 @@ Item {
             id: surfaceHover
             onPointChanged: { cv.pointerX = point.position.x; cv.pointerY = point.position.y }
         }
-        // Right-click on empty space: the board in view's own menu.
+        // Right-click: the menu of the card or board there, or of the board in view.
         TapHandler {
             acceptedButtons: Qt.RightButton
             onTapped: function(ev) {
-                var b = cv.boardAt(cv.toWorld(ev.position.x, ev.position.y))
-                if (b) groundMenu.openFor(b)
+                var it = cv.thingAt(ev.position.x, ev.position.y)
+                if (it) cardMenu.openFor(cv.aboutOf(it))
+                else groundMenu.openFor(cv.currentBoard())
             }
         }
         // Drag on empty space pans.
@@ -1838,8 +1873,8 @@ Item {
                     readonly property int lvl: inner ? rel : Math.max(1, rel + 1)
                     readonly property bool flagged: b.conflicted || b.orphan
                     // The tab stands in the gap above the board, so it is no taller than that gap
-                    // on screen; too small to read, it is left out.
-                    readonly property real tabFit: Math.min(1, (cv.gap / b.s * px - 4) / 22)
+                    // on screen.
+                    readonly property real tabFit: cv.tabFit(cv.gap / b.s * px)
                     readonly property bool hasTab: !b.root && !isCur && lvl <= 2 && tabFit >= 0.7
                     readonly property color fill: isCur ? cv.bg : flagged ? cv.flagWash : cv.washOf(lvl)
                     x: b.wx + (moving ? cv.dragDx : 0)
@@ -1865,6 +1900,7 @@ Item {
                         radius: 30
                         topLeftRadius: boardDel.hasTab ? 0 : 30
                         color: boardDel.fill
+                        border.pixelAligned: false
                         border.width: boardDel.isCur ? 1 / boardDel.px : 0
                         border.color: cv.line
                     }
@@ -1875,6 +1911,7 @@ Item {
                         radius: 30
                         topLeftRadius: boardDel.hasTab ? 0 : 30
                         color: "transparent"
+                        border.pixelAligned: false
                         border.width: 2 / boardDel.px
                         border.color: cv.accent
                     }
@@ -1882,14 +1919,14 @@ Item {
                     // a new document there.
                     TapHandler {
                         gesturePolicy: TapHandler.ReleaseWithinBounds
-                        enabled: !boardDel.b.root || boardDel.isCur
+                        enabled: boardDel.isCur || (!boardDel.b.root && (boardDel.lvl <= 1 || boardDel.px * boardDel.b.w >= 80))
                         onTapped: {
                             if (point.modifiers & Qt.ShiftModifier && !boardDel.b.root) { cv.openBeside({ obj: boardDel.b.obj, parents: true }); return }
                             cv.forceActiveFocus()
                             if (!boardDel.isCur && !boardDel.b.root) cv.goTo({ k: "board", id: boardDel.b.obj })
                         }
                         onDoubleTapped: {
-                            if (boardDel.isCur && !cv.readOnly) cv.newAt("doc")
+                            if (boardDel.isCur && !cv.readOnly) cv.newAt("typst")
                         }
                     }
 
@@ -1909,7 +1946,7 @@ Item {
                             Glyph { width: 10; height: 10; d: "M6 1v10M1 6h10"; box: 12; stroke: 1.6
                                     anchors.verticalCenter: parent.verticalCenter }
                             Text {
-                                text: "Nothing here yet"
+                                text: "nothing here yet"
                                 color: cv.muted
                                 font.family: cv.proseFont; font.pixelSize: 12
                             }
@@ -1920,84 +1957,98 @@ Item {
                             onClicked: {
                                 var b = boardDel.b
                                 cv.forceActiveFocus()
-                                cv.newOn("doc", cv.boards[b.obj], null)
+                                cv.newOn("typst", cv.boards[b.obj], null)
                             }
                         }
                     }
 
-                    // The tab: the board's name, sitting on its top edge, constant on screen.
-                    // Hovered, the name darkens and the count shows. Drag it to move the board.
+                    // A board on the one in view is moved by any of it that is no card.
+                    DragHandler {
+                        target: null
+                        enabled: !cv.readOnly && boardDel.inner && (boardDel.lvl === 1 || boardDel.px * boardDel.b.w >= 80)
+                        // Once it has the drag, the pan underneath may not take it over.
+                        grabPermissions: PointerHandler.CanTakeOverFromAnything
+                        onActiveChanged: boardDel.dragActive(this)
+                        onCentroidChanged: boardDel.dragMoved(this)
+                        onCanceled: cv.endDrag(false, 0, 0, true)
+                    }
+                    function dragActive(h) {
+                        var at = cv.mapFromItem(null, h.centroid.scenePosition.x, h.centroid.scenePosition.y)
+                        if (h.active) cv.startDrag("board:" + b.obj, b.obj)
+                        else if (cv.dragRoot === b.obj) cv.endDrag(false, at.x, at.y, false)
+                    }
+                    function dragMoved(h) {
+                        if (!h.active) return
+                        var at = cv.mapFromItem(null, h.centroid.scenePosition.x, h.centroid.scenePosition.y)
+                        cv.moveDrag(h.centroid.scenePosition.x - h.centroid.scenePressPosition.x,
+                                    h.centroid.scenePosition.y - h.centroid.scenePressPosition.y, at.x, at.y)
+                    }
+
+                    // The board's name, constant on screen and the last thing to go: a tab on its
+                    // top edge, or from afar a strip along the top of it, over what it holds.
+                    // Hovered, the name darkens and the count shows.
                     Item {
                         id: boardLabel
-                        visible: boardDel.hasTab && boardDel.px * boardDel.b.w > 90
-                        width: Math.min(tabRow.implicitWidth + 20, boardDel.px * boardDel.b.w / boardDel.tabFit)
-                        height: 22
-                        y: -height
-                        scale: boardDel.tabFit / boardDel.px
-                        transformOrigin: Item.BottomLeft
+                        parent: names
+                        readonly property real wide: boardDel.px * boardDel.b.w
+                        readonly property bool tab: boardDel.hasTab
+                        visible: boardDel.visible && !boardDel.b.root && !boardDel.isCur
+                                 && (tab ? wide > 90 : boardDel.lvl === 1 && wide > 44)
+                        opacity: boardDel.opacity
+                        width: tab ? Math.min(tabRow.implicitWidth + 20, wide / boardDel.tabFit) : wide
+                        height: tab ? 22 : 20
+                        scale: (tab ? boardDel.tabFit : 1) / cv.zoom
+                        transformOrigin: Item.TopLeft
+                        x: boardDel.x
+                        // The strip lies in the gap above the board as far as it can.
+                        y: boardDel.y - (tab ? height * scale : Math.max(0, Math.min(height - cv.pad * boardDel.px, cv.gap / boardDel.b.s * boardDel.px - 3)) / cv.zoom)
                         Rectangle {
                             anchors.fill: parent
-                            topLeftRadius: 8; topRightRadius: 8
+                            topLeftRadius: boardLabel.tab ? 8 : 30 * boardDel.px; topRightRadius: topLeftRadius
                             color: boardDel.fill
                         }
-                        Item {
-                            anchors.fill: parent
-                            clip: true
-                            Row {
-                                id: tabRow
-                                x: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.verticalCenterOffset: 1
-                                spacing: 6
-                                FlagBadge { size: 13; visible: boardDel.flagged; anchors.verticalCenter: parent.verticalCenter }
-                                Text {
-                                    textFormat: Text.PlainText
-                                    id: tabName
-                                    text: boardDel.b.title
-                                    color: boardDel.flagged ? cv.flagText : labelHover.hovered ? cv.fg : cv.muted
-                                    font.family: cv.proseFont; font.pixelSize: 12; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    textFormat: Text.PlainText
-                                    text: cv.countText(boardDel.b.docs, boardDel.b.subs)
-                                    visible: labelHover.hovered && text !== ""
-                                    color: cv.muted
-                                    font.family: cv.proseFont; font.pixelSize: 11
-                                    anchors.baseline: tabName.baseline
-                                }
+                        Row {
+                            id: tabRow
+                            x: boardLabel.tab ? 10 : 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: 1
+                            spacing: 6
+                            FlagBadge { size: 13; visible: boardDel.flagged; anchors.verticalCenter: parent.verticalCenter }
+                            Text {
+                                textFormat: Text.PlainText
+                                id: tabName
+                                width: Math.min(implicitWidth, boardLabel.wide / (boardLabel.tab ? boardDel.tabFit : 1) - (boardLabel.tab ? 20 : 10) - (boardDel.flagged ? 19 : 0))
+                                elide: Text.ElideRight
+                                text: boardDel.b.title
+                                color: boardDel.flagged ? cv.flagText : labelHover.hovered ? cv.fg : cv.muted
+                                font.family: cv.proseFont; font.pixelSize: 12; font.weight: Font.DemiBold
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                text: cv.countText(boardDel.b.docs, boardDel.b.subs)
+                                visible: labelHover.hovered && text !== "" && boardLabel.wide > 200
+                                color: cv.muted
+                                font.family: cv.proseFont; font.pixelSize: 11
+                                anchors.baseline: tabName.baseline
                             }
                         }
                         HoverHandler { id: labelHover; cursorShape: Qt.OpenHandCursor }
                         TapHandler {
-                            acceptedButtons: Qt.LeftButton
                             gesturePolicy: TapHandler.ReleaseWithinBounds
                             onTapped: cv.goTo({ k: "board", id: boardDel.b.obj })
-                        }
-                        TapHandler {
-                            acceptedButtons: Qt.RightButton
-                            onTapped: cardMenu.openFor({ board: true, obj: boardDel.b.obj, title: boardDel.b.title })
                         }
                         DragHandler {
                             target: null
                             enabled: !cv.readOnly
-                            // Once it has the drag, the pan underneath may not take it over.
                             grabPermissions: PointerHandler.CanTakeOverFromAnything
-                            onActiveChanged: {
-                                var at = cv.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-                                if (active) cv.startDrag("board:" + boardDel.b.obj, boardDel.b.obj)
-                                else cv.endDrag(false, at.x, at.y, false)
-                            }
-                            onCentroidChanged: {
-                                if (!active) return
-                                var at = cv.mapFromItem(null, centroid.scenePosition.x, centroid.scenePosition.y)
-                                cv.moveDrag(centroid.scenePosition.x - centroid.scenePressPosition.x,
-                                            centroid.scenePosition.y - centroid.scenePressPosition.y, at.x, at.y)
-                            }
+                            onActiveChanged: boardDel.dragActive(this)
+                            onCentroidChanged: boardDel.dragMoved(this)
                             onCanceled: cv.endDrag(false, 0, 0, true)
                         }
                     }
                 }
             }
+            Item { id: names; z: 55 }  // over the cards, under one in hand
 
             Repeater {
                 model: cardSlots
@@ -2013,6 +2064,11 @@ Item {
                     readonly property bool seen: moving || cv.settling || cv.near(p.wx, p.wy, cv.cardW * p.ws, cv.cardH * p.ws)
                     readonly property real px: seen ? cv.zoom * p.ws : 1
                     readonly property int rel: p.depth - 1 - cv.curDepth
+                    // Small on a board inside the one in view: a press is for that board.
+                    readonly property bool within: rel <= 0 || px * cv.cardW >= 40
+                    // A title's size far off: about the same on screen, in steps.
+                    readonly property real nameSize: 46 * Math.pow(2, Math.max(0, Math.ceil(4 * Math.log2(10.5 / (46 * px))) / 4))
+                    readonly property bool named: px * cv.cardW >= 56
                     // A card out of view keeps the face it had: at each step in, all the cards
                     // of a depth would change theirs at once.
                     property string lod: "dot"
@@ -2094,9 +2150,9 @@ Item {
                         }
                         Loader {
                             anchors.fill: parent
-                            sourceComponent: card.page || card.p.pictured ? (card.lod === "near" ? nearFootC : card.lod === "mid" ? midFootC : null)
-                                           : card.lod === "near" ? nearC : card.lod === "mid" ? midC
-                                           : card.lod === "far" ? farC : dotC
+                            sourceComponent: card.page || card.p.pictured ? (card.lod === "near" || card.lod === "mid" ? footC : null)
+                                           : card.lod === "near" || card.lod === "mid" ? wordsC
+                                           : card.lod === "far" || card.named ? farC : dotC
                         }
                         // Who is here, far out: small beads at the bottom left.
                         Row {
@@ -2123,26 +2179,25 @@ Item {
                             anchors.fill: parent
                             radius: card.corner
                             color: "transparent"
+                            border.pixelAligned: false  // in units of the card, that takes sides away
                             border.width: Math.min(40, 1 / card.px)
                             border.color: card.held ? cv.accent : card.flagged ? cv.flag
                                         : card.hot ? cv.hoverLine : cv.cardLine
                         }
                     }
 
+                    // The one close up has the button; what else the foot says is on them all.
                     Component {
-                        id: midFootC
+                        id: footC
                         Item {
-                            MidFoot { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                      anchors.leftMargin: 40; anchors.rightMargin: 40; anchors.bottomMargin: 18 / card.px
-                                      c: card }
-                        }
-                    }
-                    Component {
-                        id: nearFootC
-                        Item {
-                            NearFoot { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                       anchors.leftMargin: 40; anchors.rightMargin: 28 / card.px; anchors.bottomMargin: 26 / card.px
-                                       c: card }
+                            Loader {
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                anchors.leftMargin: 40; anchors.rightMargin: card.close ? 28 / card.px : 40
+                                anchors.bottomMargin: (card.close ? 26 : 18) / card.px
+                                sourceComponent: card.close ? nearFootC : midFootC
+                            }
+                            Component { id: midFootC; MidFoot { c: card } }
+                            Component { id: nearFootC; NearFoot { c: card } }
                         }
                     }
                     Component { id: picturedC; Pictured { c: card } }
@@ -2170,8 +2225,7 @@ Item {
                                 width: cv.cardW - 76
                                 text: card.p.title
                                 color: cv.fg
-                                font.family: cv.proseFont; font.pixelSize: 46; font.weight: 650
-                                font.letterSpacing: -0.46
+                                font.family: cv.proseFont; font.pixelSize: card.lod === "far" ? 46 : card.nameSize; font.weight: 650
                                 wrapMode: Text.Wrap; maximumLineCount: 4; elide: Text.ElideRight
                                 lineHeight: 1.1
                                 renderType: Text.QtRendering
@@ -2183,90 +2237,59 @@ Item {
                         }
                     }
                     Component {
-                        id: midC
+                        id: wordsC
                         Item {
-                          Item {
-                            id: midBox
-                            x: 40; y: 36
-                            width: cv.cardW - 80
-                            height: cv.cardH - 36 - 44 / card.px  // the foot's row is below
-                            clip: true
-                            Column {
-                                width: parent.width
-                                spacing: 0
-                                Text {
-                                    textFormat: Text.PlainText
-                                    width: parent.width
-                                    text: card.p.title
-                                    color: cv.fg
-                                    font.family: cv.proseFont; font.pixelSize: 38; font.weight: 650
-                                    font.letterSpacing: -0.38
-                                    wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-                                    renderType: Text.QtRendering
-                                }
-                                Stack { width: parent.width; look: "mid"; items: card.p.heads.slice(0, 5); shown: card.visible
-                                        room: midBox.height - y }
-                            }
-                          }
-                            Loader { anchors.fill: parent; sourceComponent: midFootC }
-                        }
-                    }
-                    Component {
-                        id: nearC
-                        Item {
+                            readonly property bool near: card.lod === "near"
                             clip: true
                             Column {
                                 x: 40; y: 36
                                 width: cv.cardW - 80
-                                spacing: 0
                                 Text {
                                     textFormat: Text.PlainText
                                     width: parent.width
                                     text: card.p.title
                                     color: cv.fg
-                                    font.family: cv.proseFont; font.pixelSize: 28; font.weight: 650
-                                    font.letterSpacing: -0.28
-                                    wrapMode: Text.Wrap
-                                    bottomPadding: 0
+                                    font.family: cv.proseFont; font.pixelSize: near ? 28 : 38; font.weight: 650
+                                    font.letterSpacing: near ? -0.28 : -0.38
+                                    wrapMode: Text.Wrap; maximumLineCount: near ? 4 : 2; elide: Text.ElideRight
+                                    bottomPadding: 8
                                     renderType: Text.QtRendering
                                 }
-                                Stack { width: parent.width; look: "near"; items: card.p.lines; shown: card.visible }
+                                Stack { width: parent.width; look: card.lod; items: card.p.lines; shown: card.visible }
                             }
+                            // It goes on; and the foot's row has paper under it.
                             Rectangle {
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                height: 74
+                                height: 40 + (card.close ? 70 : 40) / card.px
+                                radius: card.corner
                                 gradient: Gradient {
                                     GradientStop { position: 0; color: Qt.rgba(cv.bg.r, cv.bg.g, cv.bg.b, 0) }
-                                    GradientStop { position: 0.46; color: cv.bg }
+                                    GradientStop { position: 0.45; color: cv.bg }
                                 }
                             }
-                            Loader { anchors.fill: parent; sourceComponent: nearFootC }
+                            Loader { anchors.fill: parent; sourceComponent: footC }
                         }
                     }
-                    HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
+                    HoverHandler { id: cardHover; enabled: card.within; cursorShape: Qt.PointingHandCursor }
                     // It may be opened next.
                     Timer { interval: 60; running: cardHover.hovered && !!p.set && !!cv.faces; onTriggered: cv.faces.view.typst.ready(p.obj) }
                     // Click: a card on a board comes close; a card close up opens.
                     TapHandler {
+                        enabled: card.within
                         acceptedButtons: Qt.LeftButton
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: {
                             if (point.modifiers & Qt.ShiftModifier) { cv.openBeside({ obj: card.p.obj }); return }
                             cv.forceActiveFocus()
-                            if (card.px >= 0.7 * cv.closeK) cv.enterEditor(card.p)
+                            if (card.close) cv.enterEditor(card.p)
                             else cv.goTo({ k: "card", key: card.p.key })
                         }
-                    }
-                    TapHandler {
-                        acceptedButtons: Qt.RightButton
-                        onTapped: cardMenu.openFor({ board: false, obj: card.p.obj, title: card.p.title,
-                                                     ref: card.p.ref, boardObj: card.p.board, notes: card.p.notes })
                     }
                     // Drag to move; Alt-drag puts the same document on another board as well.
                     DragHandler {
                         target: null
                         acceptedModifiers: Qt.NoModifier
-                        enabled: !cv.readOnly
+                        enabled: !cv.readOnly && card.within
                         // Once it has the drag, the pan underneath may not take it over.
                         grabPermissions: PointerHandler.CanTakeOverFromAnything
                         onActiveChanged: card.dragActive(this, false)
@@ -2276,7 +2299,7 @@ Item {
                     DragHandler {
                         target: null
                         acceptedModifiers: Qt.AltModifier
-                        enabled: !cv.readOnly
+                        enabled: !cv.readOnly && card.within
                         // Once it has the drag, the pan underneath may not take it over.
                         grabPermissions: PointerHandler.CanTakeOverFromAnything
                         onActiveChanged: card.dragActive(this, true)
@@ -2305,15 +2328,14 @@ Item {
                                       && cv.boards[cv.histHover].ws !== undefined ? cv.boards[cv.histHover] : null
             readonly property var cd: !bd && cv.histHover !== "" ? (cv.byKey[cv.homeKeys[cv.histHover]] || null) : null
             readonly property var r: bd ? cv.boardRect(bd) : cd ? cv.cardRect(cd) : null
+            readonly property real tab: bd ? cv.tabOver(bd) : 0
             readonly property real rad: bd ? 30 * bd.ws * cv.zoom : cd ? cv.cardRadius(cd.ws * cv.zoom) * cd.ws * cv.zoom : 0
             visible: r !== null && cv.dragKey === ""
             x: r ? r.x * cv.zoom + cv.tx - 4 : 0
-            y: r ? r.y * cv.zoom + cv.ty - 4 : 0
+            y: r ? r.y * cv.zoom + cv.ty - 4 - tab : 0
             width: r ? r.w * cv.zoom + 8 : 0
-            height: r ? r.h * cv.zoom + 8 : 0
+            height: r ? r.h * cv.zoom + 8 + tab : 0
             radius: rad + 3
-            // A board's top left is square under its tab.
-            topLeftRadius: bd && bd.obj !== cv.curBoard ? 3 : rad + 3
             color: "transparent"
             border.width: 1.5
             border.color: cv.accent
@@ -2325,15 +2347,46 @@ Item {
             readonly property bool card: cv.pick.indexOf("card:") === 0
             readonly property var r: (cv.cardItems, cv.boardItems, cv.pick !== "" ? cv.rectOf(cv.pick) : null)
             readonly property real out: 4
+            readonly property real tab: r && !card ? cv.tabOver(cv.boards[cv.pick.slice(6)]) : 0
             visible: r !== null && cv.dragKey === "" && cv.level !== 2 && !lens.visible
             x: r ? r.x * cv.zoom + cv.tx - out : 0
-            y: r ? r.y * cv.zoom + cv.ty - out : 0
+            y: r ? r.y * cv.zoom + cv.ty - out - tab : 0
             width: r ? r.w * cv.zoom + 2 * out : 0
-            height: r ? r.h * cv.zoom + 2 * out : 0
+            height: r ? r.h * cv.zoom + 2 * out + tab : 0
             radius: !r ? 0 : card ? cv.cardRadius(r.w / cv.cardW * cv.zoom) * r.w / cv.cardW * cv.zoom + 3 : 12
             color: "transparent"
             border.width: 2
             border.color: cv.accent
+        }
+
+        // Several left without their board are said once, for all.
+        Rectangle {
+            id: orphansNote
+            visible: cv.orphans.length > 1 && cv.dragKey === ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 52
+            width: orphansRow.implicitWidth + 13; height: 32; radius: 9
+            color: cv.bg
+            border.width: 1; border.color: cv.flagLine
+            Row {
+                id: orphansRow
+                x: 8
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+                FlagBadge { size: 14; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    textFormat: Text.PlainText
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "the board of " + cv.orphans.length + " things is gone, so they wait on " + cv.rootName + "."
+                    color: cv.fg
+                    font.family: cv.proseFont; font.pixelSize: 12
+                }
+                FlagButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "keep them here"
+                    onClicked: cv.hub.together(function() { cv.orphans.forEach(function(f) { cv.settle(f, true) }) })
+                }
+            }
         }
 
         // Flags: constant size, pinned under a board, above a card. The one thing that shouts.
@@ -2351,6 +2404,7 @@ Item {
                 readonly property bool pairTail: cv.loopPair !== null && cv.loopPair[1].obj === f.obj
                 // Only while what it flags is on screen.
                 visible: r !== null && r.w * cv.zoom > 60 && cv.dragKey === "" && !pairTail
+                         && !(orphansNote.visible && f.orphan && !f.looped)
                          && sx < cv.width && sx + r.w * cv.zoom > 0 && sy < cv.height && sy + r.h * cv.zoom > 0
                 x: r ? Math.max(4, Math.min(cv.width - width - 4, r.x * cv.zoom + cv.tx)) : 0
                 y: r ? Math.max(48, f.board ? sy + r.h * cv.zoom + 10 : sy - height - 10) : 0
@@ -2371,16 +2425,16 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         // The hub's read does not say which boards competed (or which board
                         // a loop ran through), so the one choice is to keep it where it is.
-                        text: flag.pairLead ? "Moved into each other, so both wait on " + cv.rootName + "."
-                            : flag.f.looped ? "Moved into each other, so it waits on " + cv.rootName + "."
-                            : flag.f.orphan ? "Its board is gone, so it waits on " + cv.rootName + "."
-                                            : "Moved two ways."
+                        text: flag.pairLead ? "moved into each other, so both wait on " + cv.rootName + "."
+                            : flag.f.looped ? "moved into each other, so it waits on " + cv.rootName + "."
+                            : flag.f.orphan ? "its board is gone, so it waits on " + cv.rootName + "."
+                                            : "moved two ways."
                         color: cv.fg
                         font.family: cv.proseFont; font.pixelSize: 12
                     }
                     FlagButton {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: flag.pairLead ? "Keep both here" : "Keep it here"
+                        text: flag.pairLead ? "keep both here" : "keep it here"
                         onClicked: {
                             if (flag.pairLead) { cv.settle(cv.loopPair[0]); cv.settle(cv.loopPair[1]) }
                             else cv.settle(flag.f)
@@ -2424,7 +2478,18 @@ Item {
         else if (c.id === rootId) goTo({ k: "root" })
         else goTo({ k: "board", id: c.id })
     }
+    // Paper under words over the canvas: a card can lie right behind them.
+    component Ground: Rectangle {
+        radius: 15
+        color: cv.level === 1 ? cv.outside : cv.bg
+        opacity: 0.9
+    }
     // The path along the top, as plain text; each segment goes there.
+    Ground {
+        visible: pathBar.visible
+        x: pathBar.x - 10; y: pathBar.y + 1
+        width: pathBar.width + 20; height: 30
+    }
     Item {
         id: pathBar
         x: 18; y: 12
@@ -2437,8 +2502,13 @@ Item {
             id: crumbRow
             anchors.verticalCenter: parent.verticalCenter
             spacing: 7
-            Glyph { width: 13; height: 13; d: "M2 6.5 7 2l5 4.5V12H2z"; box: 14; stroke: 1.3
-                    anchors.verticalCenter: parent.verticalCenter }
+            Glyph {
+                width: 13; height: 13; d: "M2 6.5 7 2l5 4.5V12H2z"; box: 14; stroke: 1.3
+                anchors.verticalCenter: parent.verticalCenter
+                ink: houseHover.hovered ? cv.fg : cv.muted
+                HoverHandler { id: houseHover; margin: 6; cursorShape: Qt.PointingHandCursor }
+                TapHandler { margin: 6; onTapped: cv.goTo({ k: "root" }) }
+            }
             Repeater {
                 model: cv.crumbs
                 Row {
@@ -2472,7 +2542,8 @@ Item {
         }
     }
 
-    // + Board and + Document, on the board in view.
+    // What can be made, on the board in view.
+    Ground { visible: toolBar.visible; anchors.fill: toolBar; anchors.margins: -1 }
     Row {
         id: toolBar
         anchors.right: parent.right
@@ -2481,26 +2552,26 @@ Item {
         spacing: 2
         visible: cv.boards[cv.rootId] !== undefined && !cv.readOnly
         ChromeButton {
-            text: "+ Board"
-            tip: "A new board on this board (B: where the pointer is)"
+            text: "+ page"
+            tip: "a new page on this board (N: where the pointer is)"
+            onClicked: cv.newAt("typst", true)
+        }
+        ChromeButton {
+            text: "+ board"
+            tip: "a new board on this board (B: where the pointer is)"
             enabled: cv.live
             onClicked: cv.newAt("board", true)
         }
         ChromeButton {
-            text: "+ Document"
-            tip: "A new document on this board (N: where the pointer is)"
+            text: "+ plain page"
+            tip: "a page of plain blocks, without Typst"
+            visible: cv.live
             onClicked: cv.newAt("doc", true)
-        }
-        ChromeButton {
-            text: "+ Typst"
-            tip: "A new Typst document on this board"
-            enabled: cv.live
-            onClicked: cv.newAt("typst", true)
         }
     }
 
-    // Zoom: the four levels as words, the current one marked. Hovered, a pill shows with up
-    // a level, down a level and fit; their room is kept at rest so the words never move.
+    // Zoom: the four levels as words, the current one marked. Hovered, up a level, down a level
+    // and fit show before them, so the words never move.
     Item {
         id: hud
         anchors.right: parent.right
@@ -2513,62 +2584,49 @@ Item {
         readonly property bool open: hudHover.hovered
         HoverHandler { id: hudHover }
         MouseArea { anchors.fill: parent }
-        Rectangle {
+        Ground {
             anchors.fill: parent
-            radius: 15
-            // At rest still paper under it: a board can lie right behind these words.
             color: hud.open ? cv.soft : cv.level === 1 ? cv.outside : cv.bg
-            opacity: hud.open ? 1 : 0.86
-            Behavior on opacity { NumberAnimation { duration: 110 } }
+            opacity: hud.open ? 1 : 0.9
         }
         Row {
             id: hudRow
             x: 4
             anchors.verticalCenter: parent.verticalCenter
-            HudRound { text: "−"; tip: "Up one level (Esc or Cmd+minus)"; onClicked: cv.zoomStep(-1) }
+            HudRound { text: "−"; tip: "up one level (Esc or " + cv.cmdKey + "−)"; onClicked: cv.zoomStep(-1) }
+            HudRound { text: "+"; tip: "down one level (" + cv.cmdKey + "+)"; onClicked: cv.zoomStep(1) }
+            HudRound { glyph: "M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9"; tip: "fit this board (0)"
+                       onClicked: cv.fitCurrent() }
             Repeater {
-                model: [cv.rootName, "Board", "Card", "Editor"]
+                model: [cv.rootName, "board", "card", "editor"]
                 Item {
                     id: step
                     required property string modelData
                     required property int index
                     readonly property bool current: cv.level === index
-                    width: stepRow.implicitWidth + 14
+                    width: stepText.width + 16
                     height: 24
                     anchors.verticalCenter: parent.verticalCenter
-                    Row {
-                        id: stepRow
-                        x: 7
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 5
-                        Rectangle {
-                            visible: step.current
-                            width: 5; height: 5; radius: 2.5
-                            color: cv.accent
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: step.modelData
-                            width: Math.min(implicitWidth, 160)
-                            elide: Text.ElideRight
-                            color: step.current || stepArea.containsMouse ? cv.fg : cv.muted
-                            font.family: cv.proseFont; font.pixelSize: 12
-                            font.weight: step.current ? Font.DemiBold : Font.Normal
-                        }
+                    Text {
+                        id: stepText
+                        textFormat: Text.PlainText
+                        anchors.centerIn: parent
+                        text: step.modelData
+                        width: Math.min(implicitWidth, 160)
+                        elide: Text.ElideRight
+                        color: step.current || stepArea.containsMouse ? cv.fg : cv.muted
+                        font.family: cv.proseFont; font.pixelSize: 12
+                        font.weight: step.current ? Font.DemiBold : Font.Normal
                     }
                     MouseArea {
                         id: stepArea
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: step.index === 3 ? cv.zoomStep(1) : cv.goLevel(step.index)
+                        onClicked: cv.goLevel(step.index)
                     }
                 }
             }
-            HudRound { text: "+"; tip: "Down one level (Cmd+plus)"; onClicked: cv.zoomStep(1) }
-            HudRound { glyph: "M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9"; tip: "Fit this board (0)"
-                       onClicked: cv.fitCurrent() }
         }
     }
 
@@ -2602,10 +2660,10 @@ Item {
         Text {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
-            text: cv.space === "" ? "Join a space to see its boards"
-                : cv.locked ? "This space is not open to you yet"
-                : !cv.everLoaded ? "Reading the boards…"
-                : "Nothing here yet"
+            text: cv.space === "" ? "join a space to see its boards"
+                : cv.locked ? "this space is not open to you yet"
+                : !cv.everLoaded ? "reading the boards…"
+                : "nothing here yet"
             color: cv.fg
             font.family: cv.proseFont; font.pixelSize: 16; font.weight: Font.DemiBold
         }
@@ -2613,9 +2671,8 @@ Item {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             visible: cv.everLoaded
-            text: cv.locked ? "It opens by itself once you are let in. Its people page says how that stands."
-                : cv.readOnly ? "" : cv.live ? "Double-click to start a document, or press B for a board."
-                          : "Start a document with + Document."
+            text: cv.locked ? "it opens by itself once you are let in. its people page says how that stands."
+                : cv.readOnly ? "" : "double-click to start a page, or press B for a board."
             color: cv.muted
             font.family: cv.proseFont; font.pixelSize: 13
         }
@@ -2638,7 +2695,7 @@ Item {
             x: 20
             height: 44
             verticalAlignment: Text.AlignVCenter
-            text: "History"
+            text: "history"
             color: cv.fg
             font.family: cv.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold
         }
@@ -2657,14 +2714,14 @@ Item {
             }
             ToolTip.visible: closeArea.containsMouse
             ToolTip.delay: 600
-            ToolTip.text: "Close (Esc)"
+            ToolTip.text: "close (Esc)"
         }
         Text {
             textFormat: Text.PlainText
             x: 20; y: 56
             width: parent.width - 40
             visible: cv.historyError !== "" || (cv.historyEntries.length === 0 && !cv.historyLoading)
-            text: cv.historyError !== "" ? cv.historyError : "No changes to boards yet."
+            text: cv.historyError !== "" ? cv.historyError : "no changes to boards yet."
             wrapMode: Text.Wrap
             color: cv.muted
             font.family: cv.proseFont; font.pixelSize: 12
@@ -2833,157 +2890,199 @@ Item {
     }
 
     // ── menus ─────────────────────────────────────────────────────────────
-    Menu {
+    // As wide as its longest words.
+    component Choices: Menu {
+        id: choices
+        padding: 4
+        implicitWidth: {
+            var w = 160
+            for (var i = 0; i < count; i++) if (itemAt(i).visible) w = Math.max(w, itemAt(i).implicitWidth)
+            return w + 2 * padding
+        }
+        background: Rectangle { color: cv.bg; radius: 8; border.color: cv.line }
+    }
+    component Choice: MenuItem {
+        id: choice
+        implicitHeight: 30
+        height: visible ? implicitHeight : 0
+        implicitWidth: contentItem.implicitWidth + 20
+        leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
+        contentItem: Text {
+            textFormat: Text.PlainText
+            text: choice.text
+            color: choice.enabled ? cv.fg : cv.line2
+            font.family: cv.proseFont; font.pixelSize: 13
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle { radius: 6; color: choice.highlighted ? cv.soft : "transparent" }
+    }
+    Choices {
         id: cardMenu
+        objectName: "cardMenu"
         property var target: ({})
+        readonly property bool may: cv.live && !cv.readOnly
         function openFor(t) {
             target = t
             popup()
         }
-        background: Rectangle {
-            implicitWidth: 200
-            color: cv.bg; radius: 8; border.color: cv.line
-        }
-        MenuItem {
-            text: cardMenu.target.board ? "Open board" : "Open"
+        Choice {
+            text: "open"
             onTriggered: {
                 var t = cardMenu.target
                 if (t.board) cv.goTo({ k: "board", id: t.obj })
                 else cv.enterEditor(cv.byKey[cv.homeKeys[t.obj]] || null)
             }
         }
-        MenuItem {
-            text: "Rename…"
-            enabled: cv.live && !cv.readOnly
-            onTriggered: renamer.ask(cardMenu.target.obj, cardMenu.target.title)
+        Choice {
+            text: "rename…"
+            enabled: cardMenu.may
+            onTriggered: renamer.ask(cardMenu.target.obj, cardMenu.target.title === "untitled" ? "" : cardMenu.target.title, false)
         }
-        MenuItem {
-            text: "Tidy up"
-            visible: !!cardMenu.target.board && cv.live && !cv.readOnly
-            height: visible ? implicitHeight : 0
+        Choice {
+            text: "tidy up"
+            visible: !!cardMenu.target.board && cardMenu.may
             onTriggered: cv.gesture("canvas_tidy", { board: cardMenu.target.obj })
         }
-        MenuItem {
-            text: "Copy as Typst"
-            visible: !cardMenu.target.board && cv.live && !cv.readOnly
-            height: visible ? implicitHeight : 0
+        Choice {
+            text: "copy as Typst"
+            visible: !cardMenu.target.board && cardMenu.may
             onTriggered: cv.gesture("canvas_create_doc", { parent: cardMenu.target.boardObj || "", typst: true, like: cardMenu.target.obj },
                                     function(r) { if (r && r.node) cv.pendingOpen = r.node })
         }
-        MenuItem {
-            text: "Take off this board"
+        Choice {
+            text: "take off this board"
             visible: !!cardMenu.target.ref && !cv.readOnly
-            height: visible ? implicitHeight : 0
-            onTriggered: cv.gesture("canvas_remove_ref", { board: cardMenu.target.boardObj, doc: cardMenu.target.obj })
+            onTriggered: cv.keeping([cardMenu.target.boardObj], function() {
+                cv.gesture("canvas_remove_ref", { board: cardMenu.target.boardObj, doc: cardMenu.target.obj })
+            })
         }
-        MenuItem {
-            text: "Delete…"
-            enabled: cv.live && !cardMenu.target.notes && !cv.readOnly
-            onTriggered: deleter.ask(cardMenu.target)
+        Choice {
+            text: "delete"
+            enabled: cardMenu.may && !cardMenu.target.notes
+            onTriggered: cv.askDelete(cardMenu.target)
         }
     }
 
-    Menu {
+    Choices {
         id: groundMenu
+        objectName: "groundMenu"
         property var target: null
+        readonly property bool may: cv.live && !cv.readOnly
+        property var at: null
         function openFor(b) {
             target = b
+            at = cv.toWorld(cv.pointerX, cv.pointerY)
             popup()
         }
-        background: Rectangle {
-            implicitWidth: 200
-            color: cv.bg; radius: 8; border.color: cv.line
-        }
-        MenuItem {
-            text: "Tidy up"
-            enabled: cv.live && !cv.readOnly
+        Choice { text: "new page here"; enabled: !cv.readOnly; onTriggered: cv.newOn("typst", groundMenu.target, groundMenu.at) }
+        Choice { text: "new board here"; enabled: groundMenu.may; onTriggered: cv.newOn("board", groundMenu.target, groundMenu.at) }
+        Choice { text: "new plain page here"; enabled: groundMenu.may; onTriggered: cv.newOn("doc", groundMenu.target, groundMenu.at) }
+        Choice {
+            text: "tidy up"
+            enabled: groundMenu.may
             onTriggered: cv.gesture("canvas_tidy", { board: groundMenu.target.obj === cv.rootId ? "" : groundMenu.target.obj })
-        }
-        MenuItem {
-            text: "New document here"
-            enabled: !cv.readOnly
-            onTriggered: cv.newOn("doc", groundMenu.target, null)
-        }
-        MenuItem {
-            text: "New Typst document here"
-            enabled: cv.live && !cv.readOnly
-            onTriggered: cv.newOn("typst", groundMenu.target, null)
-        }
-        MenuItem {
-            text: "New board here"
-            enabled: cv.live && !cv.readOnly
-            onTriggered: cv.newOn("board", groundMenu.target, null)
         }
     }
 
-    Popup {
+    // A question over the canvas.
+    component Question: Popup {
+        parent: cv
+        anchors.centerIn: parent
+        modal: true
+        focus: true
+        padding: 20
+        background: Rectangle { color: cv.bg; radius: 10; border.color: cv.line }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, cv.light ? 0.08 : 0.35) }
+        onClosed: cv.forceActiveFocus()
+    }
+    Question {
         id: renamer
+        objectName: "renamer"
         property string obj: ""
-        function ask(o, t) {
+        property bool fresh: false  // just made: without a name, it is not wanted after all
+        function ask(o, t, justMade) {
             obj = o
+            fresh = justMade
             nameField.text = t
             open()
             nameField.selectAll()
             nameField.forceActiveFocus()
         }
-        anchors.centerIn: parent
-        modal: true
-        padding: 16
-        background: Rectangle { color: cv.bg; radius: 10; border.color: cv.line }
-        onClosed: cv.forceActiveFocus()
         contentItem: Column {
             spacing: 10
-            Text { text: "Name"; color: cv.muted; font.family: cv.proseFont; font.pixelSize: 12 }
             TextField {
                 id: nameField
-                width: 280
+                objectName: "nameField"
+                width: 280; height: 36
+                leftPadding: 12; rightPadding: 12
+                verticalAlignment: TextInput.AlignVCenter
                 font.family: cv.proseFont; font.pixelSize: 14
                 color: cv.fg
-                background: Rectangle { color: cv.bg; radius: 7; border.color: nameField.activeFocus ? cv.accent : cv.line2 }
+                placeholderText: "a name"
+                placeholderTextColor: cv.muted
+                selectionColor: Qt.rgba(cv.accent.r, cv.accent.g, cv.accent.b, 0.22)
+                selectedTextColor: cv.fg
+                background: Rectangle { color: cv.bg; radius: 8; border.color: nameField.activeFocus ? cv.accent : cv.line2 }
                 onAccepted: renamer.commit()
-                Keys.onEscapePressed: renamer.close()
+                Keys.onEscapePressed: {
+                    renamer.close()
+                    if (renamer.fresh) cv.undo(false)
+                }
                 Keys.onPressed: function(event) { event.accepted = cv.fields.press(nameField, event) }
             }
+            Text { text: renamer.fresh ? "↩ saves, esc takes it back" : "↩ saves"; color: cv.muted; font.family: cv.proseFont; font.pixelSize: 12 }
         }
         function commit() {
             var t = nameField.text.replace(/\n/g, " ").trim()
-            cv.gesture("canvas_rename", { node: obj, title: t })
+            if (t !== "" || !fresh) cv.gesture("canvas_rename", { node: obj, title: t })
             close()
         }
     }
 
-    Popup {
+    // `t`: { obj, title, board, blank }. What nobody wrote in needs no question.
+    function askDelete(t) {
+        if (!live || readOnly || t.notes) return
+        deleter.target = t
+        if (t.blank && t.title === "untitled") deleter.commit()
+        else deleter.open()
+    }
+    Question {
         id: deleter
+        objectName: "deleter"
         property var target: ({})
-        function ask(t) { target = t; open() }
-        anchors.centerIn: parent
-        modal: true
-        padding: 18
-        background: Rectangle { color: cv.bg; radius: 10; border.color: cv.line }
-        onClosed: cv.forceActiveFocus()
+        function commit() {
+            var title = target.title
+            var it = cv.boards[target.obj] || cv.byKey[cv.homeKeys[target.obj]]
+            cv.keeping([it ? it.key ? it.board : it.parent : ""], function() {
+                cv.gesture("canvas_delete", { node: target.obj }, function() {
+                    cv.notify("“" + title + "” is in the trash. " + cv.undoKey + " brings it back.")
+                })
+            })
+            close()
+        }
         contentItem: Column {
-            spacing: 14
+            spacing: 16
+            // Nothing reaches what is behind.
+            focus: true
+            Keys.onPressed: function(event) {
+                event.accepted = true
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) deleter.commit()
+                else if (event.key === Qt.Key_Escape) deleter.close()
+            }
             Text {
                 textFormat: Text.PlainText
-                text: "Delete “" + (deleter.target.title || "") + "”?" + (deleter.target.board ? " What is on it moves to " + cv.rootName + "." : "")
+                width: Math.min(implicitWidth, cv.width - 80)
+                wrapMode: Text.Wrap
+                text: "delete “" + (deleter.target.title || "") + "”? it goes to the trash."
+                      + (deleter.target.board && !deleter.target.blank ? " what is on it stays, on " + cv.rootName + "." : "")
                 color: cv.fg
                 font.family: cv.proseFont; font.pixelSize: 14
             }
             Row {
                 anchors.right: parent.right
                 spacing: 8
-                ChromeButton { text: "Keep"; onClicked: deleter.close() }
-                ChromeButton {
-                    text: "Delete"
-                    current: true
-                    onClicked: {
-                        var title = deleter.target.title
-                        cv.gesture("canvas_delete", { node: deleter.target.obj }, function() {
-                            cv.notify(title + " is in the trash. " + cv.undoKey + " brings it back.")
-                        })
-                        deleter.close()
-                    }
-                }
+                ChromeButton { text: "keep"; onClicked: deleter.close() }
+                ChromeButton { text: "delete"; ink: cv.light ? "#b0432a" : "#ff9b80"; onClicked: deleter.commit() }
             }
         }
     }
@@ -3022,16 +3121,13 @@ Item {
         }
     }
 
-    // A mid card's footer, constant on screen: beads at the left, the open comments at the
-    // right. Laid out in screen px inside the card's units.
     // A card's lines, one under another; a row among them has a stack in each column, as the
-    // page does. `look` is the level of detail (dot, far, mid, near) and `room` the height left
-    // on the card. Plain Components: a stack holds rows that hold stacks.
+    // page does. `look` is the level of detail (dot, far, mid, near). Plain Components: a stack
+    // holds rows that hold stacks.
     component Stack: Loader {
         property var items: []
         property string look: "near"
         property bool shown: true
-        property real room: 0
         sourceComponent: stackC
     }
     readonly property var noLine: ({})
@@ -3042,7 +3138,6 @@ Item {
             readonly property var q: parent
             readonly property string look: q ? q.look : "near"
             readonly property bool shown: !!q && q.shown
-            readonly property real room: q ? q.room : 0
             spacing: look === "dot" ? 24 : look === "far" ? 10 : 0
             Repeater {
                 model: stack.q ? stack.q.items : []
@@ -3050,9 +3145,8 @@ Item {
                     required property var modelData
                     readonly property string look: stack.look
                     readonly property bool shown: stack.shown
-                    readonly property real room: stack.room - y
                     width: stack.width
-                    sourceComponent: modelData.cols ? rowC : look === "near" ? nearLineC : look === "mid" ? midLineC : barC
+                    sourceComponent: modelData.cols ? rowC : look === "near" || look === "mid" ? lineC : barC
                 }
             }
         }
@@ -3071,7 +3165,6 @@ Item {
                     readonly property var items: modelData.items
                     readonly property string look: row.q ? row.q.look : "near"
                     readonly property bool shown: !!row.q && row.q.shown
-                    readonly property real room: row.q ? row.q.room : 0
                     width: (row.width - row.spacing * (row.cols.length - 1)) / row.cols.length
                     sourceComponent: stackC
                 }
@@ -3090,83 +3183,35 @@ Item {
         }
     }
     Component {
-        id: midLineC
+        id: lineC
         Column {
-            id: midLine
-            readonly property var modelData: parent ? parent.modelData : cv.noLine
-            readonly property real room: parent ? parent.room : 0
+            id: line
+            readonly property var l: parent && parent.modelData ? parent.modelData : cv.noLine
             readonly property bool shown: !!parent && parent.shown
-            topPadding: midLine.modelData.img ? 14 : 22
-            spacing: 6
-            // Whether this much text fits above the card's foot: a line is left out rather than cut.
-            function holds(h) { return topPadding + h <= room }
+            readonly property bool near: !!parent && parent.look === "near"
             Picture {
-                visible: !!midLine.modelData.img
-                artifact: midLine.modelData.img || ""
-                width: parent.width
-                // Smaller where the card runs out, rather than cut off.
-                maxH: Math.max(70, Math.min(190, midLine.room - midLine.topPadding))
-                shown: midLine.shown
+                visible: line.l.kind === "img"
+                artifact: line.l.artifact || ""
+                width: parent.width; maxH: 260; gapAbove: 10; gapBelow: 8
+                shown: line.shown
             }
-            Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                id: midHead
-                visible: !!midLine.modelData.h && midLine.holds(height)
-                text: midLine.modelData.h || ""
-                color: cv.fg
-                font.family: cv.proseFont; font.pixelSize: 25; font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                renderType: Text.QtRendering
-            }
-            Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                visible: !!midLine.modelData.first && (midHead.visible || !midLine.modelData.h)
-                         && midLine.holds((midHead.visible ? midHead.height : 0) + height)
-                text: midLine.modelData.first || ""
-                color: cv.muted
-                font.family: cv.proseFont; font.pixelSize: 24
-                wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-                lineHeight: 1.2
-                renderType: Text.QtRendering
-            }
+            Words { visible: line.l.kind !== "img"; width: parent.width; l: line.l; near: line.near; topPadding: cv.gapOf(l, near) }
         }
     }
-    Component {
-        id: nearLineC
-        Column {
-          id: nearLine
-          readonly property var modelData: parent ? parent.modelData : cv.noLine
-          readonly property bool shown: !!parent && parent.shown
-          Picture {
-            visible: nearLine.modelData.kind === "img"
-            artifact: nearLine.modelData.artifact || ""
-            width: parent.width; maxH: 260; gapAbove: 10; gapBelow: 8
-            shown: nearLine.shown
-          }
-          Text {
-              textFormat: Text.PlainText
-            readonly property var modelData: nearLine.modelData
-            readonly property bool head: modelData.kind === "h1" || modelData.kind === "h2"
-            visible: modelData.kind !== "img"
-            width: parent.width
-            text: (modelData.kind === "li" ? "•  " : "") + (modelData.text || "")
-            color: cv.fg
-            opacity: head ? 1 : 0.78
-            topPadding: head ? 18 : 4
-            bottomPadding: 0
-            font.family: modelData.kind === "code" ? "Menlo" : cv.proseFont
-            font.pixelSize: modelData.kind === "h1" ? 16 : modelData.kind === "h2" ? 14
-                           : modelData.kind === "code" ? 11 : 13
-            font.weight: head ? 650 : Font.Normal
-            wrapMode: Text.Wrap
-            maximumLineCount: head ? 2 : 4
-            elide: Text.ElideRight
-            lineHeight: head ? 1.2 : 1.55
-            renderType: Text.QtRendering
-          }
-        }
+    component Words: Text {
+        property var l: cv.noLine
+        property bool near: false
+        readonly property bool head: l.kind === "h1" || l.kind === "h2"
+        textFormat: Text.PlainText
+        text: cv.wordsOf(l)
+        color: cv.fg
+        opacity: head ? 1 : 0.78
+        font.family: l.kind === "code" ? "Menlo" : cv.proseFont
+        font.pixelSize: cv.sizeOf(l, near)
+        font.weight: head ? 650 : Font.Normal
+        wrapMode: Text.Wrap; maximumLineCount: 6; elide: Text.ElideRight
+        lineHeight: cv.leadOf(l)
+        renderType: Text.QtRendering
     }
     // A document's picture on its card: whole, as wide as the card allows up to `maxH` tall;
     // a soft block until its bytes arrive (or when they are not PNG or JPEG). Only a card
@@ -3206,7 +3251,7 @@ Item {
             mipmap: true
         }
     }
-    // A title that keeps its room at every level.
+    // A title that keeps its room at every level; from afar it may lie over what is below.
     component FaceTitle: Text {
         id: faceTitle
         property var c: null
@@ -3214,17 +3259,25 @@ Item {
         textFormat: Text.PlainText
         x: cv.faceX; y: cv.faceY
         width: cv.cardW - 2 * cv.faceX
-        text: c.lod === "dot" ? "" : c.p.title
+        readonly property bool named: c.lod !== "dot" || c.named
+        text: named ? c.p.title : ""
         color: cv.fg
         font.family: family; font.weight: 650
         // From afar as large as the title's room takes.
-        font.pixelSize: c.lod === "near" ? 28 : c.lod === "mid" ? 38 : 46
+        font.pixelSize: c.lod === "near" ? 28 : c.lod === "mid" ? 38 : c.lod === "far" ? 46 : c.nameSize
         fontSizeMode: c.lod === "far" ? Text.Fit : Text.FixedSize
         minimumPixelSize: 30
-        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+        wrapMode: Text.Wrap; maximumLineCount: c.lod === "dot" ? 3 : 2; elide: Text.ElideRight
         renderType: Text.QtRendering
+        z: 1
         Rectangle {
-            visible: faceTitle.c.lod === "dot"
+            visible: faceTitle.c.lod === "dot" && faceTitle.named
+            z: -1
+            width: parent.width; height: parent.contentHeight + 8
+            color: cv.bg
+        }
+        Rectangle {
+            visible: !faceTitle.named
             y: 6; width: parent.width * 0.5; height: 30; radius: 15
             color: cv.barH
         }
@@ -3245,7 +3298,7 @@ Item {
         onFamilyChanged: measure()
         Component.onCompleted: measure()
         function measure() { title = cv.heightOf(named, cv.cardW - 2 * cv.faceX, 38, 650, 2, 1, family) }
-        FaceTitle { c: setPage.c; family: setPage.family; height: setPage.title }
+        FaceTitle { c: setPage.c; family: setPage.family; height: c.lod === "dot" ? 4 * c.nameSize : setPage.title }
         Item {
             id: sheet
             // Some of a picture may be left of its column.
@@ -3294,7 +3347,7 @@ Item {
             var f = cv.faceOf(c.p)
             if (JSON.stringify(f) !== JSON.stringify(face)) face = f
         }
-        FaceTitle { objectName: "picturedTitle"; c: pd.c; height: pd.face.title }
+        FaceTitle { objectName: "picturedTitle"; c: pd.c; height: c.lod === "dot" ? 4 * c.nameSize : pd.face.title }
         Repeater {
             model: pd.face.zones.length
             Item {
@@ -3313,18 +3366,10 @@ Item {
                     Item {
                         Repeater {
                             model: zoneItem.spot.mid
-                            Text {
+                            Words {
                                 required property var modelData
-                                textFormat: Text.PlainText
                                 y: modelData.y; width: zoneItem.width
-                                text: modelData.text
-                                color: modelData.head ? cv.fg : cv.muted
-                                font.family: cv.proseFont
-                                font.pixelSize: modelData.head ? 25 : 24
-                                font.weight: modelData.head ? Font.DemiBold : Font.Normal
-                                wrapMode: Text.Wrap; maximumLineCount: modelData.n; elide: Text.ElideRight
-                                lineHeight: modelData.head ? 1 : 1.2
-                                renderType: Text.QtRendering
+                                l: modelData.line; maximumLineCount: modelData.n
                             }
                         }
                     }
@@ -3471,19 +3516,19 @@ Item {
                     width: openRow.implicitWidth + 26
                     height: 32
                     radius: 9
-                    color: openArea.containsMouse ? Qt.darker(cv.accent, cv.light ? 1.08 : 1.06) : cv.accent
+                    color: openArea.containsMouse ? Qt.darker(cv.primary, 1.08) : cv.primary
                     Row {
                         id: openRow
                         anchors.centerIn: parent
                         spacing: 8
                         Text {
-                            text: "Open to write"
-                            color: cv.accentInk
+                            text: "open to write"
+                            color: "#ffffff"
                             font.family: cv.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold
                         }
                         Text {
                             text: "↵"
-                            color: cv.accentInk
+                            color: "#ffffff"
                             opacity: 0.75
                             font.family: cv.proseFont; font.pixelSize: 13; font.weight: Font.Medium
                         }
@@ -3506,6 +3551,7 @@ Item {
         property string text: ""
         property string tip: ""
         property bool current: false
+        property color ink: cv.muted
         signal clicked()
         width: cbText.implicitWidth + 18
         height: 28
@@ -3517,7 +3563,7 @@ Item {
             id: cbText
             anchors.centerIn: parent
             text: cb.text
-            color: cb.current || (cbArea.containsMouse && cb.enabled) ? cv.fg : cv.muted
+            color: cb.current || (cbArea.containsMouse && cb.enabled) && cb.ink === cv.muted ? cv.fg : cb.ink
             font.family: cv.proseFont
             font.pixelSize: 13
             font.weight: cb.current ? Font.DemiBold : Font.Medium
@@ -3544,8 +3590,7 @@ Item {
         signal clicked()
         width: 24; height: 24
         anchors.verticalCenter: parent.verticalCenter
-        opacity: hud.open ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 110 } }
+        visible: hud.open
         Text {
             textFormat: Text.PlainText
             anchors.centerIn: parent

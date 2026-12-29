@@ -35,6 +35,16 @@ function read(t, p) {
         }
         return t.length
     }
+    function ended(from, c) {
+        var stop = /\n[ \t]*(\n|=+[ \t]|[-+][ \t]|\d{1,3}\.[ \t]|\/[ \t])/g
+        stop.lastIndex = from
+        var m = stop.exec(t), to = m ? m.index : t.length
+        for (var k = from + 1; k < to; k++) {
+            if (t[k] === "\\") k++
+            else if (t[k] === c && !(isWord(t[k - 1]) && isWord(t[k + 1]))) return true
+        }
+        return false
+    }
     function here() { if (p !== undefined && !here.done && i >= p) { here.done = true; out.push({ kind: "at", raw: "", from: i, to: i, b: b, i: it }) } }
     while (i < t.length) {
         here()
@@ -86,7 +96,7 @@ function read(t, p) {
                 if (t[to] === "[" && m) { put("[", to + 1 - i); levels.push({ b: b, i: it }); b = it = false }
                 else put("code", to - i + (t[to] === ";" ? 1 : 0))
             }
-        } else if (c === "[") { put("[", 1); levels.push({ b: b, i: it }); b = it = false }
+        } else if (c === "[") { put("[", 1); levels.push({ b: b, i: it, lone: out[out.length - 1] }); b = it = false }
         else if (c === "]" && levels.length > 0) {
             var l = levels.pop()
             b = l.b
@@ -95,12 +105,16 @@ function read(t, p) {
             if (n === "[" ) { put("][", 2); levels.push(l); b = it = false }
             else put("]", n === ";" ? 2 : 1)
         } else if ((c === "*" || c === "_") && !(isWord(t[i - 1]) && isWord(n))) {
+            // One that nothing in the paragraph ends is but a letter.
+            if (!(c === "*" ? b : it) && !ended(i, c)) { put("c", 1); continue }
             if (c === "*") b = !b; else it = !it
             i++
         } else if ((m = /^https?:\/\/[^\s\]]*/.exec(rest)) || (m = /^@[\w-]+(\[[^\]]*\])?/.exec(rest)) || (m = /^<[A-Za-z][\w:.-]*>/.exec(rest))) put("code", m[0].length)
         else put("c", c >= "\uD800" && c <= "\uDBFF" ? 2 : 1)
     }
     if (p !== undefined && !here.done) { i = Math.max(i, p); here() }
+    // One that does not end is but a letter.
+    levels.forEach(function(l) { if (l.lone) l.lone.kind = "c" })
     return out
 }
 
@@ -295,6 +309,61 @@ function inCell(t, c, f) {
     ;["pos", "caret", "from", "to", "split"].forEach(function(n) { if (e[n] !== undefined) e[n] += c.from })
     return e
 }
+// The table `p` is in, or that begins there: { from, raw, wide, columns, cells }, with where its cells
+// are in `t`, row after row. None if they do not fill their rows.
+function tableAt(t, p) {
+    var k = callAt(t, p, p) || callAt(t, p + 1, p + 1)
+    if (!k || !/^#(figure\(\s*)?(table|grid)\(/.test(k.raw)) return null
+    var m = /columns:\s*(\d+|\(([^()]|\([^()]*\))*\))/.exec(k.raw), all = cells(k.raw).filter(function(c) { return !/caption:\s*\[$/.test(k.raw.substring(0, c.from)) })
+    if (!m) return null
+    var each = m[1][0] === "(" ? m[1].slice(1, -1).split(/,(?![^(]*\))/).map(function(s) { return s.trim() }).filter(function(s) { return s !== "" }) : null
+    var wide = each ? each.length : Number(m[1])
+    if (!wide || all.length === 0 || all.length % wide) return null
+    return { from: k.from, raw: k.raw, wide: wide, each: each, columns: { from: k.from + m.index + m[0].length - m[1].length, to: k.from + m.index + m[0].length },
+             cells: all.map(function(c) { return { from: k.from + c.from, to: k.from + c.to } }) }
+}
+// The table around `p` with one more row or column behind its own, or without that one.
+function reshape(t, p, what, out) {
+    var g = tableAt(t, p)
+    if (!g) return null
+    var n = g.cells.findIndex(function(c) { return c.from <= p && p <= c.to })
+    if (n < 0) return null
+    var row = Math.floor(n / g.wide), col = n % g.wide, high = g.cells.length / g.wide, end = g.columns.to
+    // Out of the text from the back to the front, so that what is before stays where it is.
+    var last = g.cells[g.cells.length - 1].to + 1, s = t.substring(g.columns.from, last), at = function(q) { return q - g.columns.from }
+    function whole(i) { return { from: i === 0 ? g.cells[i].from - 1 : g.cells[i - 1].to + 1, to: g.cells[i].to + 1 } }
+    var caret = g.cells[n].from
+    if (what === "row" && !out) {
+        var q = g.cells[row * g.wide + g.wide - 1].to + 1, put = ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2)
+        s = s.substring(0, at(q)) + put + s.substring(at(q))
+        caret = q + 5
+    } else if (what === "row") {
+        if (high < 2) return null
+        var a = whole(row * g.wide), b = whole(row * g.wide + g.wide - 1)
+        // The first row leaves its beginning to the next.
+        var to = row === 0 ? g.cells[g.wide].from - 1 : b.to
+        s = s.substring(0, at(a.from)) + s.substring(at(to))
+        caret = row === 0 ? a.from + 1 : g.cells[(row - 1) * g.wide + col].from
+    } else {
+        if (out && g.wide < 2) return null
+        for (var r = high - 1; r >= 0; r--) {
+            var i = r * g.wide + col, c = whole(i)
+            if (!out) s = s.substring(0, at(c.to)) + ", []" + s.substring(at(c.to))
+            else if (i === 0) s = s.substring(0, at(c.from)) + s.substring(at(g.cells[1].from - 1))
+            else s = s.substring(0, at(c.from)) + (col === 0 ? t.substring(c.from, g.cells[i].from - 1) + s.substring(at(g.cells[i + 1].from - 1)) : s.substring(at(c.to)))
+        }
+        var wide = g.wide + (out ? -1 : 1), each = g.each && g.each.slice()
+        if (each) each.splice(out ? col : col + 1, out ? 1 : 0, "auto")
+        if (each && out) each = g.each.filter(function(_, i) { return i !== col })
+        var says = each ? "(" + each.join(", ") + (each.length === 1 ? ",)" : ")") : String(wide)
+        s = says + s.substring(end - g.columns.from)
+        // Where that is after all this: the same row, beside it.
+        var now = t.substring(0, g.columns.from) + s + t.substring(last), then = tableAt(now, g.from + 1)
+        var to_ = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : col + 1)]
+        caret = to_ ? to_.from : g.from
+    }
+    return { pos: g.columns.from, removed: last - g.columns.from, inserted: s, caret: caret }
+}
 // Tab in a table: the next cell, chosen; behind the last one, a new row.
 function nextCell(t, p, by) {
     var k = callAt(t, p, p)
@@ -309,11 +378,10 @@ function nextCell(t, p, by) {
     }
     var wide = /columns:\s*(\d+)/.exec(k.raw)
     if (by < 0 || !wide) return { pos: p, removed: 0, inserted: "", caret: p }
-    // A space that does not break is something to choose and to write over.
     var row = [], end = k.from + all[n].to + 1
-    for (var i = 0; i < Number(wide[1]); i++) row.push("[~]")
+    for (var i = 0; i < Number(wide[1]); i++) row.push("[]")
     var put = ",\n  " + row.join(", ")
-    return { pos: end, removed: 0, inserted: put, caret: end, from: end + 5, to: end + 6 }
+    return { pos: end, removed: 0, inserted: put, caret: end + 5 }
 }
 function without(tokens, a, b) {
     var open = [], keep = tokens.map(function(k) { return k.kind === "at" || k.to <= a || k.from >= b })
@@ -340,6 +408,19 @@ function without(tokens, a, b) {
 // `put` in the place of [a, b).
 function change(t, a, b, put) {
     var c = cellAt(t, a, b)
+    // Over more than one cell it is what is in them that goes.
+    var g = c && c.code && a < b ? tableAt(t, a) : null
+    if (g && a > g.columns.to && b <= g.cells[g.cells.length - 1].to) {
+        var s = t, on = false
+        g.cells.slice().reverse().forEach(function(k) {
+            var x = Math.max(a, k.from), y = Math.min(b, k.to), e
+            if (x > y || x === y && !(k.from <= a && a <= k.to)) return
+            on = k.from <= a && a <= k.to
+            e = change(s, x, y, on ? put : "")
+            s = s.substring(0, e.pos) + e.inserted + s.substring(e.pos + e.removed)
+        })
+        return edit(t, { text: s, caret: Math.min(a, s.length) + (on ? (put || "").length : 0) })
+    }
     if (c) return c.code ? { pos: a, removed: b - a, inserted: put || "", caret: a + (put || "").length } : inCell(t, c, function(s) { return change(s, a - c.from, b - c.from, put) })
     var tokens = without(read(t, a), a, b)
     tokens.forEach(function(k) { if (k.kind === "at") k.raw = put || "" })
@@ -604,6 +685,8 @@ function habit(t, p, c) {
     if (c === "~" && (m = /~~([^~\s](?:[^~]*[^~\s])?)~$/.exec(line))) put = "#strike[" + m[1] + "]"
     // Raw text on lines of its own.
     if (c === "`" && line.trim() === "``" && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
+    // Less than, and no label.
+    if (c === " " && (m = /(^|[^\\#])<([^\s<>]*)$/.exec(line))) return { pos: p - m[2].length - 1, removed: m[2].length + 1, inserted: "\\<" + m[2] + " ", caret: p + 2 }
     // Signs that are something else to Typst: about 5, an address of a mail, no comment.
     if (/\d/.test(c) && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
     if (c === "@" && isWord(t[p - 1]) || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
@@ -616,6 +699,9 @@ function typed(t, p, c) {
     var into = cellAt(t, p, p), by = into ? into.code ? money(t, p, c) : null : habit(t, p, c)
     if (by) return by
     if (into) return into.code ? null : inCell(t, into, function(s) { return typed(s, p - into.from, c) })
+    // Nothing starts with a space: 5 * 3.
+    if (c === " " && (t[p] === "*" || t[p] === "_") && t[p - 1] === t[p] && t[p - 2] !== "\\")
+        return { pos: p - 1, removed: 2, inserted: "\\" + t[p] + " ", caret: p + 2 }
     if (c === "*" || c === "_" || c === "`") {
         var at = read(t, p).filter(function(k) { return k.kind === "at" })[0], on = c === "*" ? at.b : c === "_" ? at.i : false
         // `**bold**`, by habit: the second star says nothing new.
@@ -642,7 +728,15 @@ function foreign(t) {
 }
 // Text from elsewhere, with what is only that to its writer.
 function tame(t) {
-    return /#|https?:|mailto:/.test(t) ? t : t.replace(/(\w)@(?=[\w-]+\.\w)/g, "$1\\@").replace(/(^|[\s(])~(?=\d)/g, "$1\\~")
+    var lines = t.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n"), many = lines.length > 1
+    // What Typst would make something of. The rest is not written in it.
+    if (/#[A-Za-z(\[{]|\$[^$]+\$|(^|\n)\s*([-+]|\d+\.|=+) \S|```|\\\n/.test(t)) return t
+    if (many && lines.filter(function(l) { return /^(\t| {2,})\S|[{};]\s*$|^\s*(def|fn|for|if|import|let|const|var|return|class|use)\b.*[:;{(]/.test(l) }).length >= Math.max(1, lines.length / 3))
+        return "```\n" + lines.join("\n") + "\n```"
+    t = lines.join("\n").replace(/(^|\s)([*_])(?=\s)/g, "$1\\$2").replace(/(^|[^:\\])\/\//g, "$1\\//").replace(/#(?=[\d\s]|$)/g, "\\#")
+    // Lines that are not only broken to a width stay lines.
+    if (many && !lines.slice(0, -1).every(function(l) { return l.length > 60 || l.trim() === "" })) t = t.replace(/([^\n])\n(?=[^\n])/g, "$1 \\\n")
+    return /https?:|mailto:/.test(t) ? t : t.replace(/(\w)@(?=[\w-]+\.\w)/g, "$1\\@").replace(/(^|[\s(])~(?=\d)/g, "$1\\~")
 }
 // What a block that is only a quote says.
 function quoted(t) { var m = /^#quote\(block: true\)\[([^]*)\]$/.exec(t); return m ? m[1] : null }

@@ -35,7 +35,7 @@ Panel {
     }
     function about(page) {
         var on = view.titleOf(page.parent)
-        return (page.author || "Someone") + ", " + when(Number(page.at_ms)) + (on ? ", from " + on : "")
+        return (page.author || "someone") + ", " + when(Number(page.at_ms)) + (on ? ", from " + on : "")
              + (page.edited ? " · edited since it was deleted" : "")
     }
 
@@ -51,15 +51,15 @@ Panel {
                 width: parent.width
                 spacing: 4
                 Text {
-                    text: "Trash"
+                    text: "trash"
                     color: tp.th.text
                     font.family: tp.proseFont; font.pixelSize: 17; font.weight: Font.DemiBold
                 }
                 Quiet {
                     objectName: "trashNote"
                     width: parent.width
-                    text: !tp.known ? "" : tp.pages.length === 0 ? "Nothing here has been deleted."
-                        : "Pages stay here until someone puts them back. The space's history keeps them, so the trash cannot be emptied."
+                    text: !tp.known ? "" : tp.pages.length === 0 ? "nothing here has been deleted."
+                        : "pages stay here until someone puts them back. the space's history keeps them, so the trash cannot be emptied."
                 }
             }
 
@@ -104,7 +104,7 @@ Panel {
                         visible: !tp.view.readOnly
                         anchors.right: parent.right; anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Put back"
+                        text: "put back"
                         onClicked: tp.putBack(row.modelData)
                     }
                 }

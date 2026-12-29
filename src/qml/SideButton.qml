@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Shapes
 
 // Beside a block, while it is of use: a sign, which says what it is when the pointer rests on it.
 // (A file of its own: Qt 6.9 crashes on a component within an inline one of another file.)
@@ -18,17 +17,7 @@ Item {
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: 120 } }
     Parts.Bubble { visible: !sb.code; view: sb.view; anchors.centerIn: parent; tint: sb.tint }
-    Shape {
-        visible: sb.code
-        anchors.centerIn: parent
-        width: 16; height: 14
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            strokeColor: sb.tint; strokeWidth: 1.4; fillColor: "transparent"
-            capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
-            PathSvg { path: "M4.5 3.5 1 7l3.5 3.5M11.5 3.5 15 7l-3.5 3.5M9.3 2 6.7 12" }
-        }
-    }
+    Parts.Angles { visible: sb.code; view: sb.view; anchors.centerIn: parent; tint: sb.tint }
     MouseArea {
         id: sbArea
         anchors.fill: parent

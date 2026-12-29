@@ -36,6 +36,7 @@ Rectangle {
     readonly property alias finder: finder
     readonly property alias hub: hub
     readonly property alias imagePicker: imagePicker
+    readonly property alias cellMenu: cellMenu
     readonly property alias langMenu: langMenu
     readonly property alias pageState: pageState
     readonly property alias peoplePanel: peoplePanel
@@ -74,6 +75,22 @@ Rectangle {
     function focusEditor() {
         if (!canvasOpen && active) docScroll.forceActiveFocus()
     }
+    // A page was opened: one with nothing on it yet is there to be written.
+    function enterPage() {
+        focusEditor()
+        if (canvasOpen || dagOpen || !active || pageReadOnly || trail.heading !== "" || flatLeaves.length === 0) return
+        if (titleField.text === "" && flatLeaves.length === 1 && blankPage) { titleField.forceActiveFocus(); return }
+        // Where it was left, or at the start, and there only if that is text: code would open.
+        var was = maps.carets[currentPage], leaf = was && leafIndex(was.obj) >= 0 ? leafOf(was.obj) : leafOf(flatLeaves[0].obj)
+        if (!leaf || !leaf.isText || leaf.isFigure) return
+        keepScroll = true
+        leaf.focusAt(was && leaf.object === was.obj ? was.pos : 0)
+        Qt.callLater(function() { root.keepScroll = false })
+    }
+    // By keys, to be written in at once.
+    function goOn() { if (!canvasOpen && !dagOpen && !spaceDagOpen && currentPage !== "" && !caretBlock() && !titleField.activeFocus) enterPage() }
+    // The block that had the caret last.
+    property Item caretIn: null
     // Out of what is written, the page still open. The page alone would give the keys back to it.
     function leaveWriting() {
         var it = root.Window.window ? root.Window.window.activeFocusItem : null
@@ -82,10 +99,12 @@ Rectangle {
     }
     // Keys come here: to what had them last, else to what is shown.
     function takeKeys() {
+        if (!active) return
         var it = root.Window.activeFocusItem
         if (it && it !== root && it !== root.parent && whole.holds(root, it)) return
         if (spaceDagOpen) spaceDagView.forceActiveFocus()
         else if (canvasOpen) canvasView.forceActiveFocus()
+        else if (caretIn && caretIn.visible && maps.leafRegistry[caretIn.object] === caretIn) enterPage()
         else docScroll.forceActiveFocus()
     }
     // Once the hub has all that was done here, `then`.
@@ -230,6 +249,8 @@ Rectangle {
     // Where the user was: rejoined on launch, and a joined space opens its
     // last page (or its first) instead of an empty canvas.
     property bool restorePage: false
+    // Told before the page the backend opens is.
+    property string wasAt: whole.lastPage
     onJoinedSpaceChanged: {
         if (joinedSpace === "") canvasOpen = false
         trail.forget()
@@ -237,10 +258,11 @@ Rectangle {
         joinedAt = Date.now()
         queueAnnounce("", 0)
         if (joinedSpace !== "") {
-            if (joinedSpace !== whole.lastSpace) whole.lastPage = ""
+            if (joinedSpace !== whole.lastSpace) whole.lastPage = wasAt = ""
             whole.lastSpace = joinedSpace
             restorePage = true
             Qt.callLater(maybeRestorePage)
+            Qt.callLater(takeKeys)
         }
     }
     function maybeRestorePage() {
@@ -249,14 +271,29 @@ Rectangle {
         if (from) {
             var to = from
             from = null
+            wasAt = ""
             restorePage = false
             trail.show(to)
             trail.forget()
             return
         }
+        // The backend opens the first page there is.
+        if (currentPage !== "" && wasAt !== "" && wasAt !== currentPage) {
+            for (var k = 0; k < pageProbe.count; k++) if (pageProbe.itemAt(k).modelData.obj === wasAt) {
+                var last = wasAt
+                wasAt = ""
+                trail.going = true
+                hub.openPage(last)
+                trail.going = false
+                return
+            }
+        }
+        wasAt = ""
         // The backend reopened a board (a page with pages under it): show it on the canvas.
         if (currentPage !== "") {
             restorePage = false
+            if (active) whole.lastPage = currentPage
+            noteOpened(currentPage)
             for (var j = 0; j < pageProbe.count; j++)
                 if (pageProbe.itemAt(j).modelData.parent === currentPage) { Qt.callLater(function() { zoomOutToCanvas(); trail.forget() }); break }
             return
@@ -567,6 +604,16 @@ Rectangle {
     }
     readonly property string currentPage: d.backend ? d.backend.currentPage : ""
     readonly property var comments: (d.ready && d.backend && d.backend.comments) || []
+    // What is deleted takes the comments on it along: that is said, as nobody may have looked there.
+    property var commentsWere: ({ page: "", tags: [] })
+    property var resolved: ({})
+    onCommentsChanged: {
+        var was = commentsWere, tags = plainList(comments).map(function(c) { return c.tag })
+        commentsWere = { page: currentPage, tags: tags }
+        var gone = was.page === currentPage ? was.tags.filter(function(t) { return tags.indexOf(t) < 0 && !root.resolved[t] }) : []
+        if (gone.length > 0 && undoing === 0 && Date.now() - editSeq / 1000 < 3000)
+            toast.show(gone.length === 1 ? "the comment on that is gone with it: undo brings both back" : "the comments on that are gone with it: undo brings all back")
+    }
 
     // ── presence (live peers; ephemeral, delivery-layer) ──────────────────
     readonly property var presence: (d.ready && d.backend && d.backend.presence) || []
@@ -792,6 +839,15 @@ Rectangle {
                 picked.drag(pagePress.at().x, pagePress.at().y)
             }
         }
+    }
+    // A page that has become shorter has no more to scroll to.
+    Connections {
+        target: docScroll.contentItem
+        function onContentHeightChanged() { Qt.callLater(root.stayOnPage) }
+    }
+    function stayOnPage() {
+        var f = docScroll.contentItem, most = Math.max(0, f.contentHeight - f.height)
+        if (f.contentY > most && !f.moving) f.contentY = most
     }
     // What a Typst page is at, where the margin does not show it: that line is off the screen, or
     // there is no margin. A click goes to it.
@@ -1365,6 +1421,7 @@ Rectangle {
 
     // The block being dragged by its handle ("" = no drag in flight).
     property string dragOrigin: ""
+    property real dragFrom: 0
     // The block that has the pointer, or had it last while that is still beside it.
     property Item pointed: null
     // The page being dragged in the sidebar ("" = none).
@@ -1380,19 +1437,34 @@ Rectangle {
             var l = root.maps.leafPool[o]
             if (!l || !l.parent || l.parent === leafStash)
                 continue
-            var pt = l.mapFromItem(root, x, y)
-            if (pt.x >= 0 && pt.y >= 0 && pt.x <= l.width && pt.y <= l.height)
+            // What is at the left has its handle out there.
+            var pt = l.mapFromItem(root, x, y), out = l.mapToItem(blocksHost, 0, 0).x < 1 ? 44 : 0
+            if (pt.x >= -out && pt.y >= 0 && pt.x <= l.width && pt.y <= l.height)
                 return l
         }
         return null
     }
+    // At an end of the window the page comes along. As the pages of a list do not.
+    Timer {
+        interval: 16
+        repeat: true
+        running: root.dragOrigin !== ""
+        onTriggered: {
+            var f = docScroll.contentItem, y = dragGhost.y - docScroll.mapToItem(root, 0, 0).y
+            var by = y < 36 ? y - 36 : y > docScroll.height - 36 ? y - docScroll.height + 36 : 0
+            var to = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), f.contentY + Math.max(-14, Math.min(14, by / 3))))
+            if (by === 0 || to === f.contentY) return
+            f.contentY = to
+            root.updateBlockDragHover(dragGhost.x, dragGhost.y)
+        }
+    }
+    Shortcut { sequence: "Esc"; enabled: root.dragOrigin !== ""; onActivated: { root.dragOrigin = ""; root.hoverDrop = null } }
     function leafEdgeFor(l, x, y) {
-        // Rows are wide and short: nearest-edge math makes the sides
-        // unreachable. Outer fifths = side drop (split), middle = above/
-        // below by half.
-        var pt = l.mapFromItem(root, x, y)
-        if (pt.x < l.width * 0.2) return "left"
-        if (pt.x > l.width * 0.8) return "right"
+        // Beside it is at its ends, and only once it has been taken sideways:
+        // the handle is at the left end, and up and down from there is only that.
+        var pt = l.mapFromItem(root, x, y), end = Math.min(l.width * 0.2, 90)
+        if (pt.x < end && x - dragFrom > 24) return "left"
+        if (pt.x > l.width - end) return "right"
         return pt.y < l.height / 2 ? "top" : "bottom"
     }
     function updateBlockDragHover(x, y) {
@@ -1459,15 +1531,20 @@ Rectangle {
     property int imageCacheRev: 0
     onCurrentPageChanged: {
         pageOpenedAt = Date.now()
+        if (titleField.activeFocus) leaveWriting()
         Qt.callLater(trail.arrived)
+        Qt.callLater(takeKeys)
+        if (entering) Qt.callLater(enterPage)
+        entering = false
         // A caret in the page before would pass to a block of this one as its own goes.
         if (caretBlock()) leaveWriting()
         // Another page starts at its top, not where the last one was read to.
         if (docScroll.contentItem && docScroll.contentItem.contentY !== undefined) docScroll.contentItem.contentY = 0
         if (currentPage !== "") {
+            if (wasAt !== "" && wasAt !== currentPage) { Qt.callLater(maybeRestorePage); return }
             if (active) whole.lastPage = currentPage
             noteOpened(currentPage)
-            restorePage = false
+            Qt.callLater(maybeRestorePage)
         }
         dropImages()
     }
@@ -1582,6 +1659,7 @@ Rectangle {
 
     // ── code-panel language menu ──────────────────────────────────────────
     LangMenu { id: langMenu; view: root }
+    CellMenu { id: cellMenu; view: root }
 
     // ── slash menu (kb.js SLASH_ITEMS) ────────────────────────────────────
     SlashMenu { id: slashMenu; view: root }
@@ -1632,13 +1710,15 @@ Rectangle {
         visit(obj)
         canvasOpen = false
         dagOpen = dag
-        if (!dag) Qt.callLater(focusEditor)
+        if (!dag) Qt.callLater(enterPage)
     }
+    property bool entering: false  // the page on its way is to be written in
     function readPage(obj) {
+        entering = obj !== currentPage
         visit(obj)
         dagOpen = false
         canvasOpen = false
-        Qt.callLater(focusEditor)
+        Qt.callLater(enterPage)
     }
     // The Typst page that was read last, or the first there is.
     function readLast() {
@@ -1783,6 +1863,8 @@ Rectangle {
             Layout.fillHeight: true
             // Cmd+K, from the canvas or the page.
             Keys.onPressed: function(event) {
+                // Tab would go to a button of the bar, and the keys with it.
+                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) { event.accepted = true; return }
                 // C-x and what follows, where nothing is written.
                 if (root.emacsKeys && !Emacs.isModifier(event.key)) {
                     var cmd = Emacs.command(event.key, event.modifiers, root.emacsPrefix)
@@ -1835,7 +1917,7 @@ Rectangle {
             onLeaving: trail.leave()
             onEditorReached: {
                 root.canvasOpen = false
-                Qt.callLater(root.focusEditor)
+                Qt.callLater(root.enterPage)
             }
             onNotify: function(message) { toast.show(message, canvasView.accent) }
         }
@@ -1882,7 +1964,9 @@ Rectangle {
                 if (event.key === Qt.Key_Escape
                         || (cmd && (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore))) {
                     event.accepted = true
-                    root.zoomOutToCanvas()
+                    // From an earlier commit back to what one came from.
+                    if (event.key === Qt.Key_Escape && root.shownVersion !== "") hub.showVersion("")
+                    else root.zoomOutToCanvas()
                 }
             }
             // Narrow windows (half a laptop screen): the side columns give way
@@ -1949,7 +2033,7 @@ Rectangle {
                     // rail were absent, and the width gives way instead.
                     readonly property real free: docScroll.width + (commentsRail.visible ? commentsRail.width + 1 : 0)
                     x: Math.max(workspace.narrow ? 24 : 48, (free - 720) / 2)
-                    width: Math.max(200, Math.min(720, docScroll.width - x - (workspace.narrow ? 20 : 32)))
+                    width: Math.max(200, Math.min(720, docScroll.width - x - (workspace.narrow ? 36 : 40)))
                     spacing: 4
 
                     Item { id: pageTop; z: 6; implicitHeight: pathRow.visible ? 24 : 40 }
@@ -2079,7 +2163,7 @@ Rectangle {
                         id: titleField
                         readOnly: root.pageReadOnly
                         wrapMode: TextEdit.Wrap
-                        topPadding: 0; bottomPadding: 0
+                        topPadding: 0; bottomPadding: 18
                         Layout.fillWidth: true
                         visible: root.currentPage !== ""
                         font.family: typst.source ? typst.face(typst.font) : root.proseFont
@@ -2092,7 +2176,6 @@ Rectangle {
                         selectionColor: root.th.sel
                         selectedTextColor: root.th.text
                         leftPadding: 0; rightPadding: 0
-                        Layout.bottomMargin: 18
                         background: null
                         property string backendTitle: d.backend ? d.backend.pageTitle : ""
                         // Only typing commits: a focused-but-untouched title
@@ -2257,7 +2340,7 @@ Rectangle {
                             Layout.topMargin: 4
                             implicitHeight: 32
                             text: "new page"
-                            onClicked: hub.newPage()
+                            onClicked: pageTree.make("", false)
                             font.family: root.proseFont
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
@@ -2324,7 +2407,8 @@ Rectangle {
                     // is hit-tested in finishBlockDrag.
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: Math.max(160, docScroll.availableHeight - blocksHost.height - 200, typst.reach - blocksHost.height + 40)
+                        // Down to the foot of the window, and no further: a short page does not scroll.
+                        implicitHeight: Math.max(160, docScroll.availableHeight - y, typst.reach - blocksHost.height + 40)
                         visible: root.currentPage !== ""
                         MouseArea {
                             objectName: "pageTail"
@@ -2566,9 +2650,22 @@ Rectangle {
         modal: true
         padding: 20
         background: Rectangle { color: root.th.bg; radius: 8; border.color: root.th.border }
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.light ? 0.12 : 0.4) }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.light ? 0.08 : 0.35) }
+        onClosed: root.takeKeys()
+        function commit() {
+            close()
+            hub.openPage(obj)
+            hub.deletePage()
+        }
         contentItem: ColumnLayout {
             spacing: 16
+            // Nothing reaches what is behind.
+            focus: true
+            Keys.onPressed: function(event) {
+                event.accepted = true
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) deleteConfirm.commit()
+                else if (event.key === Qt.Key_Escape) deleteConfirm.close()
+            }
             Label {
                 textFormat: Text.PlainText
                 text: "delete “" + deleteConfirm.title + "”? it goes to the trash." + (deleteConfirm.board ? " its sub-pages stay, at the top level." : "")
@@ -2585,11 +2682,7 @@ Rectangle {
                     objectName: "confirmDelete"
                     text: "delete"
                     tint: root.th.red
-                    onClicked: {
-                        deleteConfirm.close()
-                        hub.openPage(deleteConfirm.obj)
-                        hub.deletePage()
-                    }
+                    onClicked: deleteConfirm.commit()
                 }
             }
         }

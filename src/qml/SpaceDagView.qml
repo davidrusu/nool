@@ -219,7 +219,7 @@ Item {
         Flow {
             Layout.fillWidth: true
             Layout.leftMargin: 20; Layout.rightMargin: 20; Layout.bottomMargin: 10
-            spacing: 16
+            spacing: width < 720 ? 8 : 16
             Repeater {
                 model: spaceDag.usedLayers
                 delegate: DagLayerChip {

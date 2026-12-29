@@ -7,6 +7,60 @@ Rectangle {
     id: pageTree
     property var view
     readonly property alias count: pageList.count
+    // The boards folded up here, by object; and each page's parent, for what is in them.
+    property var folded: ({})
+    property var parents: ({})
+    Instantiator {
+        id: every
+        model: view.session.pagesView
+        delegate: QtObject { required property var modelData }
+        onObjectAdded: Qt.callLater(pageTree.learn)
+        onObjectRemoved: Qt.callLater(pageTree.learn)
+    }
+    function learn() {
+        var of = {}, trail = []
+        for (var i = 0; i < every.count; i++) {
+            var m = every.objectAt(i).modelData
+            trail = trail.slice(0, m.depth)
+            of[m.obj] = trail[m.depth - 1] || ""
+            trail.push(m.obj)
+        }
+        parents = of
+    }
+    readonly property var holders: {
+        var has = {}
+        for (var o in parents) if (parents[o] !== "") has[parents[o]] = true
+        return has
+    }
+    function away(obj) {
+        for (var p = parents[obj]; p; p = parents[p]) if (folded[p]) return true
+        return false
+    }
+    function fold(obj, on) {
+        var f = Object.assign({}, folded)
+        f[obj] = on
+        folded = f
+    }
+
+    // Makes a page, or one on `parent`, and opens it to be written.
+    property string made: ""
+    function make(parent, plain) {
+        view.trail.leave()
+        view.titleField.commit()
+        view.hub.call("canvas_create_doc", plain ? { parent: parent } : { parent: parent, typst: true }, function(r) {
+            if (!r || !r.node) return
+            pageTree.made = r.node
+            view.readPage(r.node)
+        })
+    }
+    Connections {
+        target: pageTree.view
+        function onCurrentPageChanged() {
+            if (pageTree.made === "" || pageTree.view.currentPage !== pageTree.made) return
+            pageTree.made = ""
+            Qt.callLater(pageTree.view.enterPage)
+        }
+    }
     visible: view.sidebarOpen
     Layout.preferredWidth: view.workspace.narrow ? 170 : 220
     Layout.fillHeight: true
@@ -37,10 +91,11 @@ Rectangle {
                 font.weight: Font.Normal
                 implicitWidth: 24; implicitHeight: 24
                 leftPadding: 0; rightPadding: 0
-                onClicked: view.hub.newPage()
+                onClicked: pageTree.make("", false)
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
-                ToolTip.text: "new page"
+                ToolTip.text: "new page (right-click for a plain one)"
+                TapHandler { acceptedButtons: Qt.RightButton; onTapped: pageTree.make("", true) }
             }
         }
         Label {
@@ -90,7 +145,9 @@ Rectangle {
                 readonly property bool isCurrent: pageObj === view.currentPage
                 onIsCurrentChanged: if (isCurrent) pageList.selectedRow = pageRow
                 width: ListView.view ? ListView.view.width : 0
-                height: 30
+                readonly property bool board: pageTree.holders[pageObj] === true || modelData.kind === "board"
+                visible: !pageTree.away(pageObj)
+                height: visible ? 30 : 0
                 color: "transparent"
                 // The selection: a soft rounded rect, inset from the edges.
                 Rectangle {
@@ -116,6 +173,23 @@ Rectangle {
                         ToolTip.delay: 600
                         ToolTip.text: "its parent page was deleted"
                         HoverHandler { id: orphanHover }
+                    }
+                    // A board: a small folder's wash, as in find. A click folds it up.
+                    Rectangle {
+                        visible: pageRow.board
+                        Layout.preferredWidth: 14; Layout.preferredHeight: 11
+                        radius: 2.5
+                        color: folds.containsMouse ? view.th.dimmer : pageTree.folded[pageRow.pageObj] ? view.th.dimmer : view.th.handle
+                        MouseArea {
+                            id: folds
+                            anchors.fill: parent; anchors.margins: -6
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pageTree.fold(pageRow.pageObj, !pageTree.folded[pageRow.pageObj])
+                        }
+                        ToolTip.visible: folds.containsMouse
+                        ToolTip.delay: 600
+                        ToolTip.text: pageTree.folded[pageRow.pageObj] ? "show what is on it" : "fold it up"
                     }
                     Label {
                         textFormat: Text.PlainText
@@ -143,13 +217,22 @@ Rectangle {
                             Parts.NoolMenuItem {
                                 view: pageTree.view
                                 text: "add sub-page"
-                                onTriggered: { view.hub.openPage(pageRow.pageObj); view.hub.newSubpage() }
+                                onTriggered: {
+                                    if (!pageRow.board) view.toast.show("“" + pageRow.pageTitle + "” is a board now: its own text is the first page on it", view.th.accent)
+                                    pageTree.fold(pageRow.pageObj, false)
+                                    pageTree.make(pageRow.pageObj, false)
+                                }
                             }
                             Parts.NoolMenuItem {
                                 view: pageTree.view
                                 text: "delete"
                                 tint: view.th.red
-                                onTriggered: view.deleteConfirm.ask(pageRow.pageObj, pageRow.modelData.title || "untitled")
+                                onTriggered: {
+                                    // Never named: no question, as it can be brought back.
+                                    if (pageRow.modelData.title || pageRow.board) { view.deleteConfirm.ask(pageRow.pageObj, pageRow.pageTitle); return }
+                                    view.hub.openPage(pageRow.pageObj)
+                                    view.hub.deletePage()
+                                }
                             }
                         }
                     }

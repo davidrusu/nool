@@ -364,4 +364,20 @@ QtObject {
             c.stroke()
         }
     }
+    // `</>`
+    component Angles: Canvas {
+        property var view
+        property color tint: view.th.textMid
+        width: 16; height: 14
+        onTintChanged: requestPaint()
+        onPaint: {
+            var c = getContext("2d"); c.reset()
+            c.strokeStyle = tint; c.lineWidth = 1.4; c.lineCap = "round"; c.lineJoin = "round"
+            c.beginPath()
+            c.moveTo(4.5, 3.5); c.lineTo(1, 7); c.lineTo(4.5, 10.5)
+            c.moveTo(11.5, 3.5); c.lineTo(15, 7); c.lineTo(11.5, 10.5)
+            c.moveTo(9.3, 2); c.lineTo(6.7, 12)
+            c.stroke()
+        }
+    }
 }

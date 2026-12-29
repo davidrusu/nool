@@ -390,6 +390,11 @@ nool_view.canvas_remove_ref_response = {} / { failure: nool_view.failure }
 nool_view.canvas_rename_request = { node: nool_view.hex, title: tstr .size (0..1024), ? in_page: bool }
 nool_view.canvas_rename_response = {} / { failure: nool_view.failure }
 
+; Where the view has children of `board` that have no place of their own: they keep it from now on.
+nool_view.canvas_kept = { child: nool_view.hex, x: int32, y: int32 }
+nool_view.canvas_keep_request = { board: nool_view.hex, at: [* nool_view.canvas_kept] }
+nool_view.canvas_keep_response = {} / { failure: nool_view.failure }
+
 ; Hands `board`'s own children back to the view's layout ("" for the root board).
 nool_view.canvas_tidy_request = { board: nool_view.ref }
 nool_view.canvas_tidy_response = {} / { failure: nool_view.failure }

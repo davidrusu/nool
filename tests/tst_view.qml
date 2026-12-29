@@ -211,7 +211,7 @@ Item {
             reset([top.leaf("1", "alpha")])
             var bob = "bb".repeat(32), eve = "cc".repeat(32), all = onPeople
             var panel = people(listed({ members: [{ key: me, name: "ann", role: "admin" }, { key: eve, name: "<b>eve</b>", role: "editor" }] }))
-            compare(all("peopleTitle").text, "Only the people listed can open this")
+            compare(all("peopleTitle").text, "only the people listed can open this")
             // Not a key, no name, one there already: said, and nothing sent.
             all("newKey").text = "hello"; mouseClick(all("addMember"))
             verify(panel.problem.indexOf("not a key") > 0)
@@ -237,7 +237,7 @@ Item {
             mouseClick(inRow("removeMember"))
             compare(done(), [])
             wait(450)
-            compare(inRow("removeMember").text, "Yes, remove")
+            compare(inRow("removeMember").text, "yes, remove")
             mouseClick(inRow("removeMember"))
             sent('remove_member {"key":"' + eve + '"}')
 
@@ -265,21 +265,21 @@ Item {
             // Not before the list is read: one may be on it.
             var panel = people(listed(out, { settled: false }))
             verify(!all("askToEdit"))
-            compare(all("peopleTitle").text, "You are not in yet")
+            compare(all("peopleTitle").text, "you are not in yet")
             people(listed(out))
-            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "Ask to join" })
+            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "ask to join" })
             wait(50)
             mouseClick(all("askToEdit"))
             sent("ask_to_edit {}")
             people(listed(Object.assign({ asked_ms: Date.now() - 5 * 60000 }, out)))
-            tryVerify(function() { return all("askToEdit").text === "Ask again" && all("askNote").text.indexOf("5 min ago") > 0 })
+            tryVerify(function() { return all("askToEdit").text === "ask again" && all("askNote").text.indexOf("5 min ago") > 0 })
             verify(!all("acceptAsker"))
             // On the list, and only the key is missing: nothing to ask of anyone.
             people(listed({ role: "", members: [], locked: true, on_list: true }))
             tryVerify(function() { return !all("askToEdit") })
             // In, as a reader.
             people(listed({ role: "reader", members: [{ key: eve, name: "eve", role: "admin" }, { key: me, name: "ann", role: "reader" }] }))
-            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "Ask to edit" })
+            tryVerify(function() { return all("askToEdit") && all("askToEdit").text === "ask to edit" })
             closePeople(panel)
 
             // The bar and the empty boards say it too.
@@ -320,7 +320,7 @@ Item {
             backend.recentSpaces = ["lab~" + id, line, "lab~fedcba9876543210"]
             wait(100)  // a new space closes the page
             var panel = people(Object.assign({}, open, { my_chain: "" }))
-            compare(all("peopleTitle").text, "Anyone with the link can edit")
+            compare(all("peopleTitle").text, "anyone with the link can edit")
             compare(panel.invite, "nool:lab~" + "5e".repeat(32))
             verify(all("copyInvite") && !all("attachButton") && all("listNote").text.indexOf("blockchain module") > 0)
             people(open)
@@ -347,7 +347,7 @@ Item {
             verify(!all("chainNote"))
             compare(panel.invite, "nool:lab~" + id + "#" + channel)
             mouseClick(all("copyChannel"))
-            compare(all("copyChannel").text, "Copied")
+            compare(all("copyChannel").text, "copied")
             people(listed({}, { refused: "this key is not an admin of the space" }))
             tryVerify(function() { return all("chainNote") && all("chainNote").text.indexOf("did not go through") > 0 })
 
@@ -366,12 +366,12 @@ Item {
             backend.spaceId = "lab~" + id
             wait(100)
             people(Object.assign({ offers: [{ channel: channel, by: "ann", at_ms: Date.now() }] }, open))
-            tryVerify(function() { return all("takeOffer") && all("takeOffer").text === "Ask to join" })
+            tryVerify(function() { return all("takeOffer") && all("takeOffer").text === "ask to join" })
             wait(50)
             mouseClick(all("takeOffer"))
             sent('join_space {"space":"lab","origin":"' + id + '","channel":"' + channel + '"}')
             people(Object.assign({ offers: [{ channel: channel, by: "ann", at_ms: Date.now(), line: line }] }, open))
-            tryVerify(function() { return all("takeOffer").text === "Open" })
+            tryVerify(function() { return all("takeOffer").text === "open" })
             wait(50)
             mouseClick(all("takeOffer"))
             sent('join_space {"space":"' + line + '"}')
@@ -466,7 +466,7 @@ Item {
             backend.deleted = []
             panel.ask()
             tryCompare(panel, "opened", true)
-            compare(inside("trashNote").text, "Nothing here has been deleted.")
+            compare(inside("trashNote").text, "nothing here has been deleted.")
             backend.deleted = [
                 { obj: "d1", title: "Notes", kind: "doc", author: "ann", at_ms: Date.now() - 300000, parent: "p1", edited: true, body: true },
                 { obj: "d2", title: "", kind: "board", author: "", at_ms: Date.now(), parent: "", edited: false, body: false }]
@@ -474,7 +474,7 @@ Item {
             var list = inside("trashList")
             tryCompare(list, "count", 2)
             compare(panel.about(backend.deleted[0]), "ann, 5 min ago, from Home · edited since it was deleted")
-            compare(panel.about(backend.deleted[1]), "Someone, just now")
+            compare(panel.about(backend.deleted[1]), "someone, just now")
             waitForRendering(view.item)
             var row = function(i) { return list.itemAtIndex(i) }
             var back = function(i) { return top.findBy(row(i), function(it) { return it.objectName === "putBack" }) }
@@ -925,7 +925,7 @@ Item {
             keyClick(Qt.Key_Return)
             verify(n.plainText().indexOf("= ab \n#table(\n") === 0, n.plainText())
             compare(n.plainText().substring(n.selectionAnchor(), n.caretPos()), "One")
-            // A link to a page is followed by a click, or by one with Cmd where it is written.
+            // A link to a page is followed by a click, also where it is written.
             // (One that the hub has: it makes the picture.)
             n = l("a3")
             n.setContent({ text: "to ", spans: [{ text: "to ", marks: [] }], embeds: [] })
@@ -936,8 +936,6 @@ Item {
             tryVerify(function() { return fn.picture && fn.linkAt(30, 8) !== "" })
             top.calls = []
             mouseClick(fn, 30, 8)
-            verify(!top.calls.some(function(c) { return c.indexOf("open_page") === 0 }))
-            mouseClick(fn, 30, 8, Qt.LeftButton, Qt.ControlModifier)
             tryVerify(function() { return top.calls.some(function(c) { return c.indexOf("open_page") === 0 }) })
             // An outline leads down the page, by what each block takes of it.
             v().docScroll.contentItem.contentY = 0
@@ -1096,7 +1094,7 @@ Item {
             // A mistake is told once, in the margin of the first block that has it.
             backend.broken = true
             v().typst.ask()
-            tryVerify(function() { return l("m1").made.old && says(l("m0"), "line 1: unknown variable: bad") })
+            tryVerify(function() { return l("m1").made.old && says(l("m0"), "unknown variable: bad") })
             verify(l("m1").hidden && l("m1").defs.mistake === "" && l("m3").faceOnly)
             backend.broken = false
             v().typst.ask()

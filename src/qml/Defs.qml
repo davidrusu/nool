@@ -16,8 +16,8 @@ Column {
     readonly property int usual: 3
     readonly property bool hidden: leaf.hidden
     readonly property string mistake: {
-        if (!made || leaf.written || view.typst.code || view.typst.wrong !== leaf.object || !(hidden || leaf.faceOnly)) return ""
-        var m = made.mistakes[0]
+        if (!made || leaf.written || view.typst.code || !(hidden || leaf.faceOnly)) return ""
+        var m = view.typst.tells(leaf)
         return m ? leaf.placeOf(m) + m.what : ""
     }
     // Of many functions the first few, those meant for other blocks before their helpers.
@@ -338,8 +338,8 @@ Column {
             id: said
             x: 12
             Label {
-                text: !defs.made ? "" : time.writing ? "limit " : defs.made.running ? (defs.doing < 0 && defs.made.doing !== "" ? time.brief(defs.made.doing) + "  " : "") + defs.view.typst.secs(defs.made.took) + " of "
-                      : defs.made.took >= 0.5 ? defs.view.typst.secs(defs.made.took) + " of " : "limit "
+                text: !defs.made ? "" : time.writing ? "stops after " : defs.made.running ? (defs.doing < 0 && defs.made.doing !== "" ? time.brief(defs.made.doing) + "  " : "") + defs.view.typst.secs(defs.made.took) + " of "
+                      : defs.made.took >= 0.5 ? defs.view.typst.secs(defs.made.took) + " of " : "stops after "
                 color: seconds.color; font: seconds.font
             }
             TextInput {

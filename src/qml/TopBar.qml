@@ -196,6 +196,7 @@ Rectangle {
                 id: moreMenu
                 y: moreButton.height + 4
                 x: moreButton.width - width
+                width: 200
                 Parts.NoolMenuItem {
                     view: topBar.view
                     objectName: "peopleItem"

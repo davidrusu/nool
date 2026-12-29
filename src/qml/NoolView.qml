@@ -47,8 +47,9 @@ Rectangle {
         onLeft = 1 - seat
         it.leave()
         takeKeys()
+        side.goOn()
     }
-    function across() { if (two) { here = 1 - here; takeKeys() } }
+    function across() { if (two) { here = 1 - here; takeKeys(); side.goOn() } }
     // What had the keys in it last has them again.
     function takeKeys() {
         if (!side || holds(side, Window.activeFocusItem)) return

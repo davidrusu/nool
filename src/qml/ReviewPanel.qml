@@ -95,8 +95,8 @@ Panel {
                 spacing: 4
                 Text {
                     objectName: "reviewTitle"
-                    text: rp.ready ? "Ready to commit" : !rp.committed ? "Not committed yet"
-                        : rp.review.draft ? "Changed since the last commit" : "Committed"
+                    text: rp.ready ? "ready to commit" : !rp.committed ? "not committed yet"
+                        : rp.review.draft ? "changed since the last commit" : "committed"
                     color: rp.th.text
                     font.family: rp.proseFont; font.pixelSize: 17; font.weight: Font.DemiBold
                 }
@@ -105,8 +105,8 @@ Panel {
                     wrapMode: Text.Wrap
                     text: rp.ready ? rp.by(rp.ready) + (rp.ready.note ? " — " + rp.ready.note : "")
                                      + "\nAs the document was then: anything typed since is not in it."
-                        : rp.committed ? "Last: " + rp.by(rp.committed) + (rp.committed.note ? " — " + rp.committed.note : "")
-                        : "Everyone sees this draft. A commit is the version readers are shown."
+                        : rp.committed ? "last: " + rp.by(rp.committed) + (rp.committed.note ? " — " + rp.committed.note : "")
+                        : "everyone sees this draft. a commit is the version readers are shown."
                 }
             }
 
@@ -172,7 +172,7 @@ Panel {
                 wrapMode: Text.Wrap
                 color: rp.problem !== "" ? rp.th.text : rp.th.dim
                 text: rp.problem !== "" ? rp.problem : list.count > 0 ? "" : rp.reading ? "reading…"
-                    : !rp.committed ? "The whole document is new." : "Nothing has changed."
+                    : !rp.committed ? "the whole document is new." : "nothing has changed."
             }
 
             TextField {
@@ -183,7 +183,7 @@ Panel {
                 height: 34
                 maximumLength: 250
                 Keys.onPressed: function(event) { event.accepted = rp.view.fields.press(note, event) }
-                placeholderText: "What changed, in a few words"
+                placeholderText: "what changed, in a few words"
                 placeholderTextColor: rp.th.dimmer
                 color: rp.th.text
                 selectionColor: rp.th.sel
@@ -195,10 +195,10 @@ Panel {
             Row {
                 visible: note.visible
                 spacing: 8
-                Act { objectName: "commitButton"; text: "Commit"; strong: true; onClicked: rp.commit() }
-                Act { objectName: "readyButton"; visible: rp.ready === null; text: "Mark ready"
+                Act { objectName: "commitButton"; text: "commit"; strong: true; onClicked: rp.commit() }
+                Act { objectName: "readyButton"; visible: rp.ready === null; text: "mark ready"
                       onClicked: rp.act("mark_ready", {}, "ready to commit") }
-                Act { objectName: "withdrawButton"; visible: rp.ready !== null; text: "Take back"
+                Act { objectName: "withdrawButton"; visible: rp.ready !== null; text: "take back"
                       onClicked: rp.act("withdraw_ready", {}, "back to a draft") }
             }
 

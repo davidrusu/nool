@@ -6,6 +6,7 @@ import "KbText.js" as KbText
 Item {
     id: tbl
     property var view
+    property var leaf
     property var table
     property real room
     readonly property int nRows: tbl.table.rows ? tbl.table.rows.length : 0
@@ -44,6 +45,41 @@ Item {
         for (i = 0; i < n; i++) out[i] = Math.floor(out[i])
         return out
     }
+    // The caret to a cell, once it is there.
+    property var going: null
+    function go(row, col) {
+        var line = rowsOf.itemAt(row), cell = line ? line.cellAt(col) : null
+        going = cell ? null : { row: row, col: col }
+        if (!cell) return
+        cell.forceActiveFocus()
+        cell.selectAll()
+        view.revealCaret(cell)
+    }
+    // On from a cell; behind the last one, a new row.
+    function goOn(row, col, by) {
+        var n = row * nCols + col + by
+        if (n < 0) { view.focusNeighbor(leaf.object, -1, 1e9); return }
+        if (n >= nRows * nCols) view.hub.tableAddRow(table.payload)
+        go(Math.floor(n / nCols), n % nCols)
+    }
+    // Cells from elsewhere, from here on: rows on lines, columns by tabs. What there is no row for yet waits.
+    property var poured: null
+    function pour(row, col, text) {
+        var lines = text.replace(/\r/g, "").replace(/\n+$/, "").split("\n").map(function(l) { return l.split("\t") })
+        poured = { row: row, col: col, lines: lines }
+        for (var i = nRows; i < row + lines.length; i++) view.hub.tableAddRow(table.payload)
+        settle()
+    }
+    function settle() {
+        if (poured && nRows >= poured.row + poured.lines.length && rowSlots.count >= nRows) {
+            var p = poured
+            poured = null
+            p.lines.forEach(function(cells, r) {
+                cells.forEach(function(s, c) { var f = rowsOf.itemAt(p.row + r).cellAt(p.col + c); if (f) { f.text = s; f.commit() } })
+            })
+        }
+        if (going && rowSlots.count > going.row) go(going.row, going.col)
+    }
     function colW(i) { return colWs[i] || 0 }
     readonly property real gridW: { var s = 0; for (var k = 0; k < colWs.length; k++) s += colWs[k]; return s }
     FontMetrics { id: cellFm; font.family: view.proseFont; font.pixelSize: 14; font.weight: Font.Medium }
@@ -57,6 +93,7 @@ Item {
         do if (rowSlots.count < nRows) rowSlots.append({ made: true })
         while (rowSlots.count < nRows && Date.now() < until)
         if (rowSlots.count < nRows) rowTimer.start(); else rowTimer.stop()
+        Qt.callLater(settle)
     }
     onNRowsChanged: build(6)
     Component.onCompleted: build(6)
@@ -76,6 +113,7 @@ Item {
             id: gridCol
             x: 0; y: 0
             Repeater {
+                id: rowsOf
                 model: rowSlots
                 Row {
                     id: tableRow
@@ -91,7 +129,9 @@ Item {
                                 h = Math.max(h, children[i].naturalH)
                         rowH = h
                     }
+                    function cellAt(i) { return cellsOf.itemAt(i) }
                     Repeater {
+                        id: cellsOf
                         model: tableRow.cells.length
                         TextArea {
                             id: cellField
@@ -158,11 +198,35 @@ Item {
                             Component.onCompleted: { sync(); tableRow.relayout() }
                             Component.onDestruction: commit()
                             onActiveFocusChanged: if (!activeFocus) commit()
-                            // A cell is one line of meaning: Enter commits
-                            // instead of breaking the line.
-                            Keys.onReturnPressed: function(event) { event.accepted = true; commit() }
-                            Keys.onPressed: function(event) { event.accepted = view.fields.press(cellField, event) }
-                            Keys.onEnterPressed: function(event) { event.accepted = true; commit() }
+                            // A cell is one line of meaning: Enter goes to the one below
+                            // instead of breaking the line, and from the last out of the table.
+                            Keys.onReturnPressed: function(event) {
+                                event.accepted = true
+                                commit()
+                                if (tableRow.index + 1 < tbl.nRows) tbl.go(tableRow.index + 1, index)
+                                else if (!view.focusNeighbor(tbl.leaf.object, 1, 0) && view.mayEdit()) view.hub.addBlockAtEnd()
+                            }
+                            Keys.onPressed: function(event) {
+                                var tab = event.key === Qt.Key_Tab ? 1 : event.key === Qt.Key_Backtab ? -1 : 0, on = cursorPosition
+                                if (tab !== 0) { commit(); tbl.goOn(tableRow.index, index, tab); event.accepted = true; return }
+                                if (event.key === Qt.Key_Escape) { event.accepted = true; view.takeKeys(); return }
+                                if (event.matches(StandardKey.Paste) && !readOnly) {
+                                    var clip = view.fromClipboard()
+                                    if (/[\t\n]/.test(clip.trim())) { event.accepted = true; tbl.pour(tableRow.index, index, clip); return }
+                                }
+                                if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && (event.modifiers & ~Qt.KeypadModifier) === 0) {
+                                    var by = event.key === Qt.Key_Down ? 1 : -1, r = positionToRectangle(on), edge = positionToRectangle(by > 0 ? length : 0)
+                                    if (r.y === edge.y) {
+                                        event.accepted = true
+                                        var to = tableRow.index + by
+                                        if (to >= 0 && to < tbl.nRows) tbl.go(to, index)
+                                        else view.focusNeighbor(tbl.leaf.object, by, by > 0 ? 0 : 1e9)
+                                        return
+                                    }
+                                }
+                                event.accepted = view.fields.press(cellField, event)
+                            }
+                            Keys.onEnterPressed: function(event) { Keys.returnPressed(event) }
                         }
                     }
                 }

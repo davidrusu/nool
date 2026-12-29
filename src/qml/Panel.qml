@@ -13,6 +13,7 @@ Popup {
     property real wide: 560
     readonly property real room: parent ? parent.height - y - 24 : 600  // the tallest it may be
     onSpaceChanged: close()
+    onClosed: view.takeKeys()
 
     parent: view
     x: Math.round((view.width - width) / 2)
@@ -58,10 +59,12 @@ Popup {
         property bool quiet: false
         signal clicked()
         width: label.implicitWidth + (quiet ? 16 : 24); height: quiet ? 24 : 30; radius: quiet ? 6 : 8
-        color: strong ? (area.containsMouse ? panel.th.text : panel.th.textMid) : area.containsMouse ? panel.th.hover : "transparent"
+        // Clay, in the dark too: there the theme's is as light as words are.
+        readonly property color primary: panel.light ? panel.th.accent : "#b0523c"
+        color: strong ? (area.containsMouse ? Qt.darker(primary, 1.08) : primary) : area.containsMouse ? panel.th.hover : "transparent"
         border.color: strong || quiet ? "transparent" : panel.th.border
         Text { id: label; anchors.centerIn: parent; text: a.text; textFormat: Text.PlainText
-               color: a.strong ? a.panel.th.bg : a.quiet && !area.containsMouse ? a.panel.th.dim : a.panel.th.text
+               color: a.strong ? "#ffffff" : a.quiet && !area.containsMouse ? a.panel.th.dim : a.panel.th.text
                font.family: a.panel.proseFont; font.pixelSize: a.quiet ? 12 : 13; font.weight: Font.Medium }
         MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: a.clicked() }

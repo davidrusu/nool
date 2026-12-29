@@ -116,7 +116,6 @@ QtObject {
     function setOffline(off) { call("set_offline", { offline: off }) }
     // A title still being typed belongs to the page it was typed on.
     function openPage(page) { view.trail.leave(); view.titleField.commit(); call("open_page", { page: page }) }
-    function newPage() { view.trail.leave(); view.titleField.commit(); call("new_page", {}) }
     function newSubpage() { view.trail.leave(); view.titleField.commit(); call("new_subpage", {}) }
     function deletePage() {
         call("delete_page", {}, function() {
@@ -177,18 +176,19 @@ QtObject {
     function dropBlock(src, target, dir) { call("drop_block", { src: src, target: target, dir: dir }) }
     function dropToEnd(src) { call("drop_to_end", { src: src }) }
     function pasteMarkdown(object, pos, md) { call("paste_markdown", based({ object: object, pos: pos, md: md })) }
-    function insertTable(object, pos) { call("insert_table", based({ object: object, pos: pos })) }
+    function insertTable(object, pos) { call("insert_table", based({ object: object, pos: pos }), function() { view.landAt(object, 0) }) }
     function tableAddRow(table) { call("table_add_row", { table: table }) }
     function tableAddCol(table) { call("table_add_col", { table: table }) }
     // `at`: { object, pos, base }, taken when the finder opened.
     function insertPageLink(at, page) {
-        call("insert_page_link", { object: at.object, pos: at.pos, base: at.base, page: page })
+        call("insert_page_link", { object: at.object, pos: at.pos, base: at.base, page: page },
+             function() { view.landAt(at.object, at.pos + 1) })
     }
     function addComment(object, start, end) {
         call("add_comment", based({ object: object, start: start, end: end }))
     }
     function replyComment(tag, text) { call("reply_comment", { tag: tag, text: text }) }
-    function resolveComment(tag) { call("resolve_comment", { tag: tag }) }
+    function resolveComment(tag) { view.resolved[tag] = true; call("resolve_comment", { tag: tag }) }
 
     // An artifact's bytes as a displayable URL ("" until they arrive, or
     // when they are not PNG/JPEG: the sandbox decodes only those).

@@ -103,10 +103,10 @@ Panel {
     }
     function add() {
         var both = keyIn(keyField.text), key = both.slice(0, 64), name = nameField.text.trim()
-        if (key === "") { problem = "That is not a key. Ask them to copy theirs from their own People page."; return }
-        if (name === "") { problem = "Give them a name, so the list can be read."; nameField.forceActiveFocus(); return }
+        if (key === "") { problem = "that is not a key. ask them to copy theirs from their own people page."; return }
+        if (name === "") { problem = "give them a name, so the list can be read."; nameField.forceActiveFocus(); return }
         for (var i = 0; i < members.length; i++)
-            if (members[i].key === key) { problem = "That key is on the list already, as " + (members[i].name || "someone without a name") + "."; return }
+            if (members[i].key === key) { problem = "that key is on the list already, as " + (members[i].name || "someone without a name") + "."; return }
         var member = { key: key, name: name, role: "editor" }
         if (both.length > 64) member.chain = both.slice(64)
         act("set_member", { member: member },
@@ -115,12 +115,12 @@ Panel {
     // What the chain has to say, in words: "" when all is as it should be.
     function chainNote() {
         if (!chain) return ""
-        if (chain.refused !== "") return "The last change did not go through: " + chain.refused + "."
-        if (!chain.settled && chain.problem !== "") return (admin ? "The list is not shared yet: " : "The list cannot be read yet: ") + chain.problem + "."
-        var why = chain.problem !== "" ? " Waiting: " + chain.problem + "." : ""
-        if (!chain.settled && admin) return "The list is on its way to the blockchain, which takes some minutes. You can invite people once it is there."
-        if (!chain.settled) return "Reading the list from the blockchain."
-        if (chain.waiting > 0) return (chain.waiting === 1 ? "One change is" : chain.waiting + " changes are") + " on the way to everyone else." + why
+        if (chain.refused !== "") return "the last change did not go through: " + chain.refused + "."
+        if (!chain.settled && chain.problem !== "") return (admin ? "the list is not shared yet: " : "the list cannot be read yet: ") + chain.problem + "."
+        var why = chain.problem !== "" ? " waiting: " + chain.problem + "." : ""
+        if (!chain.settled && admin) return "the list is on its way to the blockchain, which takes some minutes. you can invite people once it is there."
+        if (!chain.settled) return "reading the list from the blockchain."
+        if (chain.waiting > 0) return (chain.waiting === 1 ? "one change is" : chain.waiting + " changes are") + " on the way to everyone else." + why
         return why.trim()
     }
     function letIn(asker, role) {
@@ -160,17 +160,17 @@ Panel {
                 spacing: 4
                 Text {
                     objectName: "peopleTitle"
-                    text: !pp.known ? "People" : pp.locked ? "You are not in yet" : pp.guarded ? "Only the people listed can open this" : "Anyone with the link can edit"
+                    text: !pp.known ? "people" : pp.locked ? "you are not in yet" : pp.guarded ? "only the people listed can open this" : "anyone with the link can edit"
                     color: pp.th.text
                     font.family: pp.proseFont; font.pixelSize: 17; font.weight: Font.DemiBold
                 }
                 Quiet {
                     width: parent.width
-                    text: !pp.known ? "" : !pp.guarded ? "Only people with the link can find " + pp.name + ", read it, and change it. The link cannot be taken back, so choose who gets it."
-                        : pp.locked && pp.onList ? "You are on the list. The first person on it to be online hands you the key, which happens by itself."
-                        : pp.locked ? "The people on its list have the key to this space. An admin can add you."
-                        : (pp.admin ? "You are an admin." : pp.role === "editor" ? "You are an editor." : "You can read, not change it.")
-                          + " The key changes when someone is removed, so they read nothing written after."
+                    text: !pp.known ? "" : !pp.guarded ? "only people with the link can find " + pp.name + ", read it, and change it. the link cannot be taken back, so choose who gets it."
+                        : pp.locked && pp.onList ? "you are on the list. the first person on it to be online hands you the key, which happens by itself."
+                        : pp.locked ? "the people on its list have the key to this space. an admin can add you."
+                        : (pp.admin ? "you are an admin." : pp.role === "editor" ? "you are an editor." : "you can read, not change it.")
+                          + " the key changes when someone is removed, so they read nothing written after."
                 }
             }
 
@@ -178,18 +178,18 @@ Panel {
 
             // One's own key: what an admin needs to add you.
             Item {
-                visible: pp.known
+                visible: pp.known && (pp.guarded || pp.locked)
                 width: parent.width; height: 36
                 Column {
                     spacing: 3
-                    Quiet { text: "Your key" }
+                    Quiet { text: "your key" }
                     Text { objectName: "myKey"; text: pp.brief(pp.me); textFormat: Text.PlainText
                            color: pp.th.text; font.family: pp.monoFont; font.pixelSize: 12 }
                 }
                 Act {
                     objectName: "copyKey"
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    text: copied.running ? "Copied" : "Copy"
+                    text: copied.running ? "copied" : "copy"
                     onClicked: { pp.copy(pp.me + pp.myChain); copied.restart() }
                     Timer { id: copied; interval: 1600 }
                 }
@@ -202,7 +202,7 @@ Panel {
                 Column {
                     width: parent.width - copyChannel.width - 12
                     spacing: 3
-                    Quiet { text: "Channel on Logos Blockchain" }
+                    Quiet { text: "channel on Logos Blockchain" }
                     // The whole of it, a little smaller if need be.
                     Text { objectName: "channelId"; width: parent.width; elide: Text.ElideMiddle
                            text: pp.chain ? pp.chain.channel : ""; textFormat: Text.PlainText
@@ -214,7 +214,7 @@ Panel {
                     objectName: "copyChannel"
                     visible: pp.chain !== null && pp.chain.settled
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                    text: channelCopied.running ? "Copied" : "Copy"
+                    text: channelCopied.running ? "copied" : "copy"
                     onClicked: { pp.copy(pp.chain.channel); channelCopied.restart() }
                     Timer { id: channelCopied; interval: 1600 }
                 }
@@ -230,15 +230,15 @@ Panel {
                     objectName: "askToEdit"
                     anchors.verticalCenter: parent.verticalCenter
                     strong: pp.requestedAt === 0
-                    text: pp.requestedAt > 0 ? "Ask again" : pp.locked ? "Ask to join" : "Ask to edit"
+                    text: pp.requestedAt > 0 ? "ask again" : pp.locked ? "ask to join" : "ask to edit"
                     onClicked: pp.act("ask_to_edit", {})
                 }
                 Quiet {
                     objectName: "askNote"
                     width: parent.width - askButton.width - 12
                     anchors.verticalCenter: parent.verticalCenter
-                    text: pp.requestedAt === 0 ? "An admin sees your name and key, and decides."
-                        : "You asked " + pp.when(pp.requestedAt) + ". An admin sees it when they next have this space open."
+                    text: pp.requestedAt === 0 ? "an admin sees your name and key, and decides."
+                        : "you asked " + pp.when(pp.requestedAt) + ". an admin sees it when they next have this space open."
                 }
             }
 
@@ -246,9 +246,9 @@ Panel {
                 visible: pp.admin && pp.requests.length > 0
                 width: parent.width
                 spacing: 4
-                Text { text: "Asking to join"; color: pp.th.text; textFormat: Text.PlainText
+                Text { text: "asking to join"; color: pp.th.text; textFormat: Text.PlainText
                        font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                Quiet { width: parent.width; text: "People choose these names themselves. If in doubt, check the key with them." }
+                Quiet { width: parent.width; text: "people choose these names themselves. if in doubt, check the key with them." }
                 ListView {
                     objectName: "askers"
                     width: parent.width
@@ -286,11 +286,11 @@ Panel {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
                             Act { objectName: "declineAsker"; quiet: true; anchors.verticalCenter: parent.verticalCenter
-                                  text: "Decline"; onClicked: pp.act("dismiss_asker", { key: asker.modelData.key }) }
+                                  text: "decline"; onClicked: pp.act("dismiss_asker", { key: asker.modelData.key }) }
                             Act { objectName: "acceptReader"; visible: !asker.modelData.reads; anchors.verticalCenter: parent.verticalCenter
-                                  text: "Let them read"; onClicked: pp.letIn(asker.modelData, "reader") }
+                                  text: "let them read"; onClicked: pp.letIn(asker.modelData, "reader") }
                             Act { objectName: "acceptAsker"; anchors.verticalCenter: parent.verticalCenter
-                                  text: "Let them edit"; onClicked: pp.letIn(asker.modelData, "editor") }
+                                  text: "let them edit"; onClicked: pp.letIn(asker.modelData, "editor") }
                         }
                     }
                 }
@@ -344,7 +344,7 @@ Panel {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: pp.admin && !row.choosing && (hover.hovered || row.asking)
                             quiet: !row.asking
-                            text: row.asking ? (row.mine ? "Yes, remove me" : "Yes, remove") : "Remove"
+                            text: row.asking ? (row.mine ? "yes, remove me" : "yes, remove") : "remove"
                             onClicked: pp.confirm("remove" + row.modelData.key, "remove_member", { key: row.modelData.key })
                         }
                         // For an admin the role is a choice; for others, a word.
@@ -375,7 +375,7 @@ Panel {
                                 ToolTip.text: pp.changes(modelData)
                             }
                         }
-                        Act { visible: row.asking; quiet: true; anchors.verticalCenter: parent.verticalCenter; text: "Cancel"; onClicked: pp.sure = "" }
+                        Act { visible: row.asking; quiet: true; anchors.verticalCenter: parent.verticalCenter; text: "cancel"; onClicked: pp.sure = "" }
                         Quiet { visible: !pp.admin; text: row.modelData.role; rightPadding: 8 }
                     }
                 }
@@ -385,11 +385,11 @@ Panel {
                 visible: pp.guarded && pp.admin
                 width: parent.width
                 spacing: 8
-                Field { id: keyField; objectName: "newKey"; placeholderText: "Their key"
+                Field { id: keyField; objectName: "newKey"; placeholderText: "their key"
                         width: parent.width - nameField.width - addButton.width - 16; maximumLength: 200 }
-                Field { id: nameField; objectName: "newName"; placeholderText: "Name"; width: 140; maximumLength: 32 }
+                Field { id: nameField; objectName: "newName"; placeholderText: "name"; width: 140; maximumLength: 32 }
                 Act { id: addButton; objectName: "addMember"; anchors.verticalCenter: parent.verticalCenter
-                      text: "Add"; strong: true; onClicked: pp.add() }
+                      text: "add"; strong: true; onClicked: pp.add() }
             }
 
             Quiet {
@@ -412,9 +412,9 @@ Panel {
                 visible: pp.known && !pp.guarded && pp.offers.length > 0
                 width: parent.width
                 spacing: 4
-                Text { text: "With a list of people"; color: pp.th.text; textFormat: Text.PlainText
+                Text { text: "with a list of people"; color: pp.th.text; textFormat: Text.PlainText
                        font.family: pp.proseFont; font.pixelSize: 13; font.weight: Font.DemiBold }
-                Quiet { width: parent.width; text: "Copies of this space that only the people on their lists can open. Whoever made one decides who is on it." }
+                Quiet { width: parent.width; text: "copies of this space that only the people on their lists can open. whoever made one decides who is on it." }
                 Repeater {
                     model: pp.offers
                     Item {
@@ -436,7 +436,7 @@ Panel {
                             objectName: "takeOffer"
                             anchors.right: parent.right; anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            text: offer.modelData.line ? "Open" : "Ask to join"
+                            text: offer.modelData.line ? "open" : "ask to join"
                             onClicked: {
                                 pp.following = true
                                 if (offer.modelData.line) pp.hub.joinSpace(offer.modelData.line)
@@ -463,8 +463,8 @@ Panel {
                         Quiet {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - mergeButtons.width - 16
-                            text: other.asked ? "This cannot be taken back in one go."
-                                : other.channel === "" ? "The open space this one parted from" : "The copy with the list " + other.channel.slice(0, 8) + "…"
+                            text: other.asked ? "this cannot be taken back in one go."
+                                : other.channel === "" ? "the open space this one parted from" : "the copy with the list " + other.channel.slice(0, 8) + "…"
                         }
                         Row {
                             id: mergeButtons
@@ -474,11 +474,11 @@ Panel {
                             Act {
                                 objectName: "mergeSpace"
                                 strong: other.asked
-                                text: other.asked ? "Yes, bring it in" : "Bring in its changes"
+                                text: other.asked ? "yes, bring it in" : "bring in its changes"
                                 onClicked: { pp.merged = ""; pp.confirm("merge" + other.modelData, "merge_space", { from: other.modelData },
-                                    function(r) { pp.merged = r.changed ? "Its changes are in this space now." : "This space had all of it already." }) }
+                                    function(r) { pp.merged = r.changed ? "its changes are in this space now." : "this space had all of it already." }) }
                             }
-                            Act { visible: other.asked; quiet: true; anchors.verticalCenter: parent.verticalCenter; text: "Cancel"; onClicked: pp.sure = "" }
+                            Act { visible: other.asked; quiet: true; anchors.verticalCenter: parent.verticalCenter; text: "cancel"; onClicked: pp.sure = "" }
                         }
                     }
                 }
@@ -492,7 +492,7 @@ Panel {
                     objectName: "copyInvite"
                     visible: pp.invite !== ""
                     strong: pp.sure !== "attach"
-                    text: invited.running ? "Copied" : "Copy link"
+                    text: invited.running ? "copied" : "copy link"
                     onClicked: { pp.copy(pp.invite); invited.restart() }
                     Timer { id: invited; interval: 1600 }
                 }
@@ -501,18 +501,18 @@ Panel {
                     objectName: "attachButton"
                     visible: pp.known && !pp.guarded && pp.myChain !== ""
                     strong: pp.sure === "attach"
-                    text: pp.sure === "attach" ? "Yes, make the copy" : "Choose who can open it"
+                    text: pp.sure === "attach" ? "yes, make the copy" : "choose who can open it"
                     onClicked: { pp.confirm("attach", "attach_list", {}); pp.following = pp.sure === "" }
                 }
-                Act { visible: pp.sure === "attach"; text: "Cancel"; onClicked: pp.sure = "" }
+                Act { visible: pp.sure === "attach"; text: "cancel"; onClicked: pp.sure = "" }
             }
             Quiet {
                 objectName: "listNote"
                 visible: text !== ""
                 width: parent.width
                 text: pp.guarded || !pp.known ? ""
-                    : pp.sure === "attach" ? "You get a copy of this space that only the people you list can open. The list is kept on the Logos blockchain; making it, and each change to it, costs a small fee from the wallet of the Logos node in Basecamp. This open space stays as it is, and tells the people in it about the copy."
-                    : pp.myChain === "" ? "To choose who can open it, Nool needs the Logos blockchain module in Basecamp." : ""
+                    : pp.sure === "attach" ? "you get a copy of this space that only the people you list can open. the list is kept on the Logos blockchain; making it, and each change to it, costs a small fee from the wallet of the Logos node in Basecamp. this open space stays as it is, and tells the people in it about the copy."
+                    : pp.myChain === "" ? "to choose who can open it, Nool needs the Logos blockchain module in Basecamp." : ""
             }
         }
     }

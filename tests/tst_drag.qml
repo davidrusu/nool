@@ -66,6 +66,16 @@ Item {
             cv.goTo({ k: "card", key: "B2d5" }); wait(700)
             verify(far.visible); compare(far.lod, "near"); verify(!del("B1d0").visible)
         }
+        // What is made later takes a free corner, and nothing that stood there moves for it.
+        function test_new_things_move_nothing() {
+            var before = {}
+            cv.boards["B1"].kids.concat(cv.boards["r"].kids).forEach(function(k) { before[k.obj] = k.x + " " + k.y })
+            nodes = nodes.concat([node("new1", "doc", "B1"), node("new2", "board", "r"), node("new3", "doc", "r")])
+            cv.requestRefresh(); wait(400)
+            var now = cv.boards["B1"].kids.concat(cv.boards["r"].kids)
+            compare(now.length, Object.keys(before).length + 3)
+            now.forEach(function(k) { if (before[k.obj] !== undefined) compare(k.x + " " + k.y, before[k.obj], k.obj) })
+        }
         function test_read_again_unchanged() {
             var before = cv.byKey["B1d0"], boards = cv.boards
             cv.requestRefresh(); wait(300)

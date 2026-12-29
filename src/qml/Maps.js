@@ -25,6 +25,7 @@ function make() { return {
     spaceOutlines: new Map(),
     knownPages: {},
     replyDrafts: {},
+    carets: {},         // by page, { obj, pos }
     leafRegistry: {},
     leafPool: {},
     mathPending: {}

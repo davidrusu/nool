@@ -74,6 +74,7 @@ QtObject {
     function canvas_add_ref(args) { return ask("canvas_add_ref", args) }
     function canvas_remove_ref(args) { return ask("canvas_remove_ref", args) }
     function canvas_rename(args) { return ask("canvas_rename", args) }
+    function canvas_keep(args) { return ask("canvas_keep", args) }
     function canvas_tidy(args) { return ask("canvas_tidy", args) }
     function canvas_delete(args) { return ask("canvas_delete", args) }
     function trash(args) { return ask("trash", args) }

@@ -31,6 +31,9 @@ Item {
     // The fonts Typst has of its own, bold, as they are for titles.
     readonly property var bold: ({ "Libertinus Serif": libertinus, "New Computer Modern": computerModern, "New Computer Modern Math": computerModern, "DejaVu Sans Mono": dejaVu })
     FontLoader { id: libertinus; source: "fonts/LibertinusSerif-Bold.otf" }
+    // For words of a page that is not set yet.
+    FontLoader { id: regular; source: "fonts/LibertinusSerif-Regular.otf" }
+    readonly property string words: regular.status === FontLoader.Ready ? regular.name : view.proseFont
     FontLoader { id: computerModern; source: "fonts/NewCM10-Bold.otf" }
     FontLoader { id: dejaVu; source: "fonts/DejaVuSansMono-Bold.ttf" }
     function face(family) {
@@ -61,8 +64,12 @@ Item {
     }
     property real reach: 0     // how far down the margin goes
     property var run: []       // the blocks a thread was opened to
-    // The first with a mistake: those after it are often wrong only because of that.
+    // The first with a mistake: those after it that miss a name are often wrong only because of that.
     property string wrong: ""
+    function tells(leaf) {
+        var m = leaf.made ? leaf.made.mistakes[0] : null
+        return m && (wrong === leaf.object || !/^unknown variable/.test(m.what)) ? m : null
+    }
     onRoomyChanged: tidy()
     // To a place so many points down the document, as an outline tells it.
     function goDown(points) {
@@ -286,6 +293,8 @@ Item {
             it.waits = b.waits
             it.limit = b.limit
             it.took = b.took / 1000
+            // It may have been the last on the page then, with nothing below to keep off.
+            if (it.picture) it.height = it.picture.lines.reduce(function(h, l) { return Math.max(h, l.y + l.h + 9) }, it.height)
             return it
         }
         return {

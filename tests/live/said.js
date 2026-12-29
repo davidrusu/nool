@@ -21,7 +21,7 @@ var is = {
     "latex: after display": [["Let $alpha + frac(a, b)$ be","$ sum_(i = 1)^n x_i <= sqrt(2) $","next"],"2:4","000"],
     "latex: undo 2": [["Let $alpha + frac(a, b)$ be","$ sum_(i = 1)^n x_i <= sqrt(2) $"],"1:32","00"],
     "moving: table": [["Above","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)"],"1:29","00"],
-    "moving: down in table": [["Above","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)"],"1:61","00"],
+    "moving: down in table": [["Above","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)"],"1:57","00"],
     "moving: down": [["Above","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)",""],"2:0","000"],
     "moving: down out of table": [["Above","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)",""],"2:0","000"],
     "moving: click below": [["Above","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)",""],"2:0","000"],

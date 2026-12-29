@@ -98,7 +98,7 @@ Popup {
             width: parent.width
             height: 40
             leftPadding: 10; rightPadding: 10
-            placeholderText: finder.link ? "Link to…" : "Find a document or board"
+            placeholderText: finder.link ? "link to…" : "find a page or board by its name"
             placeholderTextColor: view.th.dimmer
             color: view.th.text
             selectionColor: view.th.sel
@@ -194,8 +194,10 @@ Popup {
         }
         Label {
             visible: finder.found.length === 0
+            width: parent.width
+            wrapMode: Text.Wrap
             leftPadding: 10; topPadding: 8; bottomPadding: 12
-            text: "Nothing by that name"
+            text: finder.link ? "nothing by that name" : "nothing by that name. what pages say is not searched here: open one and press " + (finder.mac ? "⌘F" : "Ctrl F") + "."
             color: view.th.dimmer
             font.family: view.proseFont; font.pixelSize: 13
         }

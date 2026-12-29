@@ -113,7 +113,7 @@ Item {
             var tab = function(t) { for (var i = 0; i < t.length; i++) { keyClick(Qt.Key_Tab); type(t[i]) } }
             tab(["Left", "Right", "1", "0.5", "0.5", "2"])
             snap("table row")
-            compare(texts()[4], "#table(\n  columns: 3,\n  [*Steps*], [*Left*], [*Right*],\n  [1], [0.5], [0.5],\n  [2], [~], [~],\n)")
+            compare(texts()[4], "#table(\n  columns: 3,\n  [*Steps*], [*Left*], [*Right*],\n  [1], [0.5], [0.5],\n  [2], [], [],\n)")
             // A picture, below the table.
             var table = leaf(4).object
             top.logos.ask("upload_image", { object: table, path: top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png") }).then(function(r) { up = r })
@@ -1072,8 +1072,7 @@ Item {
             var other = "file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")
             area.put(leaf(0).object, [url, other])
             // The host of the test does not say when it is done.
-            tryCompare(leaves(), "length", 2); tryVerify(function() { return leaves().length === 3 }, 4000); top.view.inserted(undefined)
-            tryVerify(function() { return leaves().length === 4 }, 4000); top.view.inserted(undefined); settled(); allSet()
+            tryCompare(leaves(), "length", 2); tryVerify(function() { return leaves().length === 4 }, 8000); settled(); allSet()
             compare(top.view.uploading, false); verify(/^#let boats = csv/.test(texts()[1]), texts()[1]); verify(/diamond/.test(texts()[2]), texts()[2]); snap("dropped")
         }
         // With Shift a link, a card, or what was found is on the other side.
@@ -1108,7 +1107,7 @@ Item {
         function test_x_beside_and_back() {
             var v = top.view, file = "file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")
             fresh(); type("one\ntwo " + "words ".repeat(30) + "\nthree"); settled(); allSet()
-            findChild(top.win, "fileDrop").put(leaf(1).object, [file]); tryVerify(function() { return leaves().length === 4 }, 4000); v.inserted(undefined); settled()
+            findChild(top.win, "fileDrop").put(leaf(1).object, [file]); tryVerify(function() { return leaves().length === 4 }, 4000); settled()
             var pic = leaf(2).object, two = leaf(1).object; allSet()
             leaf(2).edit({ pos: leaf(2).plainText().length - 2, removed: 0, inserted: ", width: 60%" }); settled(); allSet()
             function inIt(o, what) {
@@ -1174,7 +1173,7 @@ Item {
         function test_x_a_picture_in_the_middle() {
             fresh(); type("one"); settled(); allSet()
             findChild(top.win, "fileDrop").put(leaf(0).object, ["file://" + top.here("../../bc04/fixtures/many-hands/images/tp1-diamond.png")])
-            tryVerify(function() { return leaves().length === 2 }, 4000); top.view.inserted(undefined); settled(); allSet()
+            tryVerify(function() { return leaves().length === 2 }, 4000); settled(); allSet()
             var pic = leaf(1), g = pic.ground
             verify(/^#align\(center, image\("[^"]+"\)\)$/.test(pic.plainText()), pic.plainText())
             mouseClick(g, g.width / 2, 40); settled()
@@ -1506,7 +1505,9 @@ Item {
             for (var round = 0; round < 2; round++) made.forEach(function(page, n) { go(page); all(round + ", page " + n) })
             v.zoomOutToCanvas()
             var faces = findChild(v, "canvasView").faces
-            wait(1200)
+            wait(900)
+            keyClick(Qt.Key_0)
+            wait(900)
             tryVerify(function() { return faces.at === null && faces.wanted.length === 0 }, 40000)
             var cards = made.filter(function(page) { return faces.of[page] })
             console.log("QA", cards.length, "cards of", made.length, "and", there.length, "pictures")

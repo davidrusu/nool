@@ -6,11 +6,12 @@ import QtQuick.Window
 Item {
     id: faces
     property var view
-    // The width they are set to and how far down a card shows them, in points.
-    readonly property real column: 480
-    readonly property real enough: 520
+    // The width they are set to and how far down a card shows them, in points: narrow, so that
+    // their words are as large as those of other cards.
+    readonly property real column: 264
+    readonly property real enough: 290
     // The pictures' dots for a point.
-    readonly property real dots: 0.85 * Screen.devicePixelRatio
+    readonly property real dots: 1.5 * Screen.devicePixelRatio
     readonly property string ink: String(view.th.text)
     // By page: { set, ink, font, height, parts: [{ url, x, y, w, h }] }, in points.
     property var of: ({})

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "Markup.js" as Markup
 
 // The comments on the page, beside it.
 Rectangle {
@@ -14,7 +15,12 @@ Rectangle {
     // What is commented on, in a line: a figure by its caption, and not by its code.
     function brief(quote) {
         var caption = /^#figure\([^]*\bcaption:\s*\[([^\]]+)/.exec(quote)
-        return (caption ? caption[1] : quote).replace(/\s+/g, " ").trim()
+        if (caption) return caption[1].replace(/\s+/g, " ").trim()
+        if (/^\s*#(align|figure|image)\(/.test(quote) && /\bimage\(/.test(quote)) return "picture"
+        if (/^\s*#(figure\(\s*)?(table|grid)\(/.test(quote)) return "table"
+        if (/^\s*```/.test(quote)) return "code"
+        if (!view.typst.document) return quote.replace(/\s+/g, " ").trim()
+        return Markup.said(quote).text.replace(/\uFFFC/g, "\u2026").replace(/\s+/g, " ").trim() || quote.trim()
     }
 
     ColumnLayout {
@@ -179,8 +185,11 @@ Rectangle {
                             }
                         }
                     }
-                    TextField {
+                    // Grows with what is written in it.
+                    TextArea {
                         id: replyField
+                        wrapMode: TextEdit.Wrap
+                        selectionColor: view.th.sel; selectedTextColor: view.th.text
                         Layout.fillWidth: true
                         Layout.topMargin: 2
                         placeholderText: commentCard.modelData.messages.length
@@ -195,7 +204,7 @@ Rectangle {
                             color: replyField.activeFocus ? view.th.bg : view.th.card
                             border.color: replyField.activeFocus ? view.th.accent : "transparent"
                         }
-                        onAccepted: {
+                        function send() {
                             if (view.session.ready && text.trim() !== "") {
                                 view.hub.replyComment(commentCard.modelData.tag, text)
                                 text = ""
@@ -207,7 +216,15 @@ Rectangle {
                             if (activeFocus) view.replyFocusTag = commentCard.modelData.tag
                             else Qt.callLater(view.dropReplyFocusIfGone)
                         }
-                        Keys.onEscapePressed: { view.replyFocusTag = ""; focus = false }
+                        Keys.onReturnPressed: send()
+                        Keys.onEnterPressed: send()
+                        // Back to the text it is about.
+                        Keys.onEscapePressed: {
+                            var f = commentCard.modelData.fragments[0]
+                            view.replyFocusTag = ""
+                            focus = false
+                            if (f) view.focusBlockAt(f.obj, f.end)
+                        }
                         Keys.onPressed: function(event) { event.accepted = view.fields.press(replyField, event) }
                         Component.onCompleted: {
                             var tag = commentCard.modelData.tag

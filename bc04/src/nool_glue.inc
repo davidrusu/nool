@@ -18,6 +18,7 @@
     QVariant canvas_add_ref(QVariantMap args) override;
     QVariant canvas_remove_ref(QVariantMap args) override;
     QVariant canvas_rename(QVariantMap args) override;
+    QVariant canvas_keep(QVariantMap args) override;
     QVariant canvas_tidy(QVariantMap args) override;
     QVariant canvas_delete(QVariantMap args) override;
     QVariant trash(QVariantMap args) override;

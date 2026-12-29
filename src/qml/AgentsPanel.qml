@@ -18,9 +18,9 @@ Panel {
     property int asked: 0
     readonly property string quoted: "'" + program.replace(/'/g, "'\\''") + "'"
     readonly property var ways: [
-        { name: "Claude Code", what: "Run this in a terminal", text: "claude mcp add --scope user nool -- " + quoted },
-        { name: "Codex", what: "Run this in a terminal", text: "codex mcp add nool -- " + quoted },
-        { name: "Other agents", what: "Add this to the agent's MCP servers", text: JSON.stringify({ mcpServers: { nool: { command: program } } }) }
+        { name: "Claude Code", what: "run this in a terminal", text: "claude mcp add --scope user nool -- " + quoted },
+        { name: "Codex", what: "run this in a terminal", text: "codex mcp add nool -- " + quoted },
+        { name: "other agents", what: "add this to the agent's MCP servers", text: JSON.stringify({ mcpServers: { nool: { command: program } } }) }
     ]
 
     function ask() {
@@ -69,15 +69,15 @@ Panel {
                     width: parent.width - toggle.width - 20
                     spacing: 4
                     Text {
-                        text: "Agents"
+                        text: "agents"
                         color: ap.th.text
                         font.family: ap.proseFont; font.pixelSize: 17; font.weight: Font.DemiBold
                     }
                     Quiet {
                         objectName: "agentsNote"
                         width: parent.width
-                        text: ap.on ? "AI agents on this computer can work in the spaces you open to them below. What they write goes to everyone in the space, and carries their name. What they read goes to the company that runs them."
-                            : "Let AI agents on this computer, like Claude Code, work in this space with you. You see them on the page as you see people."
+                        text: ap.on ? "AI agents on this computer can work in the spaces you open to them below. what they write goes to everyone in the space, and carries their name. what they read goes to the company that runs them."
+                            : "let AI agents on this computer, like Claude Code, work in this space with you. you see them on the page as you see people."
                     }
                 }
                 Act {
@@ -86,7 +86,7 @@ Panel {
                     visible: ap.known
                     anchors.right: parent.right; anchors.top: parent.top
                     strong: !ap.on
-                    text: ap.on ? "Turn off" : "Let them in"
+                    text: ap.on ? "turn off" : "let them in"
                     onClicked: ap.letIn(!ap.on)
                 }
             }
@@ -111,7 +111,7 @@ Panel {
                         anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
                         Repeater {
-                            model: [["nothing", "No access"], ["read", "Read"], ["comment", "Comment"], ["edit", "Write"]]
+                            model: [["nothing", "no access"], ["read", "read"], ["comment", "comment"], ["edit", "write"]]
                             Rectangle {
                                 id: may
                                 required property var modelData
@@ -156,7 +156,7 @@ Panel {
                         id: copy
                         objectName: "copyWay"
                         anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                        text: copied.running ? "Copied" : "Copy"
+                        text: copied.running ? "copied" : "copy"
                         onClicked: { ap.view.putOnClipboard(way.modelData.text); copied.restart() }
                         Timer { id: copied; interval: 1600 }
                     }

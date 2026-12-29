@@ -12,5 +12,5 @@ hub=$!
 trap 'kill $hub' EXIT
 until grep -q ready "$2/hub.log"; do sleep 0.1; done
 cd "$here"
-QML_XHR_ALLOW_FILE_READ=1 QML_IMPORT_PATH=$qt/lib/qt-6/qml QT_QPA_PLATFORM=offscreen \
+QML_XHR_ALLOW_FILE_READ=1 QML_IMPORT_PATH=$qt/lib/qt-6/qml QT_QPA_PLATFORM=offscreen QT_QUICK_CONTROLS_STYLE=Basic \
   "$qt/bin/qmltestrunner" -input tst_live.qml ${CASES:-}

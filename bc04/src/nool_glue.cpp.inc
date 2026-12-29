@@ -19,6 +19,7 @@ QVariant NoolBackend::canvas_reparent(QVariantMap args) { return forward(0, "can
 QVariant NoolBackend::canvas_add_ref(QVariantMap args) { return forward(0, "canvas_add_ref", args); }
 QVariant NoolBackend::canvas_remove_ref(QVariantMap args) { return forward(0, "canvas_remove_ref", args); }
 QVariant NoolBackend::canvas_rename(QVariantMap args) { return forward(0, "canvas_rename", args); }
+QVariant NoolBackend::canvas_keep(QVariantMap args) { return forward(0, "canvas_keep", args); }
 QVariant NoolBackend::canvas_tidy(QVariantMap args) { return forward(0, "canvas_tidy", args); }
 QVariant NoolBackend::canvas_delete(QVariantMap args) { return forward(0, "canvas_delete", args); }
 QVariant NoolBackend::trash(QVariantMap args) { return forward(0, "trash", args); }

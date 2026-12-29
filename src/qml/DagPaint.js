@@ -203,6 +203,16 @@ function paintLevel(ctx, dag, l, o, fade) {
     return n
 }
 
+// `text` cut to `room`, or nothing if a letter or two is all there is room for.
+function fitted(ctx, text, room) {
+    text = text.replace(/\s+/g, " ")
+    var w = ctx.measureText(text).width
+    if (w <= room) return text
+    var n = Math.floor(text.length * room / w)
+    while (n > 2 && ctx.measureText(text.substring(0, n) + "…").width > room) n--
+    return n > 2 ? text.substring(0, n) + "…" : ""
+}
+
 // Draws a `plain` dag into a `w` × `h` view whose top left is (cx, cy) in zoomed points.
 // o: { z, cx, cy, w, h, th, light, font, sel, outEdges, inEdges, hidden, hiddenEdges }
 function paint(ctx, dag, o) {
@@ -236,7 +246,7 @@ function paint(ctx, dag, o) {
     }
 
     // Object boxes, each labelled at its top left.
-    ctx.font = Math.round(Math.max(8, 11 * Math.min(z, 1.3))) + "px \"" + o.font + "\""
+    ctx.font = Math.round(Math.max(8, 11 * Math.min(z, 2.5))) + "px \"" + o.font + "\""
     ctx.textBaseline = "middle"
     if (!far) for (var b = 0; b < objs.length; b++) {
         var ob = objs[b]
@@ -254,12 +264,9 @@ function paint(ctx, dag, o) {
         ctx.globalAlpha = sel >= 0 ? 0.5 : 1
         ctx.fillStyle = col
         ctx.textAlign = "left"
-        if (z > 0.3) {
-            var t = ob.label
-            var maxc = Math.max(4, Math.floor(ob.w * z / (6.2 * Math.min(z, 1.3))) - 1)
-            if (t.length > maxc) t = t.substring(0, maxc - 1) + "…"
-            ctx.fillText(t, sx(ob.x) + 7, sy(ob.y) + 9 * Math.min(z, 1.3))
-        }
+        // One with nothing in it needs no name.
+        if (z > 0.3 && !/·\s*$/.test(ob.label))
+            ctx.fillText(fitted(ctx, ob.label, ob.w * z - 14), sx(ob.x) + 7, sy(ob.y) + 9 * Math.min(z, 2.5))
     }
 
     for (var e = 0; e < edges.length; e++) {
@@ -278,7 +285,7 @@ function paint(ctx, dag, o) {
 
     // Nodes: shape by op, the label inside.
     var showText = z >= LABELS
-    ctx.font = Math.round(9.5 * Math.min(z, 1.5)) + "px \"" + o.font + "\""
+    ctx.font = Math.round(9.5 * Math.min(z, 2.5)) + "px \"" + o.font + "\""
     ctx.textAlign = "center"
     for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i]
@@ -317,10 +324,8 @@ function paint(ctx, dag, o) {
         }
         if (showText) {
             var label = n.op === "remove" && !(n.count > 1) ? "×" : n.label
-            var maxChars = Math.max(1, Math.floor(bw / (5.9 * Math.min(z, 1.5))))
-            if (label.length > maxChars) label = label.substring(0, Math.max(1, maxChars - 1)) + "…"
             ctx.fillStyle = hollow ? c : (n.layer === "text" ? th.bg : "#ffffff")
-            ctx.fillText(label, x, y + 0.5)
+            ctx.fillText(fitted(ctx, label, bw - 4 * z), x, y + 0.5)
         }
     }
     ctx.globalAlpha = 1

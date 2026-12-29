@@ -115,9 +115,42 @@ TestCase {
         var on = Markup.nextCell(table, table.indexOf("One"), 1)
         compare(table.substring(on.from, on.to), "b")
         var row = Markup.nextCell(table, p, 1), t = did(table, row)
-        compare(t, table.replace("[b],", "[b],\n  [~], [~],"))
-        compare(t.substring(row.from, row.to), "~")
+        compare(t, table.replace("[b],", "[b],\n  [], [],"))
+        compare(row.caret, t.indexOf("[]") + 1)
         compare(Markup.nextCell("- a", 2, 1), null)
+    }
+    // Rows and columns come and go, around the cell that has the caret.
+    function test_a_table_grows_and_shrinks() {
+        var t = "a\n#table(\n  columns: 2,\n  [A], [B],\n  [c], [d],\n)", at = function(s) { return t.indexOf(s) }
+        function does(p, what, out) { var e = Markup.reshape(t, p, what, out), d = did(t, e); return d.substring(0, e.caret) + "|" + d.substring(e.caret) }
+        compare(does(at("A"), "row", false), t.replace("[B],", "[B],\n  [|], [],"))
+        compare(does(at("A"), "row", true), "a\n#table(\n  columns: 2,\n  [|c], [d],\n)")
+        compare(does(at("d]"), "row", true), "a\n#table(\n  columns: 2,\n  [A], [|B],\n)")
+        compare(does(at("A"), "column", false), "a\n#table(\n  columns: 3,\n  [A], [|], [B],\n  [c], [], [d],\n)")
+        compare(does(at("d]"), "column", true), "a\n#table(\n  columns: 1,\n  [A],\n  [|c],\n)")
+        t = "#table(columns: (1fr, auto), [A], [B])"
+        compare(does(at("B"), "column", true), "#table(columns: (1fr,), [|A])")
+        compare(Markup.reshape(t, at("B"), "row", true), null)
+        compare(Markup.tableAt("#table([a])", 0), null)
+        // Taken out over cells, those stay.
+        t = "#table(\n  columns: 2,\n  [*One*], [b],\n  [cc], [d],\n)"
+        compare(did(t, Markup.change(t, at("ne*"), at("c]"), "")), "#table(\n  columns: 2,\n  [*O*], [],\n  [c], [d],\n)")
+    }
+    // A star that ends nowhere is a star.
+    function test_a_lone_star() {
+        var t = "It is 5 * 3 for each.", e = Markup.enter(t, t.length)
+        compare(did(t, e), t.replace("*", "\\*"))
+        compare(did("5 **", Markup.typed("5 **", 3, " ")), "5 \\* ")
+        compare(did("The [[", Markup.change("The [[", 5, 6, "")), "The [")
+    }
+    function test_plain_text_from_elsewhere() {
+        compare(Markup.tame("We did 2 * 3 runs.\nThen 4 * 5 more."), "We did 2 \\* 3 runs. \\\nThen 4 \\* 5 more.")
+        compare(Markup.tame("for i in x:\n    print(i * 2)"), "```\nfor i in x:\n    print(i * 2)\n```")
+        compare(Markup.tame("see issue #12 // later"), "see issue \\#12 \\// later")
+        compare(Markup.tame("= A\nb"), "= A\nb")
+        var wide = "one two three four five six seven eight nine ten eleven twelve thirteen"
+        compare(Markup.tame(wide + "\nfour"), wide + "\nfour")
+        compare(Markup.tame("https://a.b/c"), "https://a.b/c")
     }
     function test_parts() {
         var t = "one\n\n#f[\n\n x]\n\n```\n\n```\n\ntwo", at = 0

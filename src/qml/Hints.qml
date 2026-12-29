@@ -10,6 +10,7 @@ Item {
     property var view
     property var target: null    // the leaf that is written in
     property var offers: []
+    property string of: ""       // the caret and the text they are for
     property int from: 0         // what is offered takes the place of the text from here to the caret
     property int active: -1      // with nothing typed yet none is: Enter is a new line then
     property var call: null
@@ -51,8 +52,11 @@ Item {
             var t = leaf.plainText(), p = leaf.caretPos(), word = t.substring(r.from, p), all = view.plainList(r.offers)
             // All of it is written.
             if (!wanted && all.length > 0 && all[0].put === word) all = []
+            // With nothing typed yet the parameters are over the line, all of them.
+            if (!wanted && word === "" && all.every(function(o) { return o.kind === "param" })) all = []
             hints.target = leaf
             hints.from = r.from
+            hints.of = p + ":" + t
             hints.call = r.call || null
             hints.active = -1
             hints.offers = all
@@ -148,6 +152,8 @@ Item {
                 rows.positionViewAtIndex(active, ListView.Contain)
                 return true
             }
+            // The text went on meanwhile, and they are for what it was.
+            if (bare && of !== leaf.caretPos() + ":" + leaf.plainText()) return false
             if (bare && (event.key === Qt.Key_Tab || (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && active >= 0)) {
                 put(offers[Math.max(0, active)])
                 return true
@@ -190,7 +196,7 @@ Item {
             ListView {
                 id: rows
                 width: parent.width
-                height: Math.min(8, count) * 26
+                height: Math.min(5, count) * 26
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: hints.offers
@@ -199,7 +205,7 @@ Item {
                     required property var modelData
                     required property int index
                     readonly property bool isActive: index === hints.active
-                    readonly property var look: ({ func: ["\u0192", "accent"], type: ["T", "accent4"], param: ["a:", "amber"], value: ["=", "accent3"], file: ["\u25d0", "accent3"],
+                    readonly property var look: ({ func: ["\u0192", "accent"], type: ["T", "accent4"], param: ["", "amber"], value: ["=", "accent3"], file: ["\u25d0", "accent3"],
                                                    label: ["@", "accent4"], font: ["A", "accent4"], syntax: ["{}", "accent"] })[modelData.kind] || [modelData.kind, "text"]
                     width: rows.width; height: 26; radius: 6
                     color: isActive ? view.th.hover : "transparent"
@@ -266,12 +272,12 @@ Item {
     Card {
         id: tip
         objectName: "tip"
-        visible: !!hints.call || !!hints.about
+        visible: (!!hints.call || !!hints.about) && !list.visible
         readonly property string says: hints.call ? hints.call.says : hints.about ? hints.about.says : ""
         width: Math.min(460, Math.max(name.implicitWidth, words.implicitWidth) + 22)
         height: told.height + 18
         x: Math.max(8, Math.min(hints.width - width - 8, hints.line.x - 12))
-        y: hints.line.y - height - 5 > 44 && !(list.visible && !hints.below) ? hints.line.y - height - 5 : hints.line.y + hints.line.height + 5 + (list.visible && hints.below ? list.height + 4 : 0)
+        y: hints.line.y - height - 5 > 44 ? hints.line.y - height - 5 : hints.line.y + hints.line.height + 5
         Column {
             id: told
             x: 11; y: 9; width: parent.width - 22

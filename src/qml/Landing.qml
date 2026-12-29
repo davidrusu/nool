@@ -24,7 +24,8 @@ Item {
         var m = /^nool:([A-Za-z0-9._-]{1,64})~(?:([0-9a-f]{64})|([0-9a-f]{16})#([0-9a-f]{64}))$/.exec(spaceField.text.trim())
         return !m ? null : m[2] ? { name: m[1], by: { secret: m[2] } } : { name: m[1], by: { origin: m[3], channel: m[4] } }
     }
-    readonly property string spaceText: link ? link.name : spaceField.text.trim()
+    // Blanks in a name become dashes.
+    readonly property string spaceText: link ? link.name : spaceField.text.trim().replace(/\s+/g, "-")
     readonly property bool spaceValid: /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,46}$/.test(spaceText)
     function join(space, by) {
         if (!view.session.ready) return
@@ -35,7 +36,9 @@ Item {
         join(spaceText, link ? link.by : {})
     }
     // The logo pops out of its knot each time the landing appears.
-    onVisibleChanged: if (visible) landingWord.open(); else spaceField.text = ""
+    onVisibleChanged: if (visible) { landingWord.open(); start() } else spaceField.text = ""
+    onReadyChanged: start()
+    function start() { if (visible && ready && !handleField.activeFocus) spaceField.forceActiveFocus() }
 
     ColumnLayout {
         id: landing
@@ -75,6 +78,12 @@ Item {
             Layout.topMargin: 6
             placeholderText: "a link, or a name for a new one"
             enabled: landingPage.ready
+            onTextEdited: {
+                if (!/\S\s/.test(text) || text.trim().indexOf("nool:") === 0) return
+                var at = cursorPosition
+                text = text.replace(/^\s+/, "").replace(/\s/g, "-")
+                cursorPosition = Math.min(at, text.length)
+            }
             onAccepted: if (joinButton.enabled) joinButton.clicked()
         }
         Label {
@@ -116,7 +125,8 @@ Item {
                 rightPadding: 40
                 Parts.PeerDot { view: landingPage.view; name: view.whole.handle || "?"; size: 20; border.width: 0
                           x: 10; anchors.verticalCenter: parent.verticalCenter }
-                onTextEdited: view.whole.handle = text.trim()
+                property bool own: false  // typed, not rolled
+                onTextEdited: { own = true; view.whole.handle = text.trim() }
                 onAccepted: if (joinButton.enabled) joinButton.clicked()
                 transform: Translate { id: handleShift }
                 // Roll a new name: the die spins, the old name slips up
@@ -131,7 +141,7 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: { die.roll(); handleRoll.restart() }
+                        onClicked: { handleField.own = false; die.roll(); handleRoll.restart() }
                     }
                     ToolTip.visible: dieArea.containsMouse
                     ToolTip.delay: 600
@@ -157,6 +167,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 6
             text: "a random name. roll for another."
+            opacity: handleField.own ? 0 : 1
             color: view.th.dim
             wrapMode: Text.Wrap
             font.family: view.proseFont
@@ -175,12 +186,11 @@ Item {
             font.family: view.proseFont
             font.pixelSize: 14
             font.weight: Font.DemiBold
-            opacity: enabled ? 1 : 0.4
-            Behavior on opacity { NumberAnimation { duration: 120 } }
+            readonly property color primary: view.light ? view.th.accent : "#b0523c"
             background: Rectangle {
                 radius: 8
-                color: joinButton.down ? Qt.darker(view.th.accent, 1.15)
-                     : joinButton.hovered ? Qt.lighter(view.th.accent, 1.08) : view.th.accent
+                color: !joinButton.enabled ? view.th.hover : joinButton.down ? Qt.darker(joinButton.primary, 1.15)
+                     : joinButton.hovered ? Qt.darker(joinButton.primary, 1.08) : joinButton.primary
                 Behavior on color { ColorAnimation { duration: 120 } }
             }
             contentItem: Item {
@@ -189,13 +199,13 @@ Item {
                     id: joinLabel
                     anchors.centerIn: parent
                     text: joinButton.text
-                    color: view.th.onAccent
+                    color: joinButton.enabled ? "#ffffff" : view.th.dim
                     font: joinButton.font
                 }
                 // On hover, an arrow slides in: off you go.
                 Label {
                     text: "→"
-                    color: view.th.onAccent
+                    color: "#ffffff"
                     font.pixelSize: 14
                     anchors.verticalCenter: parent.verticalCenter
                     opacity: joinButton.hovered && joinButton.enabled ? 1 : 0

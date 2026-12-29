@@ -48,7 +48,7 @@ FocusScope {
         view: leafRoot.view
         visible: leafRoot.hidden && leafRoot.strand !== ""
         text: leafRoot.strand
-        wrong: leafRoot.hidden && leafRoot.object === view.typst.wrong
+        wrong: leafRoot.hidden && view.typst.tells(leafRoot) !== null
         onClicked: view.typst.openRun(leafRoot.object)
     }
     readonly property real firstLineH: edFm.height + 6
@@ -261,20 +261,26 @@ FocusScope {
         // A search from here may come back, or go on with what is chosen.
         else if ((!Window.window || Window.window.activeFocusItem) && !view.seeker.visible && !view.spelling.asking) written = false
     }
-    onWrittenChanged: if (!written && isSource) { showResult(); opened = false; Qt.callLater(view.typst.leave) }
+    // Lines of code that were left without their end get it.
+    function fence() {
+        var t = plainText()
+        if (typeset && !view.pageReadOnly && /^```[^`]*$/.test(t)) edit({ pos: t.length, removed: 0, inserted: /\n$/.test(t) ? "```" : "\n```" })
+    }
+    onWrittenChanged: if (!written && isSource) { fence(); showResult(); opened = false; Qt.callLater(view.typst.leave) }
     // On the page, or to be.
     readonly property bool shows: !!face || bare || !made || !made.known || Markup.speaks(textNow)
     // Of what has been written nothing is on the page, and that is no letter still on its way.
+    readonly property bool choosing: view.slashMenu.visible && view.slashMenu.target === leafRoot
     Timer {
         interval: view.typst.patience / 2
-        running: leafRoot.inPlace && leafRoot.written && !leafRoot.shows
+        running: leafRoot.inPlace && leafRoot.written && !leafRoot.shows && !leafRoot.choosing
         onTriggered: leafRoot.open()
     }
     // What is wrong shows in the source, once it is not just half typed.
     Timer {
         id: wrongFor
         interval: view.typst.patience
-        running: leafRoot.inPlace && leafRoot.written && !!leafRoot.made && leafRoot.made.old && leafRoot.made.mistakes.length > 0
+        running: leafRoot.inPlace && leafRoot.written && !leafRoot.choosing && !!leafRoot.made && leafRoot.made.old && leafRoot.made.mistakes.length > 0
         onTriggered: leafRoot.open()
     }
     function open(from, to) {
@@ -300,6 +306,9 @@ FocusScope {
         else blockEditor.cursorPosition = typstFace.settle(blockEditor.cursorPosition, 1)
     }
     readonly property bool onButtons: sideButtons.hovered
+    // Its first line on a Typst page, and where something 20 px high is beside it.
+    readonly property var lineOnPage: typstFace.visible && typstFace.lines[0] || null
+    readonly property real byLine: !lineOnPage ? 0 : lineOnPage.y < 12 ? lineOnPage.y + (lineOnPage.h - 20) / 2 : 0
     Connections {
         target: leafRoot.written ? leafRoot.Window.window : null
         function onActiveFocusItemChanged() { leafRoot.settle() }
@@ -308,6 +317,7 @@ FocusScope {
     // for what has nothing on the page, or when asked for: `opened`, until something else is written.
     readonly property bool typeset: isSource && view.typst.document && !view.typst.code
     property bool opened: false
+    property int sign: -1         // where a "#" was just written that opened it
     readonly property bool bare: typeset && !face && Markup.bare(textNow)
     property string textNow: ""
     // The mistakes that are told: those there are, but while it is typed those from before.
@@ -354,19 +364,21 @@ FocusScope {
     }
     readonly property bool inPlace: typeset && !opened && view.typst.run.indexOf(object) < 0 && (written || shows)
     readonly property bool rendered: typeset && (inPlace || !written && !opened)
-    readonly property bool faceOnly: rendered && (!!face || bare || written)
+    readonly property bool faceOnly: rendered && (!!face || bare || written || awaited)
+    // Its words, while a block before it takes its time.
+    readonly property bool awaited: rendered && !face && !written && !!made && made.waits && view.typst.at !== null && Markup.speaks(authText)
     // What says where a place in the text is.
     readonly property Item ground: faceOnly ? typstFace : blockEditor
     // Source with nothing to show for it stays out of the document until it is written in. Not
     // what never could be made, as nothing else would tell of it, nor the one line of a new page.
-    readonly property bool hidden: rendered && !face && (made ? made.old || made.mistakes.length === 0 : view.typst.trouble === "") && !(inPlace && written)
+    readonly property bool hidden: rendered && !face && (made ? made.old || made.mistakes.length === 0 : view.typst.trouble === "") && !(inPlace && written) && !awaited
                                    && view.typst.run.indexOf(object) < 0
                                    && (authText !== "" || !view.oneLeaf)
     onHiddenChanged: view.typst.tidy()
     // The caret passes over it. Not over what is only not drawn yet, nor over an empty one.
     readonly property bool passed: hidden && !Markup.bare(textNow) && !Markup.speaks(textNow)
     // With no place in it, a mistake is about all of the block.
-    function placeOf(m) { return m.end > 0 ? "line " + plainText().substring(0, m.start).split("\n").length + ": " : "" }
+    function placeOf(m) { return m.end > 0 && plainText().trim().indexOf("\n") >= 0 ? "line " + plainText().substring(0, m.start).split("\n").length + ": " : "" }
     // The caret to where `name` is given its value, behind that if it is on the line.
     function goTo(name) {
         var t = plainText(), n = name.replace(/[^\w-]/g, "\\$&")
@@ -504,6 +516,8 @@ FocusScope {
         return true
     }
     // The menu, if what was just typed asks for it.
+    // Where the page is gone on with, when it is come back to.
+    function keepPlace() { view.maps.carets[view.currentPage] = { obj: object, pos: blockEditor.cursorPosition } }
     function offer() { blockEditor.updateSlash() }
     function moveTo(p) {
         stepping = true
@@ -531,12 +545,15 @@ FocusScope {
         blockEditor.select(from, to)
         stepping = false
     }
+    // What was chosen for them, to be written over: nobody asked to have it bold.
+    property string given: ""
     // An edit of Markup.js: with `from` and `to`, what is chosen after it.
     function apply(e) {
         if (!e) return false
         if (e.removed === 0 && e.inserted === "") moveTo(e.caret)
         else if (!edit(e)) return false
         if (e.to !== undefined) pick(e.from, e.to)
+        given = e.to !== undefined ? e.from + ":" + e.to : ""
         return true
     }
     // To a page, by its title or, up to `end`, by what is there.
@@ -562,6 +579,14 @@ FocusScope {
     function formatInPlace(kind) {
         var t = plainText(), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
         if (a === b) {
+            // Within a word it is for the word.
+            var p = Emacs.wordLeft(t, a), q = Emacs.wordRight(t, a)
+            if (faceOnly && kind !== "code" && p < a && a < q && /^[^\s*_`$#]+$/.test(t.substring(p, q))) {
+                var was = hasFormat(p, q, kind), e = Markup.mark(t, p, q, kind === "bold" ? "b" : "i")
+                e.from = e.to = a + (was ? -1 : 1)
+                apply(e)
+                return
+            }
             var c = { bold: "*", italic: "_", code: "`" }[kind]
             if (c && faceOnly) apply(Markup.typed(t, a, c))
             return
@@ -569,11 +594,13 @@ FocusScope {
         if (kind === "bold" || kind === "italic") apply(Markup.mark(t, a, b, kind === "bold" ? "b" : "i"))
         else if (kind === "code") apply(Markup.raw(t, a, b))
         else if (kind === "math") apply({ pos: a, removed: b - a, inserted: "$" + t.substring(a, b) + "$", from: a, to: b + 2 })
+        given = ""
     }
     function hasFormat(a, b, kind) { return Markup.has(plainText(), a, b, kind === "bold" ? "b" : "i") }
     function formatPart(a, b, kind, on) {
         var e = kind === "code" ? Markup.raw(plainText(), a, b) : Markup.mark(plainText(), a, b, kind === "bold" ? "b" : "i", on)
         if (e) edit(e)
+        return e || { from: a, to: b }
     }
     // Takes a part out, for a selection over many blocks.
     function take(a, b) { edit(typeset ? Markup.change(plainText(), a, b, "") : { pos: a, removed: b - a, inserted: "" }) }
@@ -693,7 +720,11 @@ FocusScope {
         if (!extend && a !== b && (cmd === "left" || cmd === "right")) { moveTo(cmd === "left" ? a : b); return }
         var from = marking && mark >= 0 ? mark : a !== b ? selectionAnchor() : p, to = view.picked.step({ obj: object, pos: p }, cmd)
         if (!to) return
-        typstFace.hint = null
+        // The end of a line and the start of the next are the same place in the text: the caret is on
+        // the line it went along, or to.
+        var along = cmd === "lineStart" || cmd === "lineEnd" || cmd === "indentStart", here = typstFace.spot(p)
+        typstFace.hint = !faceOnly || to.obj !== object || !along && cmd !== "up" && cmd !== "down" ? null
+            : { x: along ? (cmd === "lineEnd" ? 1e5 : 0) : typstFace.mapFromItem(view, view.picked.column, 0).x, y: along ? here.y : typstFace.landing - here.h / 2 }
         if (to.obj !== object) {
             var column = view.picked.column
             if (extend) {
@@ -730,7 +761,13 @@ FocusScope {
         var line = cmd === "killLine" || event.matches(StandardKey.DeleteEndOfLine)
         if (line || cmd === "killWord" || cmd === "killWordBack" || cmd === "killRegion") {
             var to = a !== b && !line ? b : within(line ? lineEdge(p, true) : wordBeside(p, cmd === "killWord" ? 1 : -1)), from = a !== b && !line ? a : p
-            if (to < 0 || to === from) { if (line) eraseInPlace(1, false); return true }
+            if (to < 0 || to === from) {
+                if (!line) return true
+                // The end of a line is killed too, and comes back with it.
+                if (textBelow() !== "" && !Markup.cellAt(t, p, p)) { view.kill("\n\n", false); view.emacsLast = "kill"; view.yanked = { obj: object, pos: p, len: 0 } }
+                eraseInPlace(1, false)
+                return true
+            }
             if (view.yanked && (view.yanked.obj !== object || view.yanked.pos !== p)) view.emacsLast = ""
             view.kill(t.substring(Math.min(from, to), Math.max(from, to)), cmd === "killWordBack")
             cut(Math.min(from, to), Math.max(from, to))
@@ -779,6 +816,7 @@ FocusScope {
         if (c === "#" && !f) {
             apply({ pos: p, removed: 0, inserted: "#", caret: p + 1 })
             open()
+            sign = p
             return true
         }
         // Text has no place beside a table or a picture: it is what comes next.
@@ -841,7 +879,8 @@ FocusScope {
         return ground.positionAt(ground.mapFromItem(view, column, 0).x, r.y + r.height / 2)
     }
     function lineEdge(pos, end) {
-        var r = ground.positionToRectangle(pos)
+        var r = ground.positionToRectangle(pos), cell = faceOnly ? Markup.cellAt(textNow, pos, pos) : null
+        if (cell && !cell.code) return Math.max(cell.from, Math.min(cell.to, ground.positionAt(end ? r.x + 1e5 : r.x - 1e5, r.y + r.height / 2)))
         return ground.positionAt(end ? ground.width : 0, r.y + r.height / 2)
     }
     // As if it were pressed here.
@@ -849,10 +888,30 @@ FocusScope {
     // Carries out what `event` asks for; false when it is no Emacs key.
     function emacs(event) {
         if (Emacs.isModifier(event.key)) return false
+        // A number after all, and no code.
+        var was = sign
+        sign = -1
+        if (was >= 0 && opened && /^[\d.,;:!?)]$/.test(event.text) && blockEditor.cursorPosition === was + 1 && plainText()[was] === "#") {
+            edit({ pos: was, removed: 1, inserted: "\\#" + event.text, caret: was + 3 })
+            opened = false
+            return true
+        }
         var cmd = Emacs.command(event.key, event.modifiers, view.emacsPrefix)
         view.emacsPrefix = false
         if (view.whole.command(cmd)) return true
         var ed = blockEditor, bare = (event.modifiers & ~Qt.KeypadModifier) === 0
+        // The fence that ends lines of code is there already: to write it is to be done with them.
+        if (isSource && bare && event.text === "`" && ed.selectionStart === ed.selectionEnd) {
+            var s = plainText(), c = ed.cursorPosition
+            if (s.trim() === "``" && c === s.length) return edit({ pos: c, removed: 0, inserted: "`\n```", caret: c + 1 })
+            if (/\n``$/.test(s.substring(0, c)) && /^\s*\n```\s*$/.test(s.substring(c)) && /^```/.test(s)) {
+                view.hub.together(function() {
+                    edit({ pos: c - 3, removed: s.length - c + 3, inserted: "\n```" })
+                    view.splitBlock(object, plainText().length)
+                }, true)
+                return true
+            }
+        }
         // Plain arrows carry the region along too.
         if (cmd === "" && marking && bare)
             cmd = event.key === Qt.Key_Left ? "left" : event.key === Qt.Key_Right ? "right"
@@ -946,7 +1005,11 @@ FocusScope {
             if (p < t.length) { killed(p, Emacs.killLineEnd(t, p)); break }
             // The end of a block: the next one comes up, as a line would.
             q = textBelow()
-            if (q !== "") view.joinBlock(q)
+            if (q === "") break
+            view.kill("\n\n", false)
+            last = "kill"
+            view.yanked = { obj: object, pos: p, len: 0 }
+            view.joinBlock(q)
             break
         case "delete":
             if (a !== b) edit({ pos: a, removed: b - a, inserted: "" })
@@ -1255,6 +1318,7 @@ FocusScope {
             leafRoot.forceActiveFocus()
             return
         }
+        if (isTableBlock && tableBlock) { tableBlock.go(caret > 0 ? tableBlock.nRows - 1 : 0, 0); return }
         blockEditor.forceActiveFocus()
         var at = Math.max(0, Math.min(caret, blockEditor.length))
         blockEditor.cursorPosition = inPlace && (caret === 0 || caret === 1e9 || !!face && !typstFace.change) ? typstFace.settle(at, caret === 0 ? 1 : -1) : at
@@ -1263,6 +1327,7 @@ FocusScope {
         pendingCaret = caret > blockEditor.length && caret < 1e9 ? caret : -1
     }
 
+    property var tableBlock: null
     // Keyboard on a selected image block: delete + caret flow.
     Keys.onPressed: function(event) {
         if (!isImageBlock)
@@ -1338,11 +1403,11 @@ FocusScope {
     }
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "left"
-        anchors.left: parent.left; height: parent.height; width: 2; color: view.th.amber
+        anchors.left: parent.left; height: parent.height; width: 2; color: view.th.green
     }
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "right"
-        anchors.right: parent.right; height: parent.height; width: 2; color: view.th.amber
+        anchors.right: parent.right; height: parent.height; width: 2; color: view.th.green
     }
 
     // A picture or a table that is in a selection.
@@ -1391,8 +1456,8 @@ FocusScope {
                 x: leafRoot.paired ? -15 : -20  // in the frame, if there is one, not on its line
                 width: 16
                 height: 20
-                y: leafRoot.topGap + Math.max(0, (leafRoot.firstLineH - height) / 2)
-                   + (leafRoot.isCodePanel ? 10 : 0)
+                y: leafRoot.lineOnPage ? leafRoot.topGap + leafRoot.byLine
+                   : leafRoot.topGap + Math.max(0, (leafRoot.firstLineH - height) / 2) + (leafRoot.isCodePanel ? 10 : 0)
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 color: handleArea.containsMouse || view.dragOrigin === leafRoot.origin
@@ -1415,11 +1480,11 @@ FocusScope {
                         return p
                     }
                     onPressed: function(mouse) {
-                        track(mouse)
+                        view.dragFrom = track(mouse).x
                         view.dragOrigin = leafRoot.origin
                     }
                     onPositionChanged: function(mouse) {
-                        if (!pressed)
+                        if (!pressed || view.dragOrigin === "")
                             return
                         var p = track(mouse)
                         view.updateBlockDragHover(p.x, p.y)
@@ -1589,6 +1654,8 @@ FocusScope {
                     onActiveFocusChanged: if (activeFocus) {
                         leafRoot.settle()
                         view.replyFocusTag = ""
+                        view.caretIn = leafRoot
+                        leafRoot.keepPlace()
                         if (leafRoot.isImageBlock) {  // a click or a peer's edit put us here
                             Qt.callLater(leafRoot.focusAt, 0)  // not mid focus change
                             return
@@ -1597,6 +1664,7 @@ FocusScope {
                         view.revealCaret(leafRoot.ground)
                     } else view.hints.leave(leafRoot)
                     onCursorPositionChanged: if (activeFocus) {
+                        leafRoot.keepPlace()
                         if (!leafRoot.applyingRemote) {
                             leafRoot.pendingCaret = -1  // moved on by hand
                             if (!leafRoot.stepping) leafRoot.marking = false
@@ -1852,6 +1920,7 @@ FocusScope {
                                     && /\n$/.test(leafRoot.plainText()) && selectionStart === selectionEnd)
                                 view.hub.together(function() {
                                     leafRoot.edit({ pos: length - 1, removed: 1, inserted: "" })
+                                    leafRoot.fence()
                                     view.splitBlock(leafRoot.object, length)
                                 }, true)
                             else if (event.accepted)
@@ -1912,6 +1981,13 @@ FocusScope {
                         if (event.key === Qt.Key_Escape && leafRoot.opened) {
                             event.accepted = true
                             leafRoot.shut()
+                            return
+                        }
+                        // Of what is chosen first, then of the page.
+                        if (event.key === Qt.Key_Escape && selectionStart !== selectionEnd) {
+                            event.accepted = true
+                            leafRoot.marking = false
+                            leafRoot.moveTo(cursorPosition)
                             return
                         }
                         if (event.key === Qt.Key_Escape && leafRoot.formula) {
@@ -2002,7 +2078,7 @@ FocusScope {
                     view: leafRoot.view
                     visible: leafRoot.isSource
                     width: parent.width
-                    height: leafRoot.result.picture ? (picture ? tall : leafRoot.result.height) : leafRoot.faceOnly && !leafRoot.hidden ? lineHeight : 0
+                    height: leafRoot.result.picture ? (picture ? tall : leafRoot.result.height) : leafRoot.awaited ? awaitedText.height : leafRoot.faceOnly && !leafRoot.hidden ? lineHeight : 0
                     coming: leafRoot.result.picture
                     comingHeight: leafRoot.result.height
                     old: !!leafRoot.made && leafRoot.made.old && !leafRoot.written
@@ -2012,11 +2088,32 @@ FocusScope {
                     misspelt: leafRoot.misspeltRects
                     live: leafRoot.faceOnly
                     active: blockEditor.activeFocus
-                    rests: view.whole.two && !view.active && blockEditor.focus
+                    rests: view.whole.two && !view.active && blockEditor.focus && view.caretIn === leafRoot
                     cursor: blockEditor.cursorPosition
                     formula: leafRoot.formula
                     from: leafRoot.faceOnly && (active || leafRoot.chosen) ? blockEditor.selectionStart : 0
                     to: leafRoot.faceOnly && (active || leafRoot.chosen) ? blockEditor.selectionEnd : 0
+                    Label {
+                        id: awaitedText
+                        textFormat: Text.PlainText
+                        visible: leafRoot.awaited
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        bottomPadding: 9
+                        text: visible ? Markup.said(leafRoot.authText).text.replace(/\uFFFC/g, "\u2026").trim() : ""
+                        color: view.th.dim
+                        font.family: view.typst.words
+                        font.pixelSize: 16
+                        lineHeight: 22; lineHeightMode: Text.FixedHeight
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        visible: leafRoot.faceOnly && blockEditor.activeFocus && !view.pageReadOnly && leafRoot.textNow === ""
+                        text: view.oneLeaf ? view.blankLine(view.currentPage) : "type / for blocks"
+                        color: view.th.dimmer
+                        font.family: view.typst.words
+                        font.pixelSize: 16
+                    }
                     MouseArea {
                         anchors.fill: parent
                         // A little to each side, where the ends of lines are.
@@ -2040,7 +2137,7 @@ FocusScope {
                             formula = null
                             var x = mouse.x - 6, pos = typstFace.positionAt(x, mouse.y), was = leafRoot.selectionAnchor()
                             var to = typstFace.linkAt(x, mouse.y), cmd = (mouse.modifiers & Qt.ControlModifier) !== 0
-                            if (to !== "" && (cmd || /^(nool|y):/.test(to) && (!blockEditor.activeFocus || mouse.modifiers & Qt.ShiftModifier))) {
+                            if (to !== "" && (cmd || /^(nool|y):/.test(to))) {
                                 mouse.accepted = false
                                 leafRoot.follow(to, (mouse.modifiers & Qt.ShiftModifier) !== 0)
                                 return
@@ -2055,7 +2152,12 @@ FocusScope {
                             blockEditor.forceActiveFocus()
                             leafRoot.marking = false
                             anchor = focused && (mouse.modifiers & Qt.ShiftModifier) ? was : pos
-                            if (presses === 2 && thing) leafRoot.open(thing.from, thing.to)
+                            // What is wrong is there to be mended, not to be written over.
+                            if (thing && presses === 1 && leafRoot.mistakes.length > 0 && !Markup.picture(leafRoot.textNow.substring(thing.from, thing.to))) {
+                                leafRoot.open()
+                                blockEditor.cursorPosition = thing.from
+                            }
+                            else if (presses === 2 && thing) leafRoot.open(thing.from, thing.to)
                             else if (thing && presses === 1 && !(mouse.modifiers & Qt.ShiftModifier)) leafRoot.pick(thing.from, thing.to)
                             else if (presses === 2) leafRoot.pick(Math.max(typstFace.first, Emacs.wordLeft(leafRoot.textNow, Math.min(leafRoot.textNow.length, pos + 1))), Emacs.wordRight(leafRoot.textNow, pos))
                             else if (presses === 3) leafRoot.pick(typstFace.first, typstFace.last)
@@ -2075,7 +2177,10 @@ FocusScope {
                     acceptedButtons: Qt.RightButton
                     onPressed: function(mouse) {
                         var at = mapToItem(leafRoot.ground, mouse.x, mouse.y)
-                        if (!view.spelling.askAt(leafRoot, leafRoot.ground.positionAt(at.x, at.y))) mouse.accepted = false
+                        var pos = leafRoot.ground.positionAt(at.x, at.y)
+                        if (view.spelling.askAt(leafRoot, pos)) return
+                        if (leafRoot.faceOnly && !view.pageReadOnly && typstFace.cellAt(at.x, at.y)) view.cellMenu.openFor(leafRoot, pos, leafRoot.ground, at.x, at.y)
+                        else mouse.accepted = false
                     }
                 }
                 Column {
@@ -2084,10 +2189,10 @@ FocusScope {
                     width: parent.width
                     // Over the source; in the margin, or without one under the picture, for the document.
                     visible: leafRoot.isSource && !leafRoot.hidden
-                             && (!leafRoot.faceOnly || !view.typst.roomy && view.typst.wrong === leafRoot.object)
+                             && (!leafRoot.faceOnly || !view.typst.roomy && view.typst.tells(leafRoot) !== null)
                     height: visible ? implicitHeight : 0
                     topPadding: leafRoot.paired ? 0 : children.length > 1 ? 6 : 0
-                    bottomPadding: leafRoot.paired && children.length > 1 ? 10 : 0
+                    bottomPadding: children.length > 1 ? 10 : 0
                     Repeater {
                         model: leafRoot.told
                         Label {
@@ -2259,13 +2364,18 @@ FocusScope {
                     objectName: "selBar"
                     readonly property bool chosen: blockEditor.selectionStart !== blockEditor.selectionEnd
                     visible: blockEditor.activeFocus && chosen && !leafRoot.chosenCode && view.hints.stops.length === 0
+                             && (!!leafRoot.chosenPicture || leafRoot.given !== blockEditor.selectionStart + ":" + blockEditor.selectionEnd)
                     readonly property var anchorRect:
                         (blockEditor.selectionStart,
                          typstFace.lines,
                          leafRoot.ground.positionToRectangle(blockEditor.selectionStart))
-                    x: Math.max(0, Math.min(anchorRect.x,
-                                            parent.width - implicitWidth))
-                    y: leafRoot.ground.y + anchorRect.y - implicitHeight - 4
+                    // On the picture, where it stays as that changes its size; else over the line, or
+                    // under what is chosen when it is the first there is to see.
+                    readonly property var on: leafRoot.chosenPicture ? typstFace.things.filter(function(t) { return t.from === blockEditor.selectionStart })[0] || null : null
+                    readonly property bool low: visible && !on && (view.docScroll.contentItem.contentY, mapToItem(view.docScroll, 0, 0).y - y + leafRoot.ground.y + anchorRect.y) < implicitHeight + 8
+                    readonly property var lastRect: (typstFace.lines, leafRoot.ground.positionToRectangle(blockEditor.selectionEnd))
+                    x: Math.max(0, Math.min(on ? on.x + (on.w - implicitWidth) / 2 : anchorRect.x, parent.width - implicitWidth))
+                    y: leafRoot.ground.y + (on ? on.y + 8 : low ? lastRect.y + lastRect.height + 6 : anchorRect.y - implicitHeight - 4)
                     z: 10
                     radius: 8
                     implicitWidth: selRow.implicitWidth + 8
@@ -2325,23 +2435,22 @@ FocusScope {
                 Column {
                     id: sideButtons
                     objectName: "sideButtons"
-                    readonly property bool can: !leafRoot.hidden && leafRoot.textNow.trim() !== ""
+                    readonly property bool can: !leafRoot.hidden && (leafRoot.isSource ? leafRoot.textNow : (leafRoot.textRev, leafRoot.plainText())).trim() !== ""
                     readonly property bool of: can && (leafRoot.under || leafRoot.opened || !view.pointed && blockEditor.activeFocus && selBar.chosen)
-                    readonly property var line: typstFace.visible && typstFace.lines[0] || null
                     // Another is to the right of it.
                     readonly property bool followed: leafRoot.width < view.blocksHost.width - 1
                         && (leafRoot.under, leafRoot.mapToItem(view.blocksHost, leafRoot.width, 0).x) < view.blocksHost.width - 1
                     // The room there is, beside the frame if there is one. With too little they are in the
-                    // corner of its code.
+                    // corner of its code. The page's scroll bar has the last of it.
                     readonly property real edge: leafRoot.paired ? 14 : 0
-                    readonly property real room: (followed ? 32 : view.typst.beyond) - edge
+                    readonly property real room: (followed ? 32 : view.typst.beyond - 10) - edge
                     readonly property bool inside: leafRoot.paired && room < 20
                     // A button keeps it from what it is in.
                     readonly property bool hovered: sideHover.hovered || commentButton.hovered || codeButton.hovered
                     HoverHandler { id: sideHover; enabled: sideButtons.of }
                     x: parent.width + edge + (inside ? -24 : (Math.min(room, 32) - 20) / 2)
                     y: inside ? blockEditor.y - 8
-                        : line ? (line.y < 12 ? line.y + (line.h - 20) / 2 : 0)
+                        : leafRoot.lineOnPage ? leafRoot.byLine
                         : leafRoot.isSource && !leafRoot.faceOnly && !leafRoot.paired ? blockEditor.y - 5 : 2
                     z: 5
                     SideButton {
@@ -2511,7 +2620,7 @@ FocusScope {
                 // One hairline grid: an outer rounded rule, single inner
                 // lines, the first row as a quiet header. Add row / column
                 // strips appear on hover.
-                TableBlock { view: leafRoot.view; table: embedData; room: embedStrip.width }
+                TableBlock { view: leafRoot.view; leaf: leafRoot; Component.onCompleted: leafRoot.tableBlock = this; table: embedData; room: embedStrip.width }
             }
         }
     }

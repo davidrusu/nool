@@ -1,7 +1,8 @@
 //! The real hub and backend for a view on this computer, over HTTP: `POST /<method>` with the
-//! request as JSON; `GET /events` for what has come since the last time, once some has. Delivery is a loopback.
+//! request as JSON; `GET /events` for what has come since the last time, once some has. Delivery is a loopback; with a relay's port, also to whoever else is there: a line of
+//! hex a message, `<topic> <payload>`, which the relay passes on to the others.
 //!
-//! cargo run --example serve -- <libnool_module.dylib> <libnool_backend.dylib> <state dir> <port>
+//! cargo run --example serve -- <libnool_module.dylib> <libnool_backend.dylib> <state dir> <port> [relay port]
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,6 +21,7 @@ unsafe impl Sync for Shared {}
 static HOST: OnceLock<Shared> = OnceLock::new();
 static EVENTS: Mutex<Vec<Json>> = Mutex::new(Vec::new());
 static SOME: Condvar = Condvar::new();
+static OTHERS: Mutex<Option<TcpStream>> = Mutex::new(None);
 
 fn host() -> &'static Host {
     unsafe { &*HOST.get().unwrap().0 }
@@ -60,12 +62,33 @@ unsafe extern "C" fn delivery(
         // Back to us, as the relay would echo our own message.
         let bytes = unsafe { std::slice::from_raw_parts(payload, len) }.to_vec();
         let topic: CString = unsafe { CStr::from_ptr(topic) }.into();
-        std::thread::spawn(move || {
-            let Some(h) = HOST.get() else { return };
-            unsafe { nool_host::ffi_delivery_message(h.0, c"0xabc".as_ptr(), topic.as_ptr(), bytes.as_ptr(), bytes.len(), 1) };
-        });
+        if let Some(relay) = &mut *OTHERS.lock().unwrap() {
+            let _ = relay.write_all(format!("{} {}\n", hex(topic.as_bytes()), hex(&bytes)).as_bytes());
+        }
+        std::thread::spawn(move || arrived(&topic, &bytes));
     }
     0
+}
+
+fn arrived(topic: &CStr, bytes: &[u8]) {
+    let Some(h) = HOST.get() else { return };
+    unsafe { nool_host::ffi_delivery_message(h.0, c"0xabc".as_ptr(), topic.as_ptr(), bytes.as_ptr(), bytes.len(), 1) };
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+}
+
+fn hear(from: TcpStream) {
+    for line in BufReader::new(from).lines() {
+        let Ok(line) = line else { return };
+        let Some((topic, bytes)) = line.split_once(' ') else { continue };
+        arrived(&CString::new(unhex(topic)).unwrap(), &unhex(bytes));
+    }
 }
 
 unsafe extern "C" fn log(_: *mut c_void, line: *const c_char) {
@@ -168,7 +191,17 @@ fn reply(side: usize, method: &str, req: &Json) -> Json {
             let (mut some, _) = SOME.wait_timeout_while(EVENTS.lock().unwrap(), Duration::from_secs(1), |e| e.is_empty()).unwrap();
             Json::Array(std::mem::take(&mut *some))
         }
-        "upload_image" => upload(side, req),
+        // How it went is an event, as the shim's.
+        "upload_image" => {
+            let made = upload(side, req);
+            let mut said = json!({ "object": req["object"] });
+            if let Some(f) = made.get("failure") {
+                said["failure"] = f.clone();
+            }
+            EVENTS.lock().unwrap().push(json!({ "side": side, "name": "upload_finished", "data": said }));
+            SOME.notify_one();
+            made
+        }
         "agent" => agent(req),
         // Every picture's original, if the folder has one: the storage network is not there.
         "request_original" => match std::fs::read(format!("{}/original.txt", std::env::args().nth(3).unwrap())) {
@@ -184,6 +217,12 @@ fn reply(side: usize, method: &str, req: &Json) -> Json {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let hooks = Hooks { user_data: std::ptr::null_mut(), view_event: Some(view_event), delivery: Some(delivery), log: Some(log) };
+    if let Some(port) = args.get(5) {
+        let relay = TcpStream::connect(("127.0.0.1", port.parse().unwrap())).unwrap();
+        let from = relay.try_clone().unwrap();
+        std::thread::spawn(move || hear(from));
+        *OTHERS.lock().unwrap() = Some(relay);
+    }
     let host = Host::start(args[1].as_ref(), args[2].as_ref(), args[3].as_ref(), hooks).expect("start");
     let _ = HOST.set(Shared(Box::into_raw(Box::new(host))));
     let door = TcpListener::bind(("127.0.0.1", args[4].parse().unwrap())).unwrap();
