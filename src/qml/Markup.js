@@ -883,9 +883,9 @@ function formula(raw) {
     return word ? '$"' + raw + '"$' : "$" + raw + "$"
 }
 // Whether a label may stand behind `line`: a heading, an equation, a figure.
-function labels(line) {
-    var last = seen(line.trim()).filter(function(k) { return k.kind !== "at" }).slice(-1)[0]
-    return /^\s*=+ /.test(line) || !!last && (last.kind === "]" || last.kind === "code" && /^[$#]/.test(last.raw))
+function labels(before) {
+    var last = seen(before.trim()).filter(function(k) { return k.kind !== "at" }).slice(-1)[0]
+    return /(^|\n)\s*=+ [^\n]*$/.test(before) || !!last && (last.kind === "]" || last.kind === "code" && /^[$#]/.test(last.raw))
 }
 // What is written in Markdown by habit, once `c` at `p` ends it.
 function habit(t, p, c) {
@@ -900,7 +900,7 @@ function habit(t, p, c) {
     if (c === "`" && /^\s*((?:[-+]|\d+\.) +)?``$/.test(line) && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
     // Less than, and no label: that has only letters, and is behind what can have one.
     var open = put ? null : /(^|[^\\#])<([^\s<>]*)$/.exec(line), name = open ? open[2] : ""
-    if (open && (c === ">" ? !labels(line.slice(0, -name.length - 1)) : !/[\w:.-]/.test(c) || name === "" && /\d/.test(c))) {
+    if (open && (c === ">" ? !labels(t.substring(0, p - name.length - 1)) : !/[\w:.-]/.test(c) || name === "" && /\d/.test(c))) {
         var sign = /[@#$*_`~\[\]\\]/.test(c) ? "\\" + c : c
         return { pos: p - name.length - 1, removed: name.length + 1, inserted: "\\<" + name + sign, caret: p + 1 + sign.length }
     }

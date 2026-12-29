@@ -15,6 +15,9 @@ TestCase {
         return [
             { tag: "a letter", t: "ab|c", c: "x", to: "abxc" },
             { tag: "in bold", t: "a *b|* c", c: "x", to: "a *bx* c" },
+            { tag: "a label of an equation of lines", t: "$ x &= y \\\n &= z $ <eq-m|", c: ">", to: "$ x &= y \\\n &= z $ <eq-m>" },
+            { tag: "of a heading", t: "Text\n= A b <a|", c: ">", to: "Text\n= A b <a>" },
+            { tag: "and of nothing", t: "= A\n\nText <a|", c: ">", to: "= A\n\nText \\<a>" },
             { tag: "a star is one until it is ended", t: "a |", c: "*", to: "a \\*" },
             { tag: "and bold then", t: "a \\*b c|", c: "*", to: "a *b c*" },
             { tag: "two of them, by habit", t: "a \\**b*|", c: "*", to: "a *b*" },
