@@ -98,6 +98,8 @@ TestCase {
             { tag: "goes on with a list", t: "- a|", to: "- a\n- " },
             { tag: "and counts", t: "1. a|", to: "1. a\n2. " },
             { tag: "ends a list", t: "- a\n- |", to: "- a", split: 3 },
+            { tag: "or parts it", t: "- a\n- |\n- b", to: "- a- b", split: 3 },
+            { tag: "at its beginning", t: "- |\n- b", to: "- b", split: 0 },
         ]
     }
     function test_enter(d) { var c = at(d.t), e = Markup.enter(c.t, c.i); compare(did(c.t, e), d.to); compare(e.split, d.split) }

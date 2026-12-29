@@ -819,6 +819,7 @@ FocusScope {
             apply(e)
             // Nothing is left of a list that has ended: here is where to go on.
             if (e.split !== undefined && (e.removed === 0 || plainText() !== "")) view.splitBlock(object, e.split)
+            if (e.apart) { if (e.split > 0) view.openBlock(object); else view.focusBlockAt(object, 0) }
         }, true)
     }
     // The picture that is chosen, and nothing else.

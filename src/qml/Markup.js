@@ -700,7 +700,9 @@ function enter(t, p) {
     if (item && p >= m.to) {
         // On an empty item it ends the list.
         if (!deep && t.substring(m.to, lineEnd(t, p)).trim() === "") {
-            var from = Math.max(0, lineStart(t, p) - 1)
+            var from = Math.max(0, lineStart(t, p) - 1), end = lineEnd(t, p)
+            // In the midst of one it parts it, with a line between that belongs to neither.
+            if (t.substring(end).trim() !== "") return { pos: from, removed: end + 1 - from, inserted: "", caret: from, split: from, apart: true }
             return { pos: from, removed: lineEnd(t, p) - from, inserted: "", caret: from, split: from }
         }
         put = "\n" + m.indent + (/^\d/.test(m.mark) ? (parseInt(m.mark) + 1) + "." : m.mark) + " " + (m.box ? "☐ " : "")
