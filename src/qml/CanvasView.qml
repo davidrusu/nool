@@ -1277,6 +1277,7 @@ Item {
         gesture("undo", { redo: redo, canvas: true }, function(r) {
             // In place of what was said when it was done.
             var did = r && r.did, what = did && r.node ? titleNow(r.node) : ""
+            if (r && r.overruled) { notify("that has been written in, or changed, since: it stays"); return }
             notify((did ? "" : "nothing to ") + (redo ? did ? "done again" : "redo" : did ? "taken back" : "undo") + (what ? ": “" + what + "”" : ""))
             if (r && r.did) cv.pendingShow = r.node || ""
         })
