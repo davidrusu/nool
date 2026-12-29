@@ -844,9 +844,9 @@ FocusScope {
         if (!view.session.ready) return
         var some = blockEditor.activeFocus && blockEditor.selectionStart < blockEditor.selectionEnd
         var from = some ? blockEditor.selectionStart : 0, to = some ? blockEditor.selectionEnd : plainText().length
-        // One that is there and put away is what is asked for.
-        var there = some || !view.commentsShut ? null : view.plainList(view.comments).filter(function(c) {
-            return !c.resolved && c.messages.length > 0 && c.fragments.some(function(f) { return f.obj === object })
+        // One that is there and put away is what is asked for, or one that is begun.
+        var there = some ? null : view.plainList(view.comments).filter(function(c) {
+            return !c.resolved && (view.commentsShut && c.messages.length > 0 || view.unsent.indexOf(c.tag) >= 0) && c.fragments.some(function(f) { return f.obj === object })
         })[0]
         if (there) { view.replyFocusTag = there.tag; view.askComments(); return }
         view.armCommentFocus()

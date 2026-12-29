@@ -244,6 +244,7 @@ Item {
             })
         }
         function reply_comment(a) { return rec("reply_comment", a, function() { return {} }) }
+        function resolve_comment(a) { return rec("resolve_comment", a, function() { return {} }) }
         function paste_markdown(a) { return rec("paste_markdown", a, function() { return {} }) }
         function set_block_kind(a) {
             return rec("set_block_kind", a, function() { top.blocks[top.find(a.object)].kind = a.kind; top.done(a.seq, []); top.publish(); return {} })
@@ -1094,6 +1095,26 @@ Item {
             tryVerify(function() { return called("reply_comment").length === 1 })
             verify(called("reply_comment")[0].indexOf('"text":"one\\ntwo"') > 0, called("reply_comment")[0])
             compare(field.text, "")
+            backend.comments = []
+        }
+        // What was begun and not sent stays, and the button beside its block goes on with it.
+        function test_a_comment_begun_is_kept() {
+            startAt(["text"], "1", 0)
+            var v = view.item, tag = "8".padEnd(64, "0")
+            v.armCommentFocus()
+            backend.comments = [{ tag: tag, thread_obj: tag, fragments: [{ obj: top.oid("1"), start: 0, end: 4, quote: "text" }], messages: [] }]
+            tryVerify(function() { return v.newComment === tag })
+            var f = null
+            tryVerify(function() { f = findChild(win.item, "replyField"); return f && f.activeFocus })
+            typeStr("half")
+            keyClick(Qt.Key_Escape); wait(100)
+            compare(v.newComment, ""); compare(v.unsent, [tag]); compare(v.threads.length, 1)
+            compare(called("resolve_comment"), [])
+            v.leafOf(top.oid("1")).comment(); wait(100)
+            compare(called("add_comment"), [])
+            f = findChild(win.item, "replyField"); verify(f.activeFocus); compare(f.text, "half")
+            f.text = ""; keyClick(Qt.Key_Escape); settle()
+            compare(v.unsent, []); compare(called("resolve_comment").length, 1)
             backend.comments = []
         }
         // The comments are drawn out by their edge, to half of the window, and a double click puts that back.

@@ -405,6 +405,8 @@ Rectangle {
                         }
                         Keys.onReturnPressed: function(event) { commentsRail.enter(replyField, event, send) }
                         Keys.onEnterPressed: function(event) { commentsRail.enter(replyField, event, send) }
+                        readonly property bool wanted: view.replyFocusTag === commentCard.thread.tag
+                        onWantedChanged: if (wanted && !activeFocus) Qt.callLater(function() { if (replyField.wanted) replyField.forceActiveFocus() })
                         // Back to the text it is about.
                         Keys.onEscapePressed: {
                             var f = commentCard.thread.fragments[0]

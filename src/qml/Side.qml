@@ -558,9 +558,14 @@ Rectangle {
         var f = root.Window.activeFocusItem
         if (f && f.objectName === "replyField") return
         replyFocusTag = ""
-        // Nothing was said after all.
-        if (newComment !== "" && !(root.maps.replyDrafts[newComment] || "").trim()
-                && plainList(comments).some(function(c) { return c.tag === newComment && c.messages.length === 0 })) hub.resolveComment(newComment)
+        var begun = newComment !== "" && unsent.indexOf(newComment) < 0 ? unsent.concat([newComment]) : unsent
+        unsent = begun.filter(function(tag) {
+            if (!plainList(comments).some(function(c) { return c.tag === tag && !c.resolved && c.messages.length === 0 })) return false
+            if ((root.maps.replyDrafts[tag] || "").trim()) return true
+            // Nothing was said after all.
+            hub.resolveComment(tag)
+            return false
+        })
         newComment = ""
     }
     function claimsNewComment(thread) {
@@ -805,9 +810,10 @@ Rectangle {
     property string threadLit: ""  // the one that is pointed at
     property bool showResolved: false
     property string newComment: ""
+    property var unsent: []        // those begun here and not said yet
     readonly property int resolvedCount: plainList(comments).filter(function(c) { return c.resolved }).length
     readonly property var threads: plainList(comments).filter(function(c) {
-        return c.resolved ? showResolved || stayed[c.tag] : c.messages.length > 0 || c.tag === newComment
+        return c.resolved ? showResolved || stayed[c.tag] : c.messages.length > 0 || c.tag === newComment || unsent.indexOf(c.tag) >= 0
     })
     readonly property var threadTags: { var on = {}; threads.forEach(function(c) { if (!c.resolved) on[c.tag] = true }); return on }
     // The one with this tag, beside the page; "" for none. Not at once, where the page makes room for
@@ -1974,7 +1980,7 @@ Rectangle {
         Qt.callLater(takeKeys)
         if (entering) Qt.callLater(enterPage)
         entering = false
-        stayed = ({}); showResolved = commentsWait = false; newComment = ""
+        stayed = ({}); showResolved = commentsWait = false; newComment = ""; unsent = []
         // A caret in the page before would pass to a block of this one as its own goes.
         if (caretBlock()) leaveWriting()
         // Another page starts at its top, not where the last one was read to.
