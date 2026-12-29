@@ -26,7 +26,7 @@ Panel {
     onSubjectChanged: if (opened) read()
 
     function ask() {
-        note.text = ""
+        note.text = ready && ready.note || ""
         changes = []
         commits = []
         open()
@@ -106,7 +106,7 @@ Panel {
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: rp.ready ? rp.by(rp.ready) + (rp.ready.note ? " — " + rp.ready.note : "")
-                                     + "\nAs the document was then: anything typed since is not in it."
+                                     + "\nas the document was then: anything typed since is not in it."
                         : rp.committed ? "last: " + rp.by(rp.committed) + (rp.committed.note ? " — " + rp.committed.note : "")
                         : "everyone sees this draft. a commit is the version readers are shown."
                 }
@@ -237,7 +237,7 @@ Panel {
                         MouseArea {
                             id: pastArea
                             anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: { rp.hub.showVersion(past.modelData.version); rp.close() }
+                            onClicked: { rp.view.shownCommit = past.modelData; rp.hub.showVersion(past.modelData.version); rp.close() }
                         }
                     }
                 }

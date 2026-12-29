@@ -261,7 +261,7 @@ FocusScope {
         var t = plainText()
         if (typeset && !view.pageReadOnly && /^```[^`]*$/.test(t)) edit({ pos: t.length, removed: 0, inserted: /\n$/.test(t) ? "```" : "\n```" })
     }
-    onWrittenChanged: if (!written && isSource) { fence(); showResult(); leaving = view.pressing; if (!leaving) opened = false; Qt.callLater(view.typst.leave) } else leaving = false
+    onWrittenChanged: if (!written && isSource) { closedOn = "\n"; fence(); showResult(); leaving = view.pressing; if (!leaving) opened = false; Qt.callLater(view.typst.leave) } else leaving = false
     // Left by the mouse: what is pressed stays under it until that is done, a double click too.
     property bool leaving: false
     Timer { interval: 400; running: leafRoot.leaving && !view.pressing; onTriggered: { leafRoot.leaving = false; leafRoot.opened = false } }
@@ -271,14 +271,14 @@ FocusScope {
     readonly property bool choosing: view.slashMenu.visible && view.slashMenu.target === leafRoot
     Timer {
         interval: view.typst.patience / 2
-        running: leafRoot.inPlace && leafRoot.written && blockEditor.activeFocus && !leafRoot.shows && !leafRoot.choosing
+        running: leafRoot.inPlace && leafRoot.written && blockEditor.activeFocus && !leafRoot.shows && !leafRoot.choosing && leafRoot.closedOn !== leafRoot.textNow
         onTriggered: leafRoot.open()
     }
     // What is wrong shows in the source, once it is not just half typed.
     Timer {
         id: wrongFor
         interval: view.typst.patience
-        running: leafRoot.inPlace && leafRoot.written && !leafRoot.choosing && !!leafRoot.made && leafRoot.made.old && leafRoot.made.mistakes.length > 0
+        running: leafRoot.inPlace && leafRoot.written && !leafRoot.choosing && !!leafRoot.made && leafRoot.made.old && leafRoot.made.mistakes.length > 0 && leafRoot.closedOn !== leafRoot.textNow
         onTriggered: leafRoot.open()
     }
     function open(from, to) {
@@ -297,15 +297,24 @@ FocusScope {
         if (chosenCode || chosenPicture) open(blockEditor.selectionStart, blockEditor.selectionEnd)
         else open()
     }
+    property string closedOn: "\n"  // the text its source was closed on: it does not open again by itself
     function shut() {
         opened = false
+        closedOn = textNow
         // There is nothing to stay on.
         if (!shows) { if (!view.focusNeighbor(object, 1, 0) && !view.focusNeighbor(object, -1, -1)) view.leaveWriting() }
-        else blockEditor.cursorPosition = typstFace.settle(blockEditor.cursorPosition, 1)
+        else {
+            // Out of a formula it was closed in, too: what comes next is not part of it.
+            var p = blockEditor.cursorPosition, f = Markup.formulaAt(plainText(), p, p)
+            blockEditor.cursorPosition = f ? f.to : typstFace.settle(p, 1)
+        }
     }
     readonly property bool onButtons: sideButtons.hovered
     // Its first line on a Typst page, and where something 20 px high is beside it.
-    readonly property var lineOnPage: typstFace.visible && typstFace.lines[0] || null
+    readonly property var lineOnPage: {
+        var line = typstFace.visible && typstFace.lines[0], thing = typstFace.visible && typstFace.things[0]
+        return line || (thing ? { y: thing.y, h: Math.min(thing.h, 40) } : null)
+    }
     readonly property real byLine: !lineOnPage ? 0 : lineOnPage.y < 12 ? lineOnPage.y + (lineOnPage.h - 20) / 2 : 0
     Connections {
         target: leafRoot.written ? leafRoot.Window.window : null
@@ -313,6 +322,7 @@ FocusScope {
     }
     // A document of Typst is written on the page it makes (Face.qml, Markup.js). Its source shows
     // for what has nothing on the page, or when asked for: `opened`, until something else is written.
+    readonly property bool busy: typing.running
     readonly property bool typeset: isSource && view.typst.document && !view.typst.code
     property bool opened: false
     property int sign: -1         // where a "#" was just written that opened it
@@ -341,7 +351,12 @@ FocusScope {
     onMadeChanged: showResult()
     onFaceChanged: showResult()
     onFaceOnlyChanged: showResult()
-    onTextNowChanged: if (written) typing.restart()
+    onTextNowChanged: if (written) { typing.restart(); wroteAt = Date.now() }
+    property double wroteAt: 0
+    // What it comes to opens over the source: the line that is written on stays in sight.
+    readonly property real above: paired ? typstFace.height : 0
+    onAboveChanged: if (blockEditor.activeFocus && Date.now() - wroteAt < 5000) Qt.callLater(stayInSight)
+    function stayInSight() { if (blockEditor.activeFocus) view.revealCaret(ground) }
     Timer {
         id: typing
         interval: view.typst.patience * (leafRoot.faceOnly ? 0.5 : 0.8)
@@ -529,6 +544,9 @@ FocusScope {
     }
     function offer() { blockEditor.updateSlash() }
     function moveTo(p) {
+        // A formula on its own line begins after its space.
+        var t = faceOnly && !marking ? plainText() : "", f = t[p - 1] === "$" && t[p] === " " ? Markup.formulaAt(t, p, p) : null
+        if (f && f.from === p - 1) p = blockEditor.cursorPosition === p + 1 ? p - 1 : p + 1
         stepping = true
         if (marking && mark >= 0) blockEditor.select(Math.min(mark, blockEditor.length), p)
         else blockEditor.cursorPosition = p
@@ -636,7 +654,7 @@ FocusScope {
     // `own`: it was copied from a page, and is Typst.
     function paste(t, own) {
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, c = Markup.cellAt(plainText(), a, b)
-        var e = !own && c && !c.code && t.indexOf("\t") >= 0 ? Markup.pour(plainText(), a, t) : null
+        var e = !own && c && !c.code && /[\t\n]/.test(t.trim()) ? Markup.pour(plainText(), a, t) : null
         if (e) { apply(e); return }
         if (own || c && c.code || !Markup.foreign(t) || !view.mayEdit()) { pasteText(t); return }
         view.hub.call("as_typst", { text: t, formula: false }, function(r) {
@@ -1024,6 +1042,11 @@ FocusScope {
         var ed = blockEditor, bare = (event.modifiers & ~Qt.KeypadModifier) === 0
         // It came with the name that was offered.
         if (isSource && bare && event.text === "(" && view.hints.opened === object + ":" + ed.selectionStart + ":" + ed.selectionEnd) { view.hints.opened = ""; return true }
+        // One there is already, and no more to be closed.
+        if (isSource && bare && event.text === ")" && ed.selectionStart === ed.selectionEnd && plainText()[ed.cursorPosition] === ")"
+                && plainText().split("(").length <= plainText().split(")").length) { ed.cursorPosition++; return true }
+        // Code has its "#" already.
+        if (typeset && bare && event.text === "#" && ed.cursorPosition === 1 && plainText().trim() === "#") return true
         // The fence that ends lines of code is there already: to write it is to be done with them.
         if (isSource && bare && event.text === "`" && ed.selectionStart === ed.selectionEnd) {
             var s = plainText(), c = ed.cursorPosition
@@ -1534,7 +1557,9 @@ FocusScope {
     }
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "bottom"
-        anchors.bottom: parent.bottom; anchors.bottomMargin: -5; width: parent.width; height: 2; color: view.th.green
+        // In the gap below it, which on a page of Typst is its own.
+        anchors.bottom: parent.bottom; anchors.bottomMargin: leafRoot.typeset && leafRoot.shows && view.leafIndex(leafRoot.object) < view.flatLeaves.length - 1 ? 5 : -5
+        width: parent.width; height: 2; color: view.th.green
     }
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "left"
@@ -2234,7 +2259,7 @@ FocusScope {
                     height: leafRoot.result.picture ? (picture ? tall : leafRoot.result.height) : leafRoot.awaited ? awaitedText.height : leafRoot.faceOnly && !leafRoot.hidden ? lineHeight : 0
                     coming: leafRoot.result.picture
                     comingHeight: leafRoot.result.height
-                    old: !!leafRoot.made && leafRoot.made.old && !leafRoot.written
+                    old: !!leafRoot.made && leafRoot.made.old && (!leafRoot.written || leafRoot.made.mistakes.length > 0 && !leafRoot.busy)
                     text: leafRoot.textNow
                     noted: leafRoot.noted
                     found: leafRoot.matchRects
@@ -2529,7 +2554,7 @@ FocusScope {
                     objectName: "selBar"
                     readonly property bool chosen: blockEditor.selectionStart !== blockEditor.selectionEnd
                     // Not over code: that has no looks.
-                    readonly property bool words: chosen && (!leafRoot.typeset || !leafRoot.opened || Markup.said(leafRoot.textNow).at.some(function(p) { return p >= blockEditor.selectionStart && p < blockEditor.selectionEnd }))
+                    readonly property bool words: chosen && (!leafRoot.typeset || leafRoot.faceOnly || Markup.said(leafRoot.textNow).at.some(function(p) { return p >= blockEditor.selectionStart && p < blockEditor.selectionEnd }))
                     visible: blockEditor.activeFocus && words && !leafRoot.chosenCode && view.hints.stops.length === 0
                              && (!!leafRoot.chosenPicture || leafRoot.given !== blockEditor.selectionStart + ":" + blockEditor.selectionEnd)
                     readonly property var anchorRect:

@@ -206,6 +206,9 @@ Item {
             var l = all[i]
             if (x >= l.x && x <= l.x + l.w && y >= l.y - 2 && y <= l.y + l.h + 2) return l.to
         }
+        // In a list of contents beside the words is as good.
+        var row = all.filter(function(l) { return l.to.indexOf("y:") === 0 && y >= l.y - 2 && y <= l.y + l.h + 2 })
+        if (row.length > 0 && all.length > 1 && lines.every(function(l) { return y < l.y - 2 || y > l.y + l.h + 2 })) return row[row.length - 1].to
         return ""
     }
     // Every place there is for the caret, in the order of the text.

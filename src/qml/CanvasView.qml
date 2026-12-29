@@ -794,7 +794,6 @@ Item {
         if (pendingName !== "" && boards[pendingName]) {
             var b = pendingName
             pendingName = ""
-            goTo({ k: "board", id: b })
             renamer.ask(b, "", true)
         }
         if (arrivePage !== "") {
@@ -1170,6 +1169,7 @@ Item {
     // Back from the editor: land on the page's card close up, the lens shrinking onto it.
     // `from`: the frame the page had drawn in to by then (LeaveFrame), where the lens starts.
     function arrive(page, from) {
+        typedAt = Date.now()
         forceActiveFocus()
         // A board opened as a page (its notes): land on the board itself.
         if (boards[page] && boards[page].ws !== undefined && page !== rootId) {
@@ -1280,6 +1280,15 @@ Item {
         var b = boards[bid]
         return { x: Math.round((w.x - b.ox) / b.ws), y: Math.round((w.y - b.oy) / b.ws) }
     }
+    // A page at (x, y) of the window, for files that were dropped there; `done` with it once it is made.
+    function newFor(x, y, title, done) {
+        var w = toWorld(x, y)
+        madeAt = 0
+        newOn("typst", boardAt(w), w, function(obj) {
+            gesture("canvas_rename", { node: obj, title: title })
+            done(obj)
+        })
+    }
     // At the pointer (B, N), or from the toolbar on the board in view, at its centre.
     function newAt(kind, inView) {
         if (!boards[rootId]) return
@@ -1289,7 +1298,7 @@ Item {
     // On board `b`: centred on the world point `w`, or without it on the first free corner.
     // `kind`: board, typst, or doc (a plain page). Again at once is a double click, not two.
     property double madeAt: 0
-    function newOn(kind, b, w) {
+    function newOn(kind, b, w, done) {
         if (!b || Date.now() - madeAt < 1000) return
         madeAt = Date.now()
         if (!live) {
@@ -1308,7 +1317,11 @@ Item {
         if (at) { args.x = Math.round(at.x); args.y = Math.round(at.y) }
         if (kind === "typst") args.typst = true
         gesture(board ? "canvas_create_board" : "canvas_create_doc", args, function(r) {
-            if (r && r.node) cv[board ? "pendingName" : "pendingOpen"] = r.node
+            if (!r || !r.node) return
+            // One stays where one is: the next may be to stand beside it.
+            if (board) cv.pendingShow = r.node
+            cv[board ? "pendingName" : "pendingOpen"] = r.node
+            if (done) done(r.node)
         })
     }
     // Not out of reach of what is on board `b`: the view that fits it all would be ever wider.
@@ -1326,10 +1339,12 @@ Item {
     // A page like `p`, beside it. The hub makes it, with all that is in it.
     function duplicate(p) {
         if (!p || p.notes) return
-        var at = freeSpot(p.board, "", { x: Math.round(p.lx + cardW + gap), y: Math.round(p.ly) }, cardW, cardH)
+        // Beside it if there is room, else where the next new page would go.
+        var by = { x: Math.round(p.lx + cardW + gap), y: Math.round(p.ly) }, at = freeSpot(p.board, "", by, cardW, cardH), b = boards[p.board]
+        if (at !== by) at = freeCorner(false, b.kids, aspectOf(b.obj)) || at
         gesture("canvas_create_doc", { parent: p.board === rootId ? "" : p.board, like: p.obj, x: at.x, y: at.y }, function(r) {
             if (r && r.node) cv.pendingShow = r.node
-            cv.notify("“" + p.title + "” is copied")
+            cv.notify("a second “" + p.title + "” is beside it")
         })
     }
     // Page-list mode: new_page opened the page already.
@@ -1379,6 +1394,8 @@ Item {
             far.cv.guest = false
             cancelled = true
         }
+        // Let go over what is no canvas, it goes back.
+        else if (sx < 0 || sy < 0 || sx > width || sy > height) cancelled = true
         settling = true
         settleTimer.restart()
         dragKey = ""
@@ -1854,6 +1871,7 @@ Item {
         z: 1000
         PointHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton; onActiveChanged: if (active) cv.pick = "" }
     }
+    property double typedAt: 0
     onEditorReached: opening = false
     Keys.onPressed: function(event) {
         if (opening && event.key !== Qt.Key_Escape) { cv.typedAhead(event); event.accepted = true; return }
@@ -1861,6 +1879,9 @@ Item {
         if ((event.modifiers & ~Qt.KeypadModifier) === Qt.AltModifier && nudge(event.key)) { event.accepted = true; return }
         if (pickKey(event)) { event.accepted = true; return }
         if (event.modifiers & Qt.AltModifier) return
+        // Somebody who writes on, not seeing that Escape left the page, asks for nothing.
+        var amid = Date.now() - typedAt < 1000
+        if (event.text > " " && event.text !== "\u007f") typedAt = Date.now()
         var cmd = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
         if (event.key === Qt.Key_Escape) {
             if (historyOpen) historyOpen = false
@@ -1877,10 +1898,8 @@ Item {
             var it = level === 2 ? byKey[closeKey] : pick === "" ? null : pick.indexOf("card:") === 0 ? byKey[pick.slice(5)] : boards[pick.slice(6)]
             if (!it) return
             askDelete(aboutOf(it))
-        } else if (!cmd && event.key === Qt.Key_N) {
-            newAt("typst")
-        } else if (!cmd && event.key === Qt.Key_B) {
-            newAt("board")
+        } else if (!cmd && (event.key === Qt.Key_N || event.key === Qt.Key_B)) {
+            if (!amid) newAt(event.key === Qt.Key_N ? "typst" : "board")
         } else {
             return
         }
@@ -3076,7 +3095,7 @@ Item {
             onTriggered: cv.duplicate(cv.byKey[cv.homeKeys[cardMenu.target.obj]])
         }
         Choice {
-            text: "copy as Typst"
+            text: "a Typst copy"
             visible: !cardMenu.target.board && cardMenu.may
             onTriggered: cv.gesture("canvas_create_doc", { parent: cardMenu.target.boardObj || "", typst: true, like: cardMenu.target.obj },
                                     function(r) { if (r && r.node) cv.pendingOpen = r.node })

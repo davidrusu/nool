@@ -346,8 +346,19 @@ function reshape(t, p, what, out) {
     var last = g.cells[g.cells.length - 1].to + 1, s = t.substring(g.columns.from, last), at = function(q) { return q - g.columns.from }
     function whole(i) { return { from: i === 0 ? g.cells[i].from - 1 : g.cells[i - 1].to + 1, to: g.cells[i].to + 1 } }
     var caret = g.cells[n].from
+    // Above or before is after the one before it, but for the first.
+    if (what === "above" && row > 0) return reshape(t, g.cells[n - g.wide].from, "row")
+    if (what === "before" && col > 0) return reshape(t, g.cells[n - 1].from, "column")
+    if (what === "above") {
+        var top = g.cells[0].from - 1, heads = /table\.header\(\s*$/.exec(t.substring(g.columns.to, top))
+        if (heads) return null  // nothing is over the heading
+        var line = new Array(g.wide + 1).join("[], ").slice(0, -1) + "\n  "
+        return { pos: top, removed: 0, inserted: line, caret: top + 1 }
+    }
     if (what === "row" && !out) {
-        var q = g.cells[row * g.wide + g.wide - 1].to + 1, put = ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2)
+        var q = g.cells[row * g.wide + g.wide - 1].to + 1, closed = row === 0 && /table\.header\([^)]*$/.test(t.substring(g.columns.to, g.cells[0].from)) && /^\s*,?\s*\)/.exec(t.substring(q)), put = ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2)
+        // Under a heading, and not in it.
+        if (closed) return { pos: q + closed[0].length, removed: 0, inserted: put, caret: q + closed[0].length + 5 }
         s = s.substring(0, at(q)) + put + s.substring(at(q))
         caret = q + 5
     } else if (what === "row") {
@@ -361,18 +372,19 @@ function reshape(t, p, what, out) {
         if (out && g.wide < 2) return null
         for (var r = high - 1; r >= 0; r--) {
             var i = r * g.wide + col, c = whole(i)
-            if (!out) s = s.substring(0, at(c.to)) + ", []" + s.substring(at(c.to))
+            if (what === "before") s = s.substring(0, at(g.cells[i].from) - 1) + "[], " + s.substring(at(g.cells[i].from) - 1)
+            else if (!out) s = s.substring(0, at(c.to)) + ", []" + s.substring(at(c.to))
             else if (i === 0) s = s.substring(0, at(c.from)) + s.substring(at(g.cells[1].from - 1))
             else s = s.substring(0, at(c.from)) + (col === 0 ? t.substring(c.from, g.cells[i].from - 1) + s.substring(at(g.cells[i + 1].from - 1)) : s.substring(at(c.to)))
         }
         var wide = g.wide + (out ? -1 : 1), each = g.each && g.each.slice()
-        if (each) each.splice(out ? col : col + 1, out ? 1 : 0, "auto")
+        if (each) each.splice(out || what === "before" ? col : col + 1, out ? 1 : 0, "auto")
         if (each && out) each = g.each.filter(function(_, i) { return i !== col })
         var says = each ? "(" + each.join(", ") + (each.length === 1 ? ",)" : ")") : String(wide)
         s = says + s.substring(end - g.columns.from)
         // Where that is after all this: the same row, beside it.
         var now = t.substring(0, g.columns.from) + s + t.substring(last), then = tableAt(now, g.from + 1)
-        var to_ = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : col + 1)]
+        var to_ = then && then.cells[row * wide + (out ? Math.min(col, wide - 1) : what === "before" ? col : col + 1)]
         caret = to_ ? to_.from : g.from
     }
     return { pos: g.columns.from, removed: last - g.columns.from, inserted: s, caret: caret }
@@ -766,6 +778,10 @@ function habit(t, p, c) {
 function typed(t, p, c) {
     var into = cellAt(t, p, p), by = into ? into.code ? money(t, p, c) : null : habit(t, p, c)
     if (by) return by
+    // An empty cell in a head of bold ones.
+    var g = into && !into.code && into.from === into.to && isWord(c) ? tableAt(t, p) : null, n = g ? g.cells.findIndex(function(k) { return k.from === into.from }) : -1
+    if (n >= 0 && n < g.wide && g.cells.slice(0, g.wide).some(function(k) { return /^\*[^*]+\*$/.test(t.substring(k.from, k.to)) }))
+        return { pos: p, removed: 0, inserted: "*" + c + "*", caret: p + 1 + c.length }
     if (into) return into.code ? null : inCell(t, into, function(s) { return typed(s, p - into.from, c) })
     // Nothing starts with a space: 5 * 3.
     if (c === " " && (t[p] === "*" || t[p] === "_") && t[p - 1] === t[p] && t[p - 2] !== "\\")

@@ -23,7 +23,9 @@ Parts.NoolMenu {
             if (e) menu.view.focusBlockAt(menu.leaf.object, e.caret)
         }
     }
+    Does { text: "add a row above"; what: "above" }
     Does { text: "add a row below"; what: "row" }
+    Does { text: "add a column before"; what: "before" }
     Does { text: "add a column after"; what: "column" }
     Does { text: "remove this row"; what: "row"; out: true }
     Does { text: "remove this column"; what: "column"; out: true }

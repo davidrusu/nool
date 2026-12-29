@@ -63,7 +63,8 @@ Item {
             menu.active = 0
             menu.parent = g
             menu.x = at.x - 14
-            menu.y = g.mapToItem(view, 0, at.y + at.height).y + menu.implicitHeight + 13 > view.height ? at.y - menu.implicitHeight - 4 : at.y + at.height + 5
+            // Its height comes with what is in it.
+            menu.y = Qt.binding(function() { return g.mapToItem(view, 0, at.y + at.height).y + menu.height + 13 > view.height ? at.y - menu.height - 4 : at.y + at.height + 5 })
             menu.open()
         })
     }

@@ -17,8 +17,10 @@ QtObject {
     // The block to go to, wherever it is as the page grows.
     property string block: ""
     property bool going: false
+    // How far down each page was read when it was left.
+    property var downs: ({})
 
-    function forget() { past = []; ahead = []; heading = ""; down = -1; block = "" }
+    function forget() { past = []; ahead = []; heading = ""; down = -1; block = ""; downs = ({}) }
     function here() {
         if (view.canvasOpen) return { look: view.canvasView.looking() }
         var page = heading || view.currentPage
@@ -35,6 +37,7 @@ QtObject {
     function leave() {
         block = ""
         var now = here()
+        if (now && now.page) downs[now.page] = now.down
         if (going || !now) return
         ahead = []
         if (!same(now, past[past.length - 1])) past = past.concat([now]).slice(-100)
@@ -64,8 +67,17 @@ QtObject {
         reach()
         if (to.block) seek(to.block)
     }
+    // To a page by its name: where it was read last.
+    function resume(page) {
+        if (going || !downs[page] || page === view.currentPage) return
+        heading = returning = page
+        down = downs[page]
+        giveUp.restart()
+    }
     function seek(obj) {
         block = obj
+        down = -1
+        if (returning) returning = ""
         giveUp.restart()
         reach()
     }

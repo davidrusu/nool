@@ -69,15 +69,19 @@ Rectangle {
             for (var k = low.indexOf(q); k >= 0; k = low.indexOf(q, k + q.length))
                 out.push({ i: i, pos: s.at ? s.at[k] : k, end: s.at ? s.at[k + q.length - 1] + 1 : k + q.length })
         })
-        return out
+        return inSource ? out.filter(function(m) { return !saying[m.i + ":" + m.pos] }) : out
     }
+    property var saying: ({})    // what was found on the page, by block and place
     // The first match from `begin` on, or back.
     function look(begin, dir) {
         inSource = false
         all = find()
+        saying = {}
+        all.forEach(function(m) { seeker.saying[m.i + ":" + m.pos] = true })
         inSource = true
+        // (What the page says is in the source as well, and was found there.)
         var source = find()
-        inCode = source.length - all.length
+        inCode = source.length
         if (all.length === 0) all = source; else inSource = false
         var n = -1
         function past(m) { return m.i !== begin.i ? m.i > begin.i : m.pos >= begin.pos }

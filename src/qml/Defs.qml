@@ -17,7 +17,7 @@ Column {
     readonly property int usual: 3
     readonly property bool hidden: leaf.hidden
     readonly property string mistake: {
-        if (!made || leaf.written || view.typst.code || !(hidden || leaf.faceOnly)) return ""
+        if (!made || leaf.written && leaf.busy || view.typst.code || !(hidden || leaf.faceOnly)) return ""
         var m = view.typst.tells(leaf)
         return m ? leaf.placeOf(m) + m.what : ""
     }
@@ -335,7 +335,7 @@ Column {
         // By a key: back to the block, or to the page.
         function leave() {
             if (defs.aside) defs.writer.forceActiveFocus()
-            else defs.view.leaveWriting()
+            else defs.view.focusBlockAt(defs.leaf.object, defs.leaf.caretPos())
         }
         Row {
             id: said
@@ -356,7 +356,7 @@ Column {
                 font.family: "Menlo"; font.pixelSize: 11
                 onAccepted: time.leave()
                 onTextEdited: if (Number(text) > 60) text = "60"
-                onActiveFocusChanged: if (!activeFocus) { time.set(Number(text)); defs.aside = false; defs.leaf.settle() }
+                onActiveFocusChanged: if (!activeFocus) { time.set(Number(text)); text = Qt.binding(function() { return defs.made ? defs.made.limit : "" }); defs.aside = false; defs.leaf.settle() }
                 Keys.onEscapePressed: { text = defs.made.limit; time.leave() }
                 Keys.onPressed: function(event) { event.accepted = defs.view.fields.press(seconds, event) }
                 Rectangle { visible: time.writing; width: parent.width; height: 1; y: parent.height; color: defs.view.th.dimmer }

@@ -597,17 +597,27 @@ Rectangle {
             // Seen from its top, however tall it is.
             root.moved = { obj: "", at: 0 }
             root.stands = { obj: object, at: Date.now() }
-            root.filling = into && /\.(md|markdown)$/i.test(String(urls[0])) ? object : ""
+            root.filling = into && /\.(md|markdown|csv|tsv|json|ya?ml|toml|txt)$/i.test(String(urls[0])) ? object : ""
             root.insertFiles(object, urls.slice(0, into).concat(urls.slice(into).reverse()))
         }
         // Below all there is, once the empty block for them is there.
         property var due: []
+        property string into: ""   // the page they are for, if it is still to come
+        // On the canvas they make a page, called as the first of them is.
+        function onCanvas(x, y, urls) {
+            var name = decodeURIComponent(String(urls[0]).split("/").pop()).replace(/\.[^.]*$/, ""), at = canvasView.mapFromItem(root, x, y)
+            due = urls
+            canvasView.newFor(at.x, at.y, name, function(obj) { dropped.into = obj; dropped.atEnd() })
+        }
         readonly property string end: root.flatLeaves.length > 0 ? root.flatLeaves[root.flatLeaves.length - 1].obj : ""
         onEndChanged: atEnd()
+        Connections { target: root; function onCurrentPageChanged() { Qt.callLater(dropped.atEnd) } }
         function atEnd() {
+            if (into !== "" && into !== root.currentPage) return
             var l = due.length > 0 ? root.leafAt(end) : null, urls = due
             if (!l || l.plainText() !== "") return
             due = []
+            into = ""
             put(end, urls)
         }
         function take(x, y, urls) {
@@ -618,13 +628,14 @@ Rectangle {
             }
             put(to.object, urls)
         }
-        onEntered: function(drag) { drag.accepted = d.ready && d.bc04 && !canvasOpen && currentPage !== "" && files(drag).length > 0 }
-        onPositionChanged: function(drag) { over(drag.x, drag.y) }
+        onEntered: function(drag) { drag.accepted = d.ready && d.bc04 && (canvasOpen || currentPage !== "") && files(drag).length > 0 }
+        onPositionChanged: function(drag) { if (!canvasOpen) over(drag.x, drag.y) }
         onExited: root.hoverDrop = null
         onDropped: function(drop) {
             root.hoverDrop = null
-            if (root.pageReadOnly) { root.sayReadOnly(); return }
-            take(drop.x, drop.y, files(drop))
+            if (canvasOpen ? root.readOnly : root.pageReadOnly) { root.sayReadOnly(); return }
+            if (canvasOpen) onCanvas(drop.x, drop.y, files(drop))
+            else take(drop.x, drop.y, files(drop))
             drop.accept(Qt.CopyAction)
         }
     }
@@ -735,6 +746,7 @@ Rectangle {
     readonly property string pageName: (d.backend && d.backend.pageTitle) || ""
     readonly property int asking: d.ready && d.backend ? Number(d.backend.asking || 0) : 0
     // The version of the open document that is shown; "" is the draft, the one that is written in.
+    property var shownCommit: null
     readonly property string shownVersion: (d.ready && d.backend && d.backend.shownVersion) || ""
     readonly property var review: (d.ready && d.backend && d.backend.review) || ({ draft: true, commits: 0 })
     // The open page is in the trash: who put it there, and when.
@@ -1989,7 +2001,7 @@ Rectangle {
         return rows
     }
     function visit(obj) {
-        if (obj !== (trail.heading || currentPage)) hub.openPage(obj)
+        if (obj !== (trail.heading || currentPage)) { hub.openPage(obj); trail.resume(obj) }
         else trail.leave()
     }
     // Where a link leads: a page, or `<page>/<block>`.
@@ -2136,7 +2148,9 @@ Rectangle {
         awaited = null
         awaitedTimeout.stop()
         keepScroll = to.obj === droppedObj
-        focusBlockAt(to.obj, to.caret)
+        // Undoing a number that was set in the margin opens no code: the margin shows it.
+        var l = root.maps.leafRegistry[to.obj]
+        if (!(l.passed && undoneAt === editSeq)) focusBlockAt(to.obj, to.caret)
         keepScroll = false
         droppedObj = ""
     }
@@ -2280,7 +2294,8 @@ Rectangle {
                         || (cmd && (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore))) {
                     event.accepted = true
                     // From an earlier commit back to what one came from.
-                    if (event.key === Qt.Key_Escape && root.shownVersion !== "") hub.showVersion("")
+                    if (event.key === Qt.Key_Escape && root.dagOpen) dagView.back()
+                    else if (event.key === Qt.Key_Escape && root.shownVersion !== "") hub.showVersion("")
                     else root.zoomOutToCanvas()
                 }
                 else if (root.currentPage === "" && !root.dagOpen && !root.readOnly && !event.modifiers
@@ -2303,7 +2318,7 @@ Rectangle {
             // ── document: title + recursive layout tree ──────────────────
             DagView {
                 id: dagView
-                onCloseRequested: root.dagOpen = false
+                onCloseRequested: { root.dagOpen = false; root.goOn() }
                 objectName: "dagView"
                 visible: root.dagOpen
                 Layout.fillWidth: true
@@ -2404,7 +2419,8 @@ Rectangle {
                             visible: root.joinedSpace !== "" && !root.trashed.on
                             leftPadding: root.whole.two ? 0 : 14
                             textFormat: Text.PlainText
-                            text: root.shownVersion !== "" && last && last.version !== root.shownVersion ? "an earlier commit"
+                            text: root.shownVersion !== "" && last && last.version !== root.shownVersion
+                                  ? root.shownCommit && root.shownCommit.version === root.shownVersion ? "commit of " + reviewPanel.when(root.shownCommit.at_ms) + (root.shownCommit.note ? ": " + (root.shownCommit.note.length > 40 ? root.shownCommit.note.slice(0, 39) + "…" : root.shownCommit.note) : "") : "an earlier commit"
                                 : root.shownVersion !== "" ? "committed " + reviewPanel.when(last ? last.at_ms : 0)
                                 : root.review.ready ? "ready to commit"
                                 : !last ? "draft"
@@ -2791,7 +2807,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 id: ghostLabel
                 anchors.centerIn: parent
-                text: root.pageDragObj !== "" ? "moving page" : "moving block"
+                text: root.pageDragObj !== "" ? root.titleOf(root.pageDragObj) : "moving block"
                 color: root.th.onAccent; font.family: root.proseFont; font.pixelSize: 12
                 font.weight: Font.Medium
             }

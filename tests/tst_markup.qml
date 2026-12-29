@@ -154,6 +154,12 @@ TestCase {
         compare(does(at("d]"), "row", true), "a\n#table(\n  columns: 2,\n  [A], [|B],\n)")
         compare(does(at("A"), "column", false), "a\n#table(\n  columns: 3,\n  [A], [|], [B],\n  [c], [], [d],\n)")
         compare(does(at("d]"), "column", true), "a\n#table(\n  columns: 1,\n  [A],\n  [|c],\n)")
+        compare(does(at("d]"), "above", false), "a\n#table(\n  columns: 2,\n  [A], [B],\n  [|], [],\n  [c], [d],\n)")
+        compare(does(at("B"), "above", false), "a\n#table(\n  columns: 2,\n  [|], [],\n  [A], [B],\n  [c], [d],\n)")
+        compare(does(at("d]"), "before", false), "a\n#table(\n  columns: 3,\n  [A], [], [B],\n  [c], [|], [d],\n)")
+        compare(does(at("c]"), "before", false), "a\n#table(\n  columns: 3,\n  [], [A], [B],\n  [|], [c], [d],\n)")
+        t = "#table(\n  columns: 2,\n  table.header([A], [B]),\n  [c], [d],\n)"
+        compare(does(at("A"), "row", false), "#table(\n  columns: 2,\n  table.header([A], [B]),\n  [|], [],\n  [c], [d],\n)")
         t = "#table(columns: (1fr, auto), [A], [B])"
         compare(does(at("B"), "column", true), "#table(columns: (1fr,), [|A])")
         compare(Markup.reshape(t, at("B"), "row", true), null)

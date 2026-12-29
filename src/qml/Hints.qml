@@ -62,7 +62,10 @@ Item {
             hints.call = r.call || null
             hints.active = -1
             hints.offers = all
-            if (all.length > 0 && (wanted || word !== "" && all[0].label.replace(/^"/, "").toLowerCase().indexOf(word.replace(/^"/, "").toLowerCase()) === 0)) hints.active = 0
+            // What is a name as it stands is not made another: Return is a new line after it, or its brackets.
+            var whole = wanted ? -1 : all.findIndex(function(o) { return o.label === word })
+            if (whole >= 0 && word !== "") hints.active = all[whole].put === word ? -1 : whole
+            else if (all.length > 0 && (wanted || word !== "" && all[0].label.replace(/^"/, "").toLowerCase().indexOf(word.replace(/^"/, "").toLowerCase()) === 0)) hints.active = 0
             hints.place(leaf, r.from)
             rows.positionViewAtBeginning()
         })
@@ -109,6 +112,9 @@ Item {
             rest = rest.substring(m.index + m[0].length)
         }
         out += rest
+        // A text it begins is ended too.
+        var line = leaf.plainText().substring(leaf.plainText().lastIndexOf("\n", from - 1) + 1, from) + out
+        if (line.replace(/\\"/g, "").split('"').length % 2 === 0 && leaf.plainText()[p] !== '"') out += '"'
         // On lines of its own it goes as far in as the line it begins on.
         var before = leaf.plainText().substring(0, from), indent = before.substring(before.lastIndexOf("\n") + 1).match(/^\s*/)[0]
         if (indent !== "" && out.indexOf("\n") >= 0) {

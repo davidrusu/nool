@@ -436,7 +436,7 @@ Item {
             verify(top.calls.indexOf('page_changes {"to":"' + v("a") + '"}') >= 0)
             verify(!inside("readyButton").visible && inside("withdrawButton").visible)
             mouseClick(inside("commitButton"))
-            tryVerify(function() { return top.calls.indexOf('commit_page {"version":"' + v("a") + '"}') >= 0 })
+            tryVerify(function() { return top.calls.indexOf('commit_page {"version":"' + v("a") + '","note":"please"}') >= 0 })
             tryCompare(panel, "visible", false)
 
             // Committed: another version on screen takes no edits, and says how to get back.

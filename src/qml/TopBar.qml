@@ -141,7 +141,7 @@ Rectangle {
                     TapHandler { onTapped: view.followPeer(parent.modelData) }
                     ToolTip.visible: peerHover.hovered
                     ToolTip.delay: 300
-                    ToolTip.text: name
+                    ToolTip.text: name + (modelData.page === view.currentPage ? ", on this page" : view.titleOf(modelData.page) ? ", on " + view.titleOf(modelData.page) : "")
                 }
             }
         }

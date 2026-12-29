@@ -176,6 +176,10 @@ Rectangle {
             model: pageTree.rows
             clip: true
             property Item selectedRow: null
+            // The open page can be seen in it, wherever it was opened from.
+            function showOpen() { var i = pageTree.rows.findIndex(function(r) { return r.obj === view.currentPage }); if (i >= 0) positionViewAtIndex(i, ListView.Contain) }
+            Connections { target: pageTree.view; function onCurrentPageChanged() { Qt.callLater(pageList.showOpen) } }
+            onVisibleChanged: if (visible) Qt.callLater(showOpen)
             // The thread follows you: an accent pill slides to the open page.
             Rectangle {
                 id: threadPill
@@ -373,7 +377,7 @@ Rectangle {
                         wasDrag = false
                     }
                     onPositionChanged: function(mouse) {
-                        if (!pressed)
+                        if (!(mouse.buttons & Qt.LeftButton))
                             return
                         if (!wasDrag
                                 && Math.abs(mouse.x - pressPos.x)
@@ -396,7 +400,9 @@ Rectangle {
                         view.pageDragObj = ""
                         view.hoverDrop = null
                     }
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onClicked: function(mouse) {
+                        if (mouse.button === Qt.RightButton) { rowMenu.open(); return }
                         if (wasDrag || !view.session.ready) return
                         pageTree.show(pageRow.pageObj, mouse.modifiers & Qt.ShiftModifier)
                     }

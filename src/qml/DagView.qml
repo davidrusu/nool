@@ -29,6 +29,8 @@ Item {
     property string error: ""
     // Out: asks the host to (re)read the DAG.
     signal refreshRequested()
+    // What Escape does here: the help first, and then all of it.
+    function back() { if (edgePop.opened) edgePop.close(); else closeRequested() }
     signal closeRequested()
 
     readonly property var edgeKinds: [
