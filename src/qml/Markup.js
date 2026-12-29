@@ -968,7 +968,13 @@ function habit(t, p, c) {
         return { pos: p - m[0].length + m[1].length, removed: m[0].length - m[1].length, inserted: put, caret: p - m[0].length + m[1].length + put.length }
     }
     // An item has its sign already.
-    if (c === " " && /^\s*([-+]|\d+\.) +([☐☑] +)?([-+]|\d+\.)$/.test(line)) { m = /\S+$/.exec(line)[0]; return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length } }
+    if (c === " " && /^\s*([-+]|\d+\.) +([☐☑] +)?([-+]|\d+\.)$/.test(line)) {
+        m = /\S+$/.exec(line)[0]
+        // Of another kind, it is one of that.
+        var is = lineMark(t, p)
+        if ((is.mark === "-") !== (m === "-")) return { pos: is.from, removed: p - is.from, inserted: m + " " + (is.box ? is.box + " " : ""), caret: is.from + m.length + 1 + (is.box ? is.box.length + 1 : 0) }
+        return { pos: p - m.length, removed: m.length, inserted: "", caret: p - m.length }
+    }
     if (c === "@" && isWord(t[p - 1]) || c === "/" && t[p - 1] === "*" && t[p - 2] !== "\\" || (c === "/" || c === "*") && t[p - 1] === "/" && t[p - 2] !== ":" && t[p - 2] !== "\\")
         return { pos: p, removed: 0, inserted: "\\" + c, caret: p + 2 }
     return put ? { pos: p - m[0].length, removed: m[0].length, inserted: put, caret: p - m[0].length + put.length } : null
