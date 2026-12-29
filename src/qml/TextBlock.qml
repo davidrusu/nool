@@ -673,6 +673,7 @@ FocusScope {
     function take(a, b) { edit(typeset ? Markup.change(plainText(), a, b, "") : { pos: a, removed: b - a, inserted: "" }) }
     function cut(a, b, put) {
         if (a === b && !put) return false
+        if (!put) b = Markup.withLabel(plainText(), a, b)
         var t = plainText(), e = Markup.change(t, a, b, put || ""), end = e.pos + e.removed
         // All of it is typed over, also when it began with the same letter: that is one step to undo.
         if (put && a < b) {
@@ -759,11 +760,22 @@ FocusScope {
         if (a === b && (t[a] === "]" && /#footnote\[[^\[\]]*$/.test(t.substring(0, a)) || Markup.endsIndex(t, a))) { moveTo(a + 1); return }
         // In a line there is no other line to a formula.
         var f = a === b ? Markup.formulaAt(t, a, a) : null
-        if (f && !soft && !Markup.isDisplay(t.substring(f.from, f.to))) { moveTo(f.to); return }
+        var raw = f ? t.substring(f.from, f.to) : "", next = f && !soft && /(^|[^\\])(\\\\)*\\ ?$/.test(t.substring(f.from, a)), over = f && !soft && !next && /^\$\s+\S/.test(raw) && !Markup.isDisplay(raw)
+        if (f && !soft && !next && !over && !Markup.isDisplay(raw)) { moveTo(f.to); return }
         if (!view.mayEdit()) return
+        // Behind a backslash is its next line.
+        if (next) { apply({ pos: a, removed: 0, inserted: "\n", caret: a + 1 }); return }
         view.hub.together(function() {
             if (a !== b) { cut(a, b); t = plainText(); a = blockEditor.cursorPosition }
             if (soft) { apply({ pos: a, removed: 0, inserted: " \\\n", caret: a + 3 }); return }
+            // One that begins with a space was meant to have the line to itself.
+            if (over) { edit({ pos: f.to - 1, removed: 0, inserted: " " }); t = plainText(); a = f.to + 1 }
+            // From an empty last line of one it goes on below it.
+            var last = f && !over && a === blockEditor.cursorPosition ? /\s*\\\s*\n\s*$/.exec(t.substring(f.from, a)) : null
+            if (last && t.substring(a, f.to - 1).trim() === "") {
+                edit({ pos: a - last[0].length, removed: last[0].length, inserted: t[a] === " " ? "" : " " })
+                t = plainText(); a = Markup.behindLabel(t, Markup.formulaAt(t, f.from + 1, f.from + 1).to)
+            }
             var e = Markup.enter(t, a)
             apply(e)
             // Nothing is left of a list that has ended: here is where to go on.
@@ -782,11 +794,7 @@ FocusScope {
         view.armCommentFocus()
         view.hub.addComment(object, from, to)
     }
-    // What the code there comes to on the page, for it to be copied.
-    function says(from, to) {
-        var t = typstFace.things.filter(function(x) { return x.from === from && x.to === to && x.says !== "" })[0]
-        return t ? t.says : ""
-    }
+    function says(from, to) { return typstFace.says(from, to) }
     readonly property bool chosenCode: faceOnly && !chosenPicture && typstFace.things.some(function(t) {
         return t.from === blockEditor.selectionStart && t.to === blockEditor.selectionEnd && !typstFace.isFormula(t)
     })
@@ -827,7 +835,7 @@ FocusScope {
             if (p > 0 && t[p] === t[p - 1] && "*_`$".indexOf(t[p]) >= 0 && t[p - 2] !== "\\") { edit({ pos: p - 1, removed: 2, inserted: "" }); return }
             // Of a name that is none, but a letter.
             var ref = !word && /(?:^|[\s(])@([\w:-]*[\w-])$/.exec(t.substring(0, p))
-            if (ref && !refersTo(ref[1])) { edit({ pos: p - 1, removed: 1, inserted: "" }); return }
+            if (ref && says(p - ref[1].length - 1, p) === "") { edit({ pos: p - 1, removed: 1, inserted: "" }); return }
             var m = Markup.lineMark(t, p)
             // What makes the line a heading or an item goes before the line does.
             if (m && p <= m.to) { apply(Markup.setLine(t, p, "")); return }
@@ -977,6 +985,8 @@ FocusScope {
             else cut(a, b, c)
             return true
         }
+        // Not of the dollar that ends the formula.
+        if (c === "\\" && f && t[p] === "$" && t[p - 1] !== "\\") return apply({ pos: p, removed: 0, inserted: "\\ ", caret: p + 1 })
         if (c === " " && Markup.endsIndex(t, p)) return apply({ pos: p + 1, removed: 0, inserted: " ", caret: p + 2 })
         if (c === "$") {
             var d = Markup.dollar(t, p)
@@ -1893,7 +1903,7 @@ FocusScope {
                         if (leafRoot.begun >= 0) Qt.callLater(leafRoot.leaveFormula)
                         if (!leafRoot.applyingRemote) {
                             // (Or all there was to see of it, as the last letters are still being drawn.)
-                            leafRoot.atEnd = cursorPosition === length || leafRoot.faceOnly && cursorPosition === typstFace.last
+                            leafRoot.atEnd = cursorPosition === length || leafRoot.faceOnly && cursorPosition === typstFace.edge(true)
                             leafRoot.pendingCaret = -1  // moved on by hand
                             if (!leafRoot.stepping) leafRoot.marking = false
                         }
@@ -2375,11 +2385,13 @@ FocusScope {
                         property var over: containsMouse ? typstFace.thingAt(mouseX - 6, mouseY) : null
                         // Another page is a click away; an address outside, one with Cmd held.
                         readonly property string link: containsMouse ? typstFace.linkAt(mouseX - 6, mouseY) : ""
-                        readonly property bool page: /^(nool|y):/.test(link)
+                        // So is what is referred to, where one writes.
+                        readonly property bool named: link.indexOf("y:") === 0 && !view.pageReadOnly && Markup.refAt(leafRoot.textNow, typstFace.positionAt(mouseX - 6, mouseY))
+                        readonly property bool page: /^(nool|y):/.test(link) && !named
                         cursorShape: over && !typstFace.isFormula(over) || page ? Qt.PointingHandCursor : Qt.IBeamCursor
                         ToolTip.visible: link !== "" && !page && !pressed
                         ToolTip.delay: 500
-                        ToolTip.text: (Qt.platform.os === "osx" ? "⌘" : "Ctrl") + "-click to copy " + link
+                        ToolTip.text: (Qt.platform.os === "osx" ? "⌘" : "Ctrl") + "-click to " + (named ? "go there" : "copy " + link)
                         property int anchor: 0
                         property double last: 0
                         property int presses: 0
@@ -2388,7 +2400,7 @@ FocusScope {
                             formula = null
                             var x = mouse.x - 6, pos = typstFace.positionAt(x, mouse.y), was = leafRoot.selectionAnchor()
                             var to = typstFace.linkAt(x, mouse.y), cmd = (mouse.modifiers & Qt.ControlModifier) !== 0
-                            if (to !== "" && (cmd || /^(nool|y):/.test(to))) {
+                            if (to !== "" && (cmd || /^(nool|y):/.test(to) && (view.pageReadOnly || to[0] !== "y" || !Markup.refAt(leafRoot.textNow, pos)))) {
                                 mouse.accepted = false
                                 leafRoot.follow(to, (mouse.modifiers & Qt.ShiftModifier) !== 0)
                                 return

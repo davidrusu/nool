@@ -206,6 +206,11 @@ Item {
                 top.tell()
             } }
         }
+        function delete_block(a) {
+            return { m: "delete", a: a, no: function() { top.refused([]) }, fx: function() {
+                top.order = top.order.filter(function(b) { return b.obj !== a.object }); top.done(a.seq, []); top.tell()
+            } }
+        }
         function delete_blocks(a) {
             return { m: "delete", a: a, no: function() { top.refused([]) }, fx: function() {
                 top.order = top.order.filter(function(b) { return a.objects.indexOf(b.obj) < 0 }); top.done(a.seq, []); top.tell()
@@ -299,6 +304,7 @@ Item {
                     caret = bs[at][1].length
                     bs[at][1] += t
                 }
+                else if (t === "" && bs.length > 1) bs.splice(0, 1)  // an empty line over the first goes
             } else if (key === "Left") {
                 if (caret > 0) caret--; else if (at > 0) caret = bs[--at][1].length
             } else if (key === "Right") {

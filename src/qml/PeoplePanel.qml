@@ -174,6 +174,44 @@ Panel {
                 }
             }
 
+            // Who is here now, oneself first, by the name the others see.
+            Column {
+                objectName: "peopleHere"
+                width: parent.width
+                spacing: 6
+                Row {
+                    spacing: 10
+                    Parts.PeerDot { view: pp.view; name: view.whole.handle || "?"; size: 20; border.width: 0; anchors.verticalCenter: parent.verticalCenter }
+                    Field {
+                        id: ownName
+                        objectName: "ownName"
+                        width: 200
+                        maximumLength: 40
+                        text: view.whole.handle
+                        onTextEdited: if (text.trim() !== "") view.whole.handle = text.trim()
+                        enter: function() { focus = false }
+                    }
+                    Quiet { text: "you"; anchors.verticalCenter: parent.verticalCenter }
+                }
+                Repeater {
+                    model: view.presence
+                    Row {
+                        required property var modelData
+                        spacing: 10
+                        height: 24
+                        Parts.PeerDot { view: pp.view; name: modelData.name || "peer"; size: 20; border.width: 0; anchors.verticalCenter: parent.verticalCenter }
+                        Quiet {
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (modelData.name || "peer") + (view.titleOf(modelData.page) ? "  on " + view.titleOf(modelData.page) : "")
+                            color: over.hovered ? pp.th.text : pp.th.dim
+                            HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: { pp.close(); view.followPeer(modelData) } }
+                        }
+                    }
+                }
+            }
+
             Rectangle { width: parent.width; height: 1; color: pp.th.border }
 
             // One's own key: what an admin needs to add you.
@@ -512,7 +550,7 @@ Panel {
                 width: parent.width
                 text: pp.guarded || !pp.known ? ""
                     : pp.sure === "attach" ? "you get a copy of this space that only the people you list can open. the list is kept on the Logos blockchain; making it, and each change to it, costs a small fee from the wallet of the Logos node in Basecamp. this open space stays as it is, and tells the people in it about the copy."
-                    : pp.myChain === "" ? "to choose who can open it, Nool needs the Logos blockchain module in Basecamp." : ""
+                    : pp.myChain === "" ? "everyone with the link can write here. to choose who may, Nool needs the Logos blockchain module, which this Basecamp does not have." : ""
             }
         }
     }

@@ -98,6 +98,7 @@ nool_view.fragment = {
 nool_view.message = {
   author: tstr,
   text: tstr,
+  ? lead: tstr,                       ; what tells it from the others of its thread
 }
 
 nool_view.thread = {
@@ -738,9 +739,10 @@ nool_view.request_image_response =
 ; pictures not in the answer before (`since`), as are the places for the caret in its `text` (`lines`, `things`). To be asked again
 ; while a block `waits`. With `card`, not the open one but this page, only to be looked at.
 nool_view.line = { top: int32, height: int32, x: [* int32], at: [* uint32] }
-nool_view.thing = { start: uint32, end: uint32, x: int32, y: int32, width: int32, height: int32, ? says: tstr }
+nool_view.thing = { start: uint32, end: uint32, x: int32, y: int32, width: int32, height: int32 }
+nool_view.say = { start: uint32, end: uint32, text: tstr }  ; what code or a reference comes to, to be copied
 nool_view.link = { to: tstr, x: int32, y: int32, width: int32, height: int32 }
-nool_view.picture = { name: tstr, top: int32, width: int32, height: int32, ? data_url: tstr, ? text: tstr, lines: [* nool_view.line], things: [* nool_view.thing], links: [* nool_view.link] }
+nool_view.picture = { name: tstr, top: int32, width: int32, height: int32, ? data_url: tstr, ? text: tstr, lines: [* nool_view.line], things: [* nool_view.thing], links: [* nool_view.link], says: [* nool_view.say] }
 nool_view.mistake = { start: uint32, end: uint32, what: tstr, hints: [* tstr] }
 nool_view.def = { path: tstr, depth: uint32, name: tstr, value: tstr, count: uint32, open: bool }
 nool_view.open_def = { object: nool_view.hex, path: tstr }
@@ -853,7 +855,7 @@ nool_view.space_dag_response =
 nool_view.add_comment_request = { object: nool_view.hex, ? base: uint64, start: uint32, end: uint32 }
 nool_view.add_comment_response = {} / { failure: nool_view.failure }
 
-nool_view.reply_comment_request = { tag: nool_view.hex, text: tstr .size (1..65536) }
+nool_view.reply_comment_request = { tag: nool_view.hex, text: tstr .size (0..65536), ? instead: tstr }  ; the `lead` of a message that says this from now on, or is gone
 nool_view.reply_comment_response = {} / { failure: nool_view.failure }
 
 ; The thread is settled, or `open` again. One that nothing was said in is gone.

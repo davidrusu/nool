@@ -46,8 +46,13 @@ Item {
         return { y: l.y, h: l.h, stops: l.stops.map(function(s) { return { x: s.x, at: face.now(s.at) } }) }
     }) : []
     readonly property var things: picture ? picture.things.map(function(t) {
-        return { from: face.now(t.from), to: face.now(t.to), x: t.x, y: t.y, w: t.w, h: t.h, says: t.says || "" }
+        return { from: face.now(t.from), to: face.now(t.to), x: t.x, y: t.y, w: t.w, h: t.h }
     }) : []
+    // What code or a reference comes to in words.
+    function says(from, to) {
+        var s = picture ? (picture.says || []).filter(function(s) { return face.now(s.from) === from && face.now(s.to) === to })[0] : null
+        return s ? s.text : ""
+    }
     readonly property real leftmost: Math.min.apply(null, things.map(function(t) { return t.x }).concat(lines.map(function(l) { return l.stops[0].x }), width))
     function isFormula(t) { return text[t.from] === "$" }
     // Whether it is written in, as the cells of a table are.

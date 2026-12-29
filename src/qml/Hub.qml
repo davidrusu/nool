@@ -194,6 +194,8 @@ QtObject {
         call("add_comment", based({ object: object, start: start, end: end }))
     }
     function replyComment(tag, text) { call("reply_comment", { tag: tag, text: text }) }
+    // One's own that begins with `lead` says this now, or is gone.
+    function rewordComment(tag, lead, text) { call("reply_comment", { tag: tag, text: text, instead: lead }) }
     function resolveComment(tag) { view.resolved[tag] = true; call("resolve_comment", { tag: tag }) }
     function reopenComment(tag) { call("resolve_comment", { tag: tag, open: true }) }
 

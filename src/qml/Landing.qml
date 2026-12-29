@@ -27,7 +27,9 @@ Item {
     // A link (People page) is a name with the space's secret; or, for one that goes by a list on the
     // chain, with the id of the space it comes from and the list's channel.
     readonly property var link: {
-        var m = /^nool:([A-Za-z0-9._-]{1,64})~(?:([0-9a-f]{64})|([0-9a-f]{16})#([0-9a-f]{64}))$/.exec(spaceField.text.trim())
+        // Wherever it is in what was pasted, a mail or two of it, and broken over two lines.
+        var one = /nool:([A-Za-z0-9._-]{1,64})~(?:([0-9a-f]{64})(?![0-9a-f#])|([0-9a-f]{16})#([0-9a-f]{64})(?![0-9a-f]))/i
+        var m = one.exec(spaceField.text) || one.exec(spaceField.text.replace(/\s+/g, ""))
         return !m ? null : m[2] ? { name: m[1], by: { secret: m[2] } } : { name: m[1], by: { origin: m[3], channel: m[4] } }
     }
     // Blanks in a name become dashes.
@@ -85,7 +87,7 @@ Item {
             placeholderText: "a link, or a name for a new one"
             enabled: landingPage.ready
             onTextEdited: {
-                if (!/\S\s/.test(text) || text.trim().indexOf("nool:") === 0) return
+                if (!/\S\s/.test(text) || /nool:/i.test(text)) return
                 var at = cursorPosition
                 text = text.replace(/^\s+/, "").replace(/\s/g, "-")
                 cursorPosition = Math.min(at, text.length)
@@ -97,7 +99,7 @@ Item {
             Layout.fillWidth: true
             Layout.topMargin: 6
             text: landingPage.spaceText !== "" && !landingPage.spaceValid
-                  ? (landingPage.spaceText.indexOf("nool:") === 0 ? "this link is not whole. copy it again."
+                  ? (/nool:/i.test(spaceField.text) || /[0-9a-f]{24}$/.test(landingPage.spaceText) ? "this link is not whole. copy it again."
                      : spaceField.text.length > 47 ? "a shorter name, please" : "letters, numbers, dots and dashes only")
                   : landingPage.link ? "a link to " + landingPage.spaceText
                       + (landingPage.link.by.channel ? ". its admins see that you ask, and let you in." : ".")
@@ -126,6 +128,7 @@ Item {
             Parts.NoolField {
                 view: landingPage.view
                 id: handleField
+                maximumLength: 40
                 width: parent.width
                 text: view.whole.handle
                 leftPadding: 38

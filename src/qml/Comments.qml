@@ -11,6 +11,12 @@ Rectangle {
     Layout.fillHeight: true
     visible: view.threads.length > 0 && !view.commentsShut
     color: view.th.panel
+    property string rewording: ""  // the message of one's own that is written again: its thread and lead
+
+    // The cards stay when something is said in one: who writes there goes on.
+    property var tags: []
+    readonly property string all: view.threads.map(function(c) { return c.tag }).join(" ")
+    onAllChanged: tags = all === "" ? [] : all.split(" ")
 
     // What is commented on, in a line: a figure by its caption, and not by its code.
     function brief(quote) {
@@ -59,7 +65,7 @@ Rectangle {
         ListView {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            model: view.threads
+            model: commentsRail.tags
             clip: true
             spacing: 8
             leftMargin: 10
@@ -67,17 +73,32 @@ Rectangle {
 
             delegate: Rectangle {
                 id: commentCard
-                required property var modelData
+                required property string modelData  // its tag
+                // As it is now; and as it was, while it goes.
+                property var thread: ({ tag: modelData, fragments: [], messages: [], resolved: false })
+                readonly property var now: view.threads.filter(function(c) { return c.tag === modelData })[0] || null
+                onNowChanged: {
+                    if (!now) return
+                    thread = now
+                    // It is settled, and still to be seen.
+                    if (opacity < 1 && !resolving) { opacity = 1; implicitHeight = Qt.binding(function() { return cardCol.implicitHeight + 24 }) }
+                }
+                // Where one writes stays in view, however long it grows.
+                function keepIn() {
+                    var list = ListView.view
+                    if (list && replyField.activeFocus && y + height + 8 > list.contentY + list.height) list.contentY = y + height + 8 - list.height
+                }
+                onHeightChanged: Qt.callLater(keepIn)
                 width: ListView.view ? ListView.view.width - 20 : 0
                 implicitHeight: cardCol.implicitHeight + 24
                 radius: 8
                 color: view.th.bg
-                border.color: view.threadLit === modelData.tag ? view.th.accent2 : view.th.border
+                border.color: view.threadLit === modelData ? view.th.accent2 : view.th.border
                 clip: true
-                readonly property bool gone: modelData.fragments.length === 0  // the words it is on
-                readonly property bool settled: !!modelData.resolved && !resolving
+                readonly property bool gone: thread.fragments.length === 0  // the words it is on
+                readonly property bool settled: !!thread.resolved && !resolving
                 // The words it is about show which they are.
-                HoverHandler { onHoveredChanged: view.threadLit = hovered ? commentCard.modelData.tag : view.threadLit === commentCard.modelData.tag ? "" : view.threadLit }
+                HoverHandler { onHoveredChanged: view.threadLit = hovered ? commentCard.thread.tag : view.threadLit === commentCard.thread.tag ? "" : view.threadLit }
                 TapHandler { onTapped: replyField.forceActiveFocus() }
                 // Resolving is the win: the check draws itself, a
                 // little burst, the card folds away — then it's sent.
@@ -95,7 +116,7 @@ Rectangle {
                 // Once, and also when the rail rebuilds mid-animation.
                 property bool resolving: false
                 function send() {
-                    if (resolving && view.session.ready) view.hub.resolveComment(modelData.tag)
+                    if (resolving && view.session.ready) view.hub.resolveComment(modelData)
                     resolving = false
                 }
                 Component.onDestruction: send()
@@ -115,8 +136,8 @@ Rectangle {
                             id: quoteLabel
                             Layout.fillWidth: true
                             objectName: "commentQuote"
-                            text: commentsRail.brief(commentCard.gone ? commentCard.modelData.was_on || ""
-                                                                      : commentCard.modelData.fragments[0].quote)
+                            text: commentsRail.brief(commentCard.gone ? commentCard.thread.was_on || ""
+                                                                      : commentCard.thread.fragments[0].quote)
                             font.strikeout: commentCard.gone
                             elide: Text.ElideRight
                             color: view.th.amberText
@@ -135,7 +156,7 @@ Rectangle {
                                 enabled: !commentCard.gone
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    var f = commentCard.modelData.fragments[0]
+                                    var f = commentCard.thread.fragments[0]
                                     if (f) view.bring(f.obj)
                                 }
                             }
@@ -182,11 +203,11 @@ Rectangle {
                             color: reopenArea.containsMouse ? view.th.text : view.th.dim
                             font.family: view.proseFont; font.pixelSize: 11; font.weight: Font.Medium
                             MouseArea { id: reopenArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                        onClicked: view.hub.reopenComment(commentCard.modelData.tag) }
+                                        onClicked: view.hub.reopenComment(commentCard.thread.tag) }
                         }
                     }
                     Repeater {
-                        model: commentCard.modelData.messages
+                        model: commentCard.thread.messages
                         ColumnLayout {
                             id: msg
                             required property var modelData
@@ -195,10 +216,25 @@ Rectangle {
                             // unsigned messages (older threads) show bare.
                             readonly property string author: modelData.author || ""
                             readonly property bool heads: author !== "" && (index === 0
-                                || (commentCard.modelData.messages[index - 1].author || "") !== author)
+                                || (commentCard.thread.messages[index - 1].author || "") !== author)
                             Layout.fillWidth: true
                             Layout.topMargin: heads && index > 0 ? 4 : 0
                             spacing: 1
+                            // One's own can be written again, or taken back.
+                            readonly property string key: commentCard.thread.tag + " " + (modelData.lead || "")
+                            readonly property bool own: !!modelData.lead && author !== "" && author === view.whole.handle && !view.readOnly
+                            readonly property bool open: own && commentsRail.rewording === key
+                            function reword() {
+                                view.maps.replyDrafts[key] = modelData.text
+                                commentsRail.rewording = key
+                            }
+                            function finish(text) {
+                                var tag = commentCard.thread.tag, last = commentCard.thread.messages.length === 1
+                                commentsRail.rewording = ""
+                                if (text === null || text.trim() === modelData.text) return
+                                view.hub.rewordComment(tag, modelData.lead, text)
+                                if (text.trim() === "" && last) view.hub.resolveComment(tag)
+                            }
                             Label {
                                 textFormat: Text.PlainText
                                 objectName: "commentAuthor"
@@ -211,9 +247,51 @@ Rectangle {
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
                             }
+                            Loader {
+                                Layout.fillWidth: true
+                                active: msg.open
+                                visible: active
+                                sourceComponent: TextArea {
+                                    id: rewordField
+                                    objectName: "rewordField"
+                                    wrapMode: TextEdit.Wrap
+                                    selectionColor: view.th.sel; selectedTextColor: view.th.text
+                                    placeholderText: "Return takes it back"
+                                    placeholderTextColor: view.th.dimmer
+                                    font.family: view.proseFont
+                                    font.pixelSize: 13
+                                    color: view.th.text
+                                    leftPadding: 8; rightPadding: 8; topPadding: 5; bottomPadding: 5
+                                    background: Rectangle { radius: 6; color: view.th.bg; border.color: view.th.accent }
+                                    onTextChanged: view.maps.replyDrafts[msg.key] = text
+                                    Keys.onReturnPressed: msg.finish(text)
+                                    Keys.onEnterPressed: msg.finish(text)
+                                    Keys.onEscapePressed: msg.finish(null)
+                                    Keys.onPressed: function(event) { event.accepted = view.fields.press(rewordField, event) }
+                                    Component.onCompleted: {
+                                        text = view.maps.replyDrafts[msg.key] || ""
+                                        cursorPosition = text.length
+                                        forceActiveFocus()
+                                    }
+                                }
+                            }
                             Label {
                                 textFormat: Text.PlainText
+                                objectName: "commentText"
+                                visible: !msg.open
                                 Layout.fillWidth: true
+                                rightPadding: msg.own ? 28 : 0
+                                HoverHandler { id: over }
+                                Label {
+                                    objectName: "rewordButton"
+                                    visible: msg.own && (over.hovered || rewordArea.containsMouse)
+                                    anchors.right: parent.right
+                                    text: "edit"
+                                    color: rewordArea.containsMouse ? view.th.text : view.th.dim
+                                    font.family: view.proseFont; font.pixelSize: 11
+                                    MouseArea { id: rewordArea; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: msg.reword() }
+                                }
                                 text: msg.modelData.text
                                 wrapMode: Text.Wrap
                                 color: view.th.text
@@ -230,7 +308,7 @@ Rectangle {
                         selectionColor: view.th.sel; selectedTextColor: view.th.text
                         Layout.fillWidth: true
                         Layout.topMargin: 2
-                        placeholderText: commentCard.modelData.messages.length
+                        placeholderText: commentCard.thread.messages.length
                                          ? "reply…" : "comment…"
                         placeholderTextColor: view.th.dimmer
                         font.family: view.proseFont
@@ -244,29 +322,29 @@ Rectangle {
                         }
                         function send() {
                             if (view.session.ready && text.trim() !== "") {
-                                view.hub.replyComment(commentCard.modelData.tag, text)
-                                if (commentCard.modelData.resolved) view.hub.reopenComment(commentCard.modelData.tag)
+                                view.hub.replyComment(commentCard.thread.tag, text)
+                                if (commentCard.thread.resolved) view.hub.reopenComment(commentCard.thread.tag)
                                 text = ""
                             }
                         }
-                        onTextChanged: view.maps.replyDrafts[commentCard.modelData.tag] = text
+                        onTextChanged: view.maps.replyDrafts[commentCard.thread.tag] = text
                         objectName: "replyField"
                         onActiveFocusChanged: {
-                            if (activeFocus) view.replyFocusTag = commentCard.modelData.tag
+                            if (activeFocus) { view.replyFocusTag = commentCard.thread.tag; Qt.callLater(commentCard.keepIn) }
                             else Qt.callLater(view.dropReplyFocusIfGone)
                         }
                         Keys.onReturnPressed: send()
                         Keys.onEnterPressed: send()
                         // Back to the text it is about.
                         Keys.onEscapePressed: {
-                            var f = commentCard.modelData.fragments[0]
+                            var f = commentCard.thread.fragments[0]
                             view.replyFocusTag = ""
                             focus = false
                             if (f) view.focusBlockAt(f.obj, f.end)
                         }
                         Keys.onPressed: function(event) { event.accepted = view.fields.press(replyField, event) }
                         Component.onCompleted: {
-                            var tag = commentCard.modelData.tag
+                            var tag = commentCard.thread.tag
                             text = view.maps.replyDrafts[tag] || ""
                             var take = false
                             if (view.newComment === tag && view.commentArmedAt > 0) {

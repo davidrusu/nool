@@ -32,7 +32,8 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 4
             clip: true
-            readonly property var shown: sideBar.path.length > 3 ? [sideBar.path[0], null].concat(sideBar.path.slice(-1)) : sideBar.path
+            // (With little of it the bar above has the space's name.)
+            readonly property var shown: width < 260 ? sideBar.path.slice(-1) : sideBar.path.length > 3 ? [sideBar.path[0], null].concat(sideBar.path.slice(-1)) : sideBar.path
             Repeater {
                 model: crumbs.shown.length
                 Row {

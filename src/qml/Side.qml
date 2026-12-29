@@ -332,16 +332,16 @@ Rectangle {
             if (joinedSpace !== whole.lastSpace) {
                 whole.lastPage = wasAt = ""
                 if (!from) from = whole.placeIn(joinedSpace)
-            } else if (active && !from && (whole.placeIn(joinedSpace) || {}).look) from = whole.placeIn(joinedSpace)
+            } else if (active && !from) from = whole.placeIn(joinedSpace)
             whole.lastSpace = joinedSpace
             restorePage = true
             Qt.callLater(maybeRestorePage)
             Qt.callLater(takeKeys)
         }
     }
-    // A look at the boards is come back to after a restart, as a page is.
+    // What was looked at is come back to after a restart, a page as far down as it was read.
     Timer { id: rested; interval: 600; onTriggered: if (root.active && root.joinedSpace !== "" && !root.restorePage) {
-        root.whole.keepPlace(root.canvasOpen ? trail.here() : null)
+        root.whole.keepPlace(trail.here())
         if (root.currentPage !== "") root.whole.lastPage = root.currentPage
     } }
     onActiveChanged: rested.restart()
@@ -352,10 +352,18 @@ Rectangle {
         function onTyChanged() { rested.restart() }
         function onActiveChanged() { rested.restart() }
     }
+    Connections { target: docScroll.contentItem; function onContentYChanged() { rested.restart() } }
+    // Not one that is deleted since, or has become a board.
+    function mayRead(obj) {
+        for (var i = 0; i < pageProbe.count; i++) if (pageProbe.itemAt(i).modelData.obj === obj) return !isBoard(pageProbe.itemAt(i).modelData)
+        return false
+    }
     function maybeRestorePage() {
         if (!restorePage || joinedSpace === "" || pageProbe.count === 0)
             return
-        if (from && from.page && !titleOf(from.page)) from = null  // deleted since
+        if (from && from.page && !mayRead(from.page)) from = null
+        var at = whole.lastCaret.split(" ")
+        if (wasAt !== "" && at.length === 2 && !maps.carets[wasAt]) maps.carets[wasAt] = { obj: at[0], pos: Number(at[1]) }
         if (from) {
             var to = from
             from = null
@@ -363,13 +371,11 @@ Rectangle {
             restorePage = false
             var mine = active
             trail.show(to)
-            trail.forget()
+            trail.begin()
             if (active && !mine) whole.across()
             return
         }
         // The backend opens the first page there is.
-        var at = whole.lastCaret.split(" ")
-        if (wasAt !== "" && at.length === 2 && !maps.carets[wasAt]) maps.carets[wasAt] = { obj: at[0], pos: Number(at[1]) }
         if (currentPage !== "" && wasAt !== "" && wasAt !== currentPage) {
             for (var k = 0; k < pageProbe.count; k++) if (pageProbe.itemAt(k).modelData.obj === wasAt) {
                 var last = wasAt
@@ -1236,7 +1242,7 @@ Rectangle {
             for (var j = i - 1; above && above.passed; ) above = --j >= 0 ? leafOf(flatLeaves[j].obj) : null
             if (above && !bare && (j < i - 1 || !above.isText || above.endsInCode() || Markup.beginsAlone(all.text) && above.plainText() !== "")) { focusBlockAt(above.object, 1e9); return }
         }
-        if (bare && all.embeds.length > 0 || above && (above.isFigure || l.typeset) && bare) {
+        if (bare && all.embeds.length > 0 || (!above || above.isFigure || l.typeset) && bare) {
             if (flatLeaves.length < 2) return
             var to = above ? above.object : flatLeaves[1].obj
             var gone = { do: "close", obj: object }
@@ -2522,7 +2528,7 @@ Rectangle {
                         Label {
                             objectName: "openComments"
                             readonly property int count: root.comments.length - root.resolvedCount
-                            visible: count > 0 ? root.commentsShut && !root.trashed.on : root.resolvedCount > 0 && root.threads.length === 0 && !root.trashed.on
+                            visible: count > 0 ? root.commentsShut && !root.trashed.on : root.resolvedCount > 0 && (root.commentsShut || root.threads.length === 0) && !root.trashed.on
                             leftPadding: 14
                             text: count === 1 ? "1 comment" : count > 0 ? count + " comments" : root.resolvedCount + " resolved"
                             color: talkArea.containsMouse ? root.th.text : root.th.dim
@@ -2782,6 +2788,15 @@ Rectangle {
                             font.family: root.proseFont
                             font.pixelSize: 15
                         }
+                        Label {
+                            objectName: "nobodyHere"
+                            visible: pageTree.count === 0 && !root.catchingUp && root.plainList(root.presence).length === 0
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "if somebody shared it with you, its pages come once one of them is online"
+                            color: root.th.dimmer
+                            font.family: root.proseFont
+                            font.pixelSize: 13
+                        }
                         Parts.KbTool {
                             view: root
                             Layout.alignment: Qt.AlignHCenter
@@ -3019,7 +3034,7 @@ Rectangle {
     property bool toldUnreachable: false
     onHubStatusChanged: {
         if (hubStatus === "online" && lastHubStatus === "offline" && joinedSpace !== "")
-            toast.show("back online — all caught up", th.accent2)
+            { whole.joinedAt = Date.now(); toast.show("back online", th.accent2) }
         if (hubStatus === "online") toldUnreachable = false
         lastHubStatus = hubStatus
     }

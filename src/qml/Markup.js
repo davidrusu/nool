@@ -335,6 +335,12 @@ function tableAt(t, p) {
     return { from: k.from, raw: k.raw, wide: wide, each: each, columns: { from: k.from + m.index + m[0].length - m[1].length, to: k.from + m.index + m[0].length },
              cells: all.map(function(c) { return { from: k.from + c.from, to: k.from + c.to } }) }
 }
+// Whether all the cells of table `g` are written in it, and none come of code.
+function typedOut(g) {
+    var last = g.columns.to, rest = ""
+    g.cells.forEach(function(c) { rest += g.raw.substring(last - g.from, c.from - g.from); last = c.to })
+    return !/\.\.|=>|#|\bfor\b/.test(rest + g.raw.substring(last - g.from))
+}
 // The table around `p` with one more row or column behind its own, or without that one: each place it
 // changes on its own, from the back to the front, for what others write in a cell to stay in it.
 function reshape(t, p, what, out) {
@@ -561,7 +567,7 @@ function enter(t, p) {
         var e = c.code ? { split: p } : inCell(t, c, function(s) { return enter(s, p - c.from) })
         // A caption is done.
         var k = callAt(t, p, p)
-        if (!c.code && /^#figure\(/.test(k.raw) && !/^#figure\(\s*(table|grid)\(/.test(k.raw)) return { pos: p, removed: 0, inserted: "", caret: p, split: k.to }
+        if (!c.code && /^#figure\(/.test(k.raw) && !/^#figure\(\s*(table|grid)\(/.test(k.raw)) return { pos: p, removed: 0, inserted: "", caret: p, split: behindLabel(t, k.to) }
         // It is not parted: a line of its own.
         return e.split === undefined ? e : { pos: p, removed: 0, inserted: " \\\n", caret: p + 3 }
     }
@@ -651,7 +657,7 @@ function places(t) {
 }
 // All of `t`, if there is no more to see than between `a` and `b`: a note at its end and what makes
 // it a heading go along.
-function whole(t, a, b) { return a < b ? { from: a <= edge(t, false) ? 0 : a, to: b >= seenTo(t) ? t.length : b } : { from: a, to: b } }
+function whole(t, a, b) { b = withLabel(t, a, b); return a < b ? { from: a <= edge(t, false) ? 0 : a, to: b >= seenTo(t) ? t.length : b } : { from: a, to: b } }
 // The end of what is to be seen in `t`, but for the numbers of the notes it ends with.
 function seenTo(t) {
     var all = seen(t), i = all.length, to = t.length
@@ -750,7 +756,14 @@ function money(t, p, c) {
     return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m + " ", caret: f.from + m.length + 3 }
 }
 // Behind an equation it is behind its label.
-function pastLabel(t, p) { var m = t[p - 1] === "$" ? /^\s*<[\w:.-]+>/.exec(t.substring(p)) : null; return m ? p + m[0].length : p }
+function pastLabel(t, p) { return t[p - 1] === "$" ? behindLabel(t, p) : p }
+function behindLabel(t, p) { var m = /^\s*<[\w:.-]+>/.exec(t.substring(p)); return m ? p + m[0].length : p }
+// Where `a` to `b` ends with its label, if it is a figure or an equation: that goes along.
+function withLabel(t, a, b) {
+    return seen(t).some(function(k) { return k.from === a && k.to === b && /^(#(figure|align)\(|\$)/.test(k.raw) }) ? behindLabel(t, b) : b
+}
+// Whether at `p` there is a reference that is written, @here.
+function refAt(t, p) { return seen(t).some(function(k) { return k.raw[0] === "@" && k.from <= p && p <= k.to }) }
 // Whether `p` is at the end of a small index, x₂ or R², which a space ends.
 function endsIndex(t, p) { return t[p] === "]" && /#(sub|super)\[[^\[\]]+$/.test(t.substring(0, p)) }
 // `raw` as a formula, or a formula as what is in it: words stay words, but for the names of signs.
@@ -873,9 +886,10 @@ function literal(t) {
 // What is copied to be pasted elsewhere: the words, without the marks. `says(from, to)`: what the
 // code there comes to on the page, if that is known.
 function bareText(t, says) {
-    var out = "", open = [], nth = 0
+    var out = "", open = [], nth = 0, unseen = ""
     seen(t).forEach(function(k) {
         var r = k.raw, m
+        if (k.kind === "line" && /^#(let|set|show|import)\b/.test(r)) { unseen += (unseen && "\n\n") + r; return }
         if (k.kind === "mark" && r.trim() !== "+") nth = 0
         if (k.kind === "c") out += r[0] !== "\\" ? r : r[1] === "\n" || r[1] === undefined ? "\n" : r[1] === " " ? "\n" : r[1]
         else if (k.kind === "end" || k.kind === "line") out += r
@@ -889,8 +903,8 @@ function bareText(t, says) {
             m = open.pop() || { end: "" }
             out += m.to === undefined ? m.end : /^nool:/.test(m.to) || out.substring(m.at) === m.to ? "" : " (" + m.to + ")"
         } else if (k.kind === "code" && !/^(\/\/|<)/.test(r)) {
-            var g = tableAt(r, 0), come = says && r[0] === "#" ? says(k.from, k.from + r.length) : ""
-            if (come && !/^#image\(/.test(r) && !g) out += come
+            var g = tableAt(r, 0), come = says && /^[#@]/.test(r) ? says(k.from, k.from + r.length) : ""
+            if (come && !/^#image\(/.test(r) && !(g && typedOut(g))) out += come
             else if ((m = /^(`+)([^]*?)\1$/.exec(r))) out += m[1].length > 2 ? m[2].replace(/^\w*\n?|\n$/g, "") : m[2]
             else if (g) {
                 g.cells.forEach(function(c, i) { out += (i === 0 ? "" : i % g.wide ? "\t" : "\n") + bareText(r.substring(c.from, c.to), says && function(from, to) { return says(k.from + c.from + from, k.from + c.from + to) }).replace(/\s+/g, " ") })
@@ -901,7 +915,10 @@ function bareText(t, says) {
             else out += r
         }
     })
-    return out.replace(/[ \t]+(?=\n)/g, "")
+    // What is defined is not on the page: it goes along only alone.
+    if (unseen !== "") out = out.trim() === "" ? unseen : out.replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n")
+    // As it comes back from a clipboard.
+    return out.replace(/[\u00a0\u2000-\u200a\u202f]/g, " ").replace(/[\u2028\u2029\r]/g, "\n").replace(/[\u0000\u200b\u2060\ufeff\ufffc]/g, "").replace(/[ \t]+(?=\n)/g, "")
 }
 // The cells of a sheet poured into the table around `p`, from there on; it grows for them.
 function pour(t, p, text) {

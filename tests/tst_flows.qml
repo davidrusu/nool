@@ -867,11 +867,15 @@ Item {
             settle()
             compare(top.texts(), ["x", "ac"])
         }
-        function test_backspace_on_first_block_is_quiet() {
+        function test_backspace_on_first_block() {
+            startAt(["a", "b"], "1", 0)
+            keyClick(Qt.Key_Backspace); typeStr("c")
+            settle()
+            compare(top.texts(), ["ca", "b"], "it is quiet")
             startAt(["", "b"], "1", 0)
             keyClick(Qt.Key_Backspace); typeStr("a")
             settle()
-            compare(top.texts(), ["a", "b"])
+            compare(top.texts(), ["ab"], "an empty one goes")
         }
         // What was only true once the hub had answered is true at once.
         function test_enter_and_backspace_show_at_once() {
@@ -1073,6 +1077,29 @@ Item {
             tryVerify(function() { return view.item.commentsShut })
             view.item.askComments()
             verify(!view.item.commentsShut)
+            backend.comments = []
+        }
+        // One's own message can be written again, and is taken back when nothing is left of it.
+        function test_own_comments_can_be_corrected() {
+            var me = view.item.whole.handle, tag = "f".padEnd(64, "0")
+            backend.comments = [{ tag: tag, thread_obj: tag, fragments: [],
+                                  messages: [{ author: "bo", text: "hm", lead: "1" }, { author: me, text: "wrnog", lead: "2" }] }]
+            startAt(["text"], "1", 0)
+            if (view.item.commentsShut) view.item.askComments()
+            wait(100)
+            function all(name) { var out = []; (function walk(it) { if (it.objectName === name) out.push(it); for (var i = 0; i < it.children.length; i++) walk(it.children[i]) })(view.item); return out }
+            var texts = all("commentText")
+            compare(texts.map(function(t) { return t.text }), ["hm", "wrnog"])
+            mouseMove(texts[0], 5, 5); wait(50)
+            verify(!all("rewordButton").some(function(b) { return b.visible }), "somebody else's stays as it is")
+            mouseMove(texts[1], 5, 5); wait(50)
+            mouseClick(all("rewordButton")[1])
+            tryVerify(function() { return all("rewordField").length === 1 && all("rewordField")[0].activeFocus })
+            compare(all("rewordField")[0].text, "wrnog")
+            all("rewordField")[0].text = "wrong"
+            keyClick(Qt.Key_Return)
+            tryVerify(function() { return called("reply_comment").length === 1 })
+            verify(called("reply_comment")[0].indexOf('"text":"wrong","instead":"2"') > 0, called("reply_comment")[0])
             backend.comments = []
         }
         // Each run of one person's messages is headed by their name; unsigned

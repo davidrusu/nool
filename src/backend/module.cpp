@@ -1947,7 +1947,12 @@ public:
                     to.y = t.y;
                     to.width = t.width;
                     to.height = t.height;
-                    to.says = t.says;
+                }
+                for (const auto& s : b.picture->says) {
+                    auto& to = p.says.emplace_back();
+                    to.start = s.start;
+                    to.end = s.end;
+                    to.text = s.text;
                 }
                 u.picture = std::move(p);
             }
@@ -2078,8 +2083,9 @@ public:
 
     Result<ui::Reply_comment_response> reply_comment(Invocation&, const ui::Reply_comment_request& r) override {
         return block_gesture<ui::Reply_comment_response>(r.tag, [&](HubClient& c, const Id& tag, Err& e) {
-            if (trim(r.text).empty()) return std::optional<std::optional<hw::Kb_focus>>(std::optional<hw::Kb_focus>());
+            if (trim(r.text).empty() && !r.instead) return std::optional<std::optional<hw::Kb_focus>>(std::optional<hw::Kb_focus>());
             hw::Kb_reply_comment_request q;
+            q.instead = r.instead;
             q.space = space_;
             q.tag = tag;
             q.text = r.text;
@@ -2829,6 +2835,7 @@ private:
                     ui::Message um;
                     um.author = m.author;
                     um.text = m.text;
+                    um.lead = m.lead;
                     u.messages.push_back(std::move(um));
                 }
                 for (const auto& f : t.fragments) {

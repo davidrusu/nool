@@ -332,8 +332,9 @@ Item {
                 return { y: l.top * u, h: l.height * u, stops: stops }
             }),
             things: view.plainList(p.things).map(function(t) {
-                return { from: t.start, to: t.end, x: t.x * u, y: t.y * u, w: t.width * u, h: t.height * u, says: t.says || "" }
+                return { from: t.start, to: t.end, x: t.x * u, y: t.y * u, w: t.width * u, h: t.height * u }
             }),
+            says: view.plainList(p.says).map(function(s) { return { from: s.start, to: s.end, text: s.text } }),
             links: view.plainList(p.links).map(function(l) { return { to: l.to, x: l.x * u, y: l.y * u, w: l.width * u, h: l.height * u } }),
         }
     }

@@ -211,6 +211,12 @@ TestCase {
         compare(Markup.bareText("#let x = 5"), "#let x = 5")
         function eight(from, to) { return from === 3 && to === 11 ? "8" : "" }
         compare(Markup.bareText("So #(x * 2) or #y", eight), "So 8 or #y")
+        compare(Markup.withLabel("#figure(rect()) <a> x", 0, 15), 19)
+        compare(Markup.withLabel("a #figure(rect()) <a> x", 0, 17), 17)
+        verify(Markup.refAt("a @b c", 3) && !Markup.refAt("a @b c", 0))
+        compare(Markup.bareText("#let x = 5\n\n#set text(red)\n\nWords", null), "Words")
+        compare(Markup.bareText("#table(columns: 2, ..(1, 2).map(n => ([#n], [#(n * n)])))", function(from, to) { return from === 0 ? "1\t1\n2\t4" : "no" }), "1\t1\n2\t4")
+        compare(Markup.bareText("See @a-b.", function(from, to) { return from === 4 && to === 8 ? "Figure\u00a01" : "" }), "See Figure 1.")
         compare(Markup.bareText("#figure(table(columns: 2, [a], [b]), caption: [Two *by* two])"), "a\tb\nTwo by two")
         compare(Markup.bareText("so #table(columns: 2, [a $b$], [#c])", function(from, to) { return from === 32 && to === 34 ? "5" : "no" }), "so a $b$\t5")
     }
@@ -297,7 +303,7 @@ TestCase {
         compare(did(q, e), "#quote(block: true)[a]")
         compare(e.split, q.length - 2)
         var f = '#figure(\n  image("a.png"),\n  caption: [A bird],\n) <a>', c = Markup.enter(f, f.indexOf("bird") + 4)
-        compare([c.removed, c.inserted, f.substring(c.split)], [0, "", " <a>"])
+        compare([c.removed, c.inserted, f.substring(c.split)], [0, "", ""])
     }
     function test_foreign() {
         ["# A", "a **b** c", "> a", "- [ ] a", "a\tb\n1\t2", "\\section{a}", "$\\alpha$", "a\nb", "$5 to $6", "a <b> c", "ana@b.org", "- a"].forEach(function(t) { verify(Markup.foreign(t), t) })

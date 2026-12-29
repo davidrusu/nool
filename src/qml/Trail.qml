@@ -20,7 +20,9 @@ QtObject {
     // How far down each page was read when it was left.
     property var downs: ({})
 
-    function forget() { past = []; ahead = []; heading = ""; down = -1; block = ""; downs = ({}) }
+    // Nothing to go back to: one begins here.
+    function begin() { past = []; ahead = [] }
+    function forget() { begin(); heading = ""; down = -1; block = ""; downs = ({}) }
     function here() {
         if (view.canvasOpen) return { look: view.canvasView.looking() }
         var page = heading || view.currentPage
