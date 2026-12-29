@@ -89,6 +89,12 @@ Item {
         if (all.some(function(m) { return noName.test(m.what) })) all = all.filter(function(m) { return !/\bcontent\b/.test(m.what) })
         var m = all.filter(function(m) { return !noName.test(m.what) || names.indexOf(m.what.replace(noName, "")) >= 0 })[0]
         m = all.filter(function(m) { return noName.test(m.what) && names.indexOf(m.what.replace(noName, "")) >= 0 })[0] || m
+        // One that is defined, but not above it.
+        var of = m && noName.test(m.what) ? m.what.replace(noName, "") : ""
+        if (names.length === 1 && of !== "" && view.flatLeaves.slice(view.leafIndex(leaf.object) + 1).some(function(n) {
+            var it = made[n.obj]
+            return !!it && it.defs.some(function(d) { return d.depth === 0 && d.name === of })
+        })) return Object.assign({}, m, { what: of + " is defined further down" })
         return !m ? null : names.length > 1 && noName.test(m.what) ? Object.assign({}, m, { what: "unknown variables: " + names.join(", ") }) : m
     }
     onRoomyChanged: tidy()
