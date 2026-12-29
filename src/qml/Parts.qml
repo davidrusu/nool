@@ -204,8 +204,10 @@ QtObject {
         property int at: 0
         property var was: null  // the text `at` counts in
         property string standing: ""
-        // Once the text that came with it is here too.
-        onPeerChanged: Qt.callLater(take)
+        // Once the text that came with it is here too, and all of it: while it is drawn anew it is none.
+        onPeerChanged: Qt.callLater(settle)
+        onTextChanged: Qt.callLater(settle)
+        function settle() { flow(); take() }
         function take() {
             if (!peer) return
             var stands = (peer.at || peer.caret || 0) + ""
@@ -216,8 +218,9 @@ QtObject {
             at = peer.caret || 0
             if (stands !== standing) { if (moved || standing === "") wake(); standing = stands }
         }
-        onTextChanged: {
+        function flow() {
             var now = text, from = 0
+            if (now === was) return
             if (was !== null) {
                 var old = was.length, end = now.length
                 while (from < old && from < end && was[from] === now[from]) from++
@@ -244,7 +247,7 @@ QtObject {
         y: pc.oy + r.y
         width: 2; height: r.height
         z: 6
-        Component.onCompleted: take()
+        Component.onCompleted: settle()
         function wake() { tagAnim.restart() }
         Rectangle { width: 2; height: parent.height; radius: 1; color: pc.tint }
         Rectangle {

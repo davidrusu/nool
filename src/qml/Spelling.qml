@@ -28,7 +28,9 @@ Item {
             Array.prototype.slice.call(r.words).forEach(function(words, i) {
                 var l = view.maps.leafRegistry[objects[i]], all = view.plainList(words)
                 if (!l || !spelling.on || all.length === 0 && !l.spelt) return
-                l.spelt = { text: texts[i], words: all.map(function(w) { return { from: w.start, to: w.end } }) }
+                // (Who is here is called what they say.)
+                l.spelt = { text: texts[i], words: all.filter(function(w) { return !view.whole.tintOf[texts[i].substring(w.start, w.end).replace(/['\u2019]s$/, "")] })
+                                                      .map(function(w) { return { from: w.start, to: w.end } }) }
             })
         }, function() {})
     }
@@ -38,11 +40,12 @@ Item {
     property var offers: []
     property bool own: false
     readonly property bool asking: menu.visible
-    readonly property var items: word === null ? [] : offers.concat([(own ? "take \u201c" : "add \u201c") + word.text + (own ? "\u201d out of my dictionary" : "\u201d to my dictionary")])
+    readonly property var items: word === null ? [] : offers.concat([(own ? "take \u201c" : "add \u201c") + word.text + (own ? "\u201d out of my dictionary" : "\u201d to my dictionary")]).concat(cell ? ["rows and columns\u2026"] : [])
+    property var cell: null      // what opens the menu of the table it is in
     // Whether there is one at `pos`, and then what to do about it.
-    function askAt(leaf, pos) {
+    function askAt(leaf, pos, cell) {
         var w = leaf.misspelt.filter(function(w) { return w.from <= pos && pos <= w.to })[0]
-        if (w) ask(leaf, w)
+        if (w) ask(leaf, w, cell)
         return !!w
     }
     // The one before the caret, or that it is in.
@@ -52,14 +55,15 @@ Item {
         var to = Emacs.isWordAt(t, p) ? Emacs.wordRight(t, p) : p, from = Emacs.wordLeft(t, to)
         if (from < to) ask(leaf, { from: from, to: Emacs.wordRight(t, from) })
     }
-    function ask(leaf, w) {
+    function ask(leaf, w, cell) {
         var text = leaf.plainText().substring(w.from, w.to)
         view.hub.direct("spelling", { word: text }, function(r) {
-            if (r.known && !r.own) return
+            if (r.known && !r.own) { if (cell) cell(); return }
             var g = leaf.ground, at = g.positionToRectangle(w.from)
             spelling.word = { leaf: leaf, from: w.from, to: w.to, text: text }
             spelling.offers = Array.prototype.slice.call(r.offers)
             spelling.own = r.own
+            spelling.cell = cell || null
             menu.active = 0
             menu.parent = g
             menu.x = at.x - 14
@@ -78,7 +82,7 @@ Item {
     function keep() { view.hub.direct("spelling", { word: word.text, own: !own }, again) }
     function run(i) {
         menu.close()
-        if (i < offers.length) put(offers[i]); else keep()
+        if (i < offers.length) put(offers[i]); else if (i === offers.length) keep(); else cell()
     }
     Popup {
         id: menu
@@ -109,8 +113,8 @@ Item {
                     id: row
                     required property string modelData
                     required property int index
-                    readonly property bool last: index === spelling.offers.length
-                    objectName: last ? "keepWord" : "offer"
+                    readonly property bool last: index >= spelling.offers.length
+                    objectName: index === spelling.offers.length ? "keepWord" : last ? "cellsHere" : "offer"
                     width: Math.max(200, own.implicitWidth); height: 28; radius: 6
                     color: index === menu.active ? view.th.hover : "transparent"
                     Label {
@@ -122,8 +126,8 @@ Item {
                         font.family: view.proseFont
                         font.pixelSize: 13
                     }
-                    // As wide as the widest, which is the last.
-                    Label { id: own; visible: false; leftPadding: 10; rightPadding: 10; text: spelling.items[spelling.items.length - 1]; font.family: view.proseFont; font.pixelSize: 13 }
+                    // As wide as the widest, which is what goes for the dictionary.
+                    Label { id: own; visible: false; leftPadding: 10; rightPadding: 10; text: spelling.items[spelling.offers.length] || ""; font.family: view.proseFont; font.pixelSize: 13 }
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true

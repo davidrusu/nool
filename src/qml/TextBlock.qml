@@ -561,7 +561,14 @@ FocusScope {
     // Somebody changed the rows or columns of a table that was being written in: what was on its way to a
     // cell that is gone goes on below it, and a row that was new here gets the cells it misses.
     property double typedAt: 0
-    function mendTable(within) {
+    // The row of a table the caret is in, and whether it was the last when it came there: { row, last }.
+    property var stood: null
+    function standIn(kept) {
+        var on = typeset ? Markup.rowAt(plainText(), blockEditor.cursorPosition) : null
+        if (on && stood && (kept || on.row === stood.row)) on.last = stood.last
+        stood = on
+    }
+    function mendTable(within, old) {
         var t = plainText(), p = blockEditor.cursorPosition, out = within && blockEditor.activeFocus ? Markup.outOfCells(t, p) : null
         if (out) {
             view.strayed = null
@@ -572,23 +579,8 @@ FocusScope {
             if (i >= 0 && i + 1 < view.flatLeaves.length) view.focusBlockAt(view.flatLeaves[i + 1].obj, 1e9)
             return
         }
-        var e = view.maps.rowed[object] ? Markup.evened(t, p) : null
+        var e = view.maps.rowed[object] ? Markup.evened(t, p, old) : null
         if (e) edit(e)
-    }
-    // Where a formula was begun whose end was not typed yet. Left with an amount in it, it is money.
-    property int begun: -1
-    function leaveFormula(done) {
-        if (begun < 0 || !Window.active) return
-        var t = plainText(), f = Markup.formulaAt(t, begun + 1, begun + 1), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
-        var p = blockEditor.cursorPosition, in_ = f && b > f.from && a < f.to
-        if (in_ && (a < b || !done && blockEditor.activeFocus)) return
-        begun = -1
-        var e = f && Markup.priced(t, f)
-        if (!e) return
-        e.caret = in_ ? p + 1 : p
-        // It is as long as it was.
-        var chosen = given
-        if (edit(e) && a < b) { blockEditor.select(a, b); given = chosen }
     }
     // The menu, if what was just typed asks for it.
     // Where the page is gone on with, when it is come back to.
@@ -651,9 +643,19 @@ FocusScope {
     }
     function toLink() {
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd
+        // (What find left chosen was not chosen to be linked.)
+        var hit = view.seeker.chosen
+        if (hit && hit.obj === object && hit.from === a && hit.to === b) return null
         return a < b && !view.pageReadOnly ? view.hub.based({ object: object, pos: a, end: b }) : null
     }
-    function linkOver(a, b, to, name) { edit({ pos: a, removed: b - a, inserted: '#link("' + to + '")[' + name + "]" }) }
+    function linkOver(a, b, to, name) {
+        // Of a list, each line on its own: it stays one.
+        var put = name.split("\n").map(function(line) {
+            var m = /^(\s*(?:(?:=+|[-+]|\d+\.) +(?:[\u2610\u2611] +)?)?)(.*?)(\s*\\?)$/.exec(line)
+            return m[2] === "" ? line : m[1] + '#link("' + to + '")[' + m[2] + "]" + m[3]
+        }).join("\n")
+        edit({ pos: a, removed: b - a, inserted: put })
+    }
     function follow(to, beside) {
         if (to.indexOf("nool:") === 0) view.goTo(to.substring(5), beside)
         else if (to.indexOf("y:") === 0) { view.trail.leave(); view.typst.goDown(Number(to.substring(2))) }
@@ -716,7 +718,8 @@ FocusScope {
         if (e) { apply(e); return }
         if (own || c && c.code || !Markup.foreign(t) || !view.mayEdit()) { pasteText(t, own); return }
         view.hub.call("as_typst", { text: t, formula: false }, function(r) {
-            pasteText(Array.prototype.join.call(r.blocks, "\n\n") || t)
+            // Between words, with the space it was taken with.
+            pasteText((/^ +(?=[^\n]*$)/.exec(t) || [""])[0] + (Array.prototype.join.call(r.blocks, "\n\n") || t.trim()))
         }, function() { pasteText(t) })
     }
     // Paragraphs are blocks of their own.
@@ -778,7 +781,6 @@ FocusScope {
         }, true)
     }
     function enterInPlace(soft) {
-        leaveFormula(true)
         var t = plainText(), a = blockEditor.selectionStart, b = blockEditor.selectionEnd
         var thing = typstFace.things.filter(function(x) { return x.from === a && x.to === b })[0]
         if (thing && a < b) {
@@ -794,8 +796,6 @@ FocusScope {
         // In a line there is no other line to a formula.
         var f = a === b ? Markup.formulaAt(t, a, a) : null
         var raw = f ? t.substring(f.from, f.to) : "", next = f && !soft && /(^|[^\\])(\\\\)*\\ ?$/.test(t.substring(f.from, a)), over = f && !soft && !next && /^\$\s+\S/.test(raw) && !Markup.isDisplay(raw)
-        var cost = f && !soft && view.mayEdit() ? Markup.money(t, a, "\n") : null
-        if (cost) { view.hub.together(function() { apply(cost); view.splitBlock(object, cost.split) }, true); return }
         if (f && !soft && !next && !over && !Markup.isDisplay(raw)) { moveTo(f.to); return }
         if (!view.mayEdit()) return
         // Behind a backslash is its next line.
@@ -826,6 +826,11 @@ FocusScope {
         if (!view.session.ready) return
         var some = blockEditor.activeFocus && blockEditor.selectionStart < blockEditor.selectionEnd
         var from = some ? blockEditor.selectionStart : 0, to = some ? blockEditor.selectionEnd : plainText().length
+        // One that is there and put away is what is asked for.
+        var there = some || !view.commentsShut ? null : view.plainList(view.comments).filter(function(c) {
+            return !c.resolved && c.messages.length > 0 && c.fragments.some(function(f) { return f.obj === object })
+        })[0]
+        if (there) { view.replyFocusTag = there.tag; view.askComments(); return }
         view.armCommentFocus()
         view.hub.addComment(object, from, to)
     }
@@ -833,12 +838,21 @@ FocusScope {
     readonly property bool chosenCode: faceOnly && !chosenPicture && typstFace.things.some(function(t) {
         return t.from === blockEditor.selectionStart && t.to === blockEditor.selectionEnd && !typstFace.isFormula(t)
     })
+    // Where it is, if it is all there is in the block: { x, w }, in the block.
+    function pictureSpan() {
+        var t = faceOnly && Markup.picture(textNow) ? typstFace.things[0] : null
+        return t ? { x: typstFace.mapToItem(leafRoot, t.x, 0).x, w: t.w } : null
+    }
     // Its width, or a caption for it.
     function shapePicture(how) {
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, raw = plainText().substring(a, b)
         var put = how === "caption" ? Markup.captioned(raw) : Markup.setWidth(raw, how)
         var says = a + put.lastIndexOf(Markup.CAPTION)
         apply({ pos: a, removed: b - a, inserted: put, from: how === "caption" ? says : a, to: how === "caption" ? says + Markup.CAPTION.length : a + put.length })
+    }
+    function halved() {
+        var t = plainText(), m = /^([\d.]+)%$/.exec(Markup.picture(t).width)
+        if (m) edit({ pos: 0, removed: t.length, inserted: Markup.setWidth(t, Math.min(100, 2 * m[1]) + "%") })
     }
     // To write on in it: the caret behind what is there.
     function intoFormula(f) { moveTo(f.from + Math.max(1, plainText().substring(f.from, f.to).replace(/\s*\$$/, "").length)) }
@@ -965,6 +979,9 @@ FocusScope {
             // A part of it is but words; to its end it is that with what is there.
             b = all.to
             if (all.to === t.length) a = all.from
+            // Of some items the first is one too.
+            var head = Markup.lineMark(t, a), many = t.substring(a, b).indexOf("\n") > 0
+            if (head && many && head.mark[0] !== "=" && a > head.from && a <= head.to && event.matches(StandardKey.Copy)) a = Markup.lineStart(t, a)
             view.emacsLast = ""
             view.kill(t.substring(a, b), false, !Markup.cellAt(t, a, b) || !Markup.cellAt(t, a, b).code, function(from, to) { return leafRoot.says(a + from, a + to) })
             if (event.matches(StandardKey.Cut)) cut(a, b)
@@ -988,7 +1005,7 @@ FocusScope {
         }
         if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
             var by = event.key === Qt.Key_Tab ? 1 : -1
-            apply(Markup.nextCell(t, a, by) || Markup.indent(t, p, by))
+            apply(Markup.nextCell(t, a, by, stood !== null && stood.last) || Markup.indent(t, p, by))
             return true
         }
         if (cmd !== "" || (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
@@ -1014,8 +1031,6 @@ FocusScope {
             stepping = false
         }
         if (a !== b) {
-            // Over what a new cell says by itself it is but begun.
-            if (c === "$" && given === a + ":" + b) begun = a
             if ("*_`$".indexOf(c) >= 0 && !f) formatInPlace({ "*": "bold", "_": "italic", "`": "code", "$": "math" }[c])
             else cut(a, b, c)
             return true
@@ -1023,11 +1038,10 @@ FocusScope {
         // Not of the dollar that ends the formula.
         if (c === "\\" && f && t[p] === "$" && t[p - 1] !== "\\") return apply({ pos: p, removed: 0, inserted: "\\ ", caret: p + 1 })
         if (c === " " && Markup.endsIndex(t, p)) return apply({ pos: p + 1, removed: 0, inserted: " ", caret: p + 2 })
-        if (c === "$") {
-            var d = Markup.dollar(t, p)
-            begun = d.inserted === "$$" ? p : -1
-            return apply(d)
-        }
+        if (c === "$") return apply(Markup.dollar(t, p))
+        // A price: $5. Or one in other words: 5 $ each.
+        if (f && f.to - f.from === 2 && (/\d/.test(c) || c === " " && /\d ?$/.test(t.substring(0, f.from))))
+            return apply({ pos: f.from, removed: 2, inserted: "\\$" + c, caret: f.from + 3 })
         // After a word it may have been a function after all.
         var call = a === b && (c === "[" || c === "(") && /\\#(footnote|link|super|sub|h|cite|highlight|text|emph|strong|underline|strike)$/.exec(t.substring(0, p))
         if (call) {
@@ -1037,6 +1051,7 @@ FocusScope {
         // Its end is there already.
         if (a === b && c === "]" && t[p] === "]" && /#[\w.-]+(\([^()]*\))?\[[^\[\]]*$/.test(t.substring(0, p))) { moveTo(p + 1); return true }
         // Code is written as code.
+        if (c === "#" && Markup.inAddress(t, p)) return apply(Markup.typed(t, p, c))
         if (c === "#" && !f && Markup.isWord(t[p - 1])) return apply(Markup.change(t, p, p, "\\#"))
         if (c === "#" && !f) {
             apply({ pos: p, removed: 0, inserted: "#", caret: p + 1 })
@@ -1622,7 +1637,6 @@ FocusScope {
         var backwards = blockEditor.cursorPosition === blockEditor.selectionStart
         var c = moved(blockEditor.cursorPosition)
         mark = mark < 0 ? -1 : moved(mark)
-        begun = begun < 0 ? -1 : moved(begun)
         view.picked.shift(object, moved)
         if (view.slashMenu.visible && view.slashMenu.target === leafRoot)
             view.slashMenu.startPos = moved(view.slashMenu.startPos)
@@ -1657,7 +1671,7 @@ FocusScope {
             view.strayed.twin = twin
             view.strayedTo()
         }
-        if (typeset && !view.pageReadOnly) Qt.callLater(mendTable, alone && Markup.inTable(old, was))
+        if (typeset && !view.pageReadOnly) { if (stood) standIn(true); Qt.callLater(mendTable, alone && Markup.inTable(old, was), old) }
     }
 
     // drop-edge indicator lines (driven by view.hoverDrop)
@@ -1940,15 +1954,15 @@ FocusScope {
                         }
                         view.queueAnnounce(leafRoot.origin, cursorPosition, leafRoot.object)
                         view.revealCaret(leafRoot.ground)
-                    } else { view.hints.leave(leafRoot); if (leafRoot.begun >= 0) Qt.callLater(leafRoot.leaveFormula) }
+                    } else view.hints.leave(leafRoot)
                     onCursorPositionChanged: if (activeFocus) {
                         leafRoot.keepPlace()
-                        if (leafRoot.begun >= 0) Qt.callLater(leafRoot.leaveFormula)
                         if (!leafRoot.applyingRemote) {
                             // (Or all there was to see of it, as the last letters are still being drawn.)
                             leafRoot.atEnd = cursorPosition === length || leafRoot.faceOnly && cursorPosition === typstFace.edge(true)
                             leafRoot.pendingCaret = -1  // moved on by hand
                             if (!leafRoot.stepping) leafRoot.marking = false
+                            leafRoot.standIn(false)
                         }
                         view.queueAnnounce(leafRoot.origin, cursorPosition, leafRoot.object)
                         view.revealCaret(leafRoot.ground)
@@ -2190,6 +2204,13 @@ FocusScope {
                                 && (!leafRoot.inPlace || Markup.fencedAt(leafRoot.plainText(), cursorPosition))) {
                             event.accepted = true
                             view.hub.together(function() { leafRoot.fence(); view.splitBlock(leafRoot.object, length) }, true)
+                            return
+                        }
+                        // And out of a table.
+                        if (leafRoot.inPlace && (event.modifiers & Qt.ControlModifier) && view.mayEdit() && leafRoot.stood) {
+                            event.accepted = true
+                            if (view.leafIndex(leafRoot.object) + 1 < view.flatLeaves.length && Markup.endsAlone(leafRoot.plainText())) view.openBlock(leafRoot.object)
+                            else view.splitBlock(leafRoot.object, length)
                             return
                         }
                         // Some code in a paragraph is done with it.
@@ -2447,8 +2468,26 @@ FocusScope {
                         property double last: 0
                         property int presses: 0
                         property var formula: null  // pressed, and not dragged from
+                        // A picture that has the block to itself is moved by itself.
+                        property var grabbed: null  // where it was pressed
+                        readonly property bool dragging: pressed && grabbed !== null && view.dragOrigin === leafRoot.origin
+                        function track(mouse) {
+                            var p = mapToItem(view, mouse.x, mouse.y)
+                            view.dragGhost.x = p.x
+                            view.dragGhost.y = p.y
+                            return p
+                        }
+                        onReleased: function(mouse) {
+                            if (dragging) { var p = track(mouse); view.finishBlockDrag(p.x, p.y) }
+                            grabbed = null
+                        }
+                        onCanceled: {
+                            if (dragging) { view.dragOrigin = ""; view.hoverDrop = null }
+                            grabbed = null
+                        }
                         onPressed: function(mouse) {
                             formula = null
+                            grabbed = null
                             var x = mouse.x - 6, pos = typstFace.positionAt(x, mouse.y), was = leafRoot.selectionAnchor()
                             var to = typstFace.linkAt(x, mouse.y), cmd = (mouse.modifiers & Qt.ControlModifier) !== 0
                             if (to !== "" && (cmd || /^(nool|y):/.test(to) && (view.pageReadOnly || to[0] !== "y" || !Markup.refAt(leafRoot.textNow, pos)))) {
@@ -2465,6 +2504,7 @@ FocusScope {
                             last = Date.now()
                             var focused = blockEditor.activeFocus, thing = typstFace.thingAt(x, mouse.y)
                             if (thing && typstFace.isFormula(thing)) { if (presses === 1) formula = thing; thing = null }
+                            if (thing && !view.pageReadOnly && !(mouse.modifiers & Qt.ShiftModifier) && leafRoot.pictureSpan()) grabbed = { x: mouse.x, y: mouse.y }
                             blockEditor.forceActiveFocus()
                             leafRoot.marking = false
                             anchor = focused && (mouse.modifiers & Qt.ShiftModifier) ? was : pos
@@ -2487,6 +2527,15 @@ FocusScope {
                             else leafRoot.pick(anchor, pos)
                         }
                         onPositionChanged: function(mouse) {
+                            if (grabbed) {
+                                if (view.dragOrigin === "" && Math.abs(mouse.x - grabbed.x) + Math.abs(mouse.y - grabbed.y) > 8 && presses === 1) {
+                                    view.dragFrom = track(mouse).x
+                                    view.dragged = []
+                                    view.dragOrigin = leafRoot.origin
+                                }
+                                if (dragging) { var p = track(mouse); view.updateBlockDragHover(p.x, p.y) }
+                                return
+                            }
                             if (!pressed || presses > 1 || view.picked.active) return
                             var pos = typstFace.positionAt(mouse.x - 6, mouse.y)
                             if (pos !== anchor) { formula = null; leafRoot.pick(anchor, pos) }
@@ -2501,8 +2550,9 @@ FocusScope {
                     onPressed: function(mouse) {
                         var at = mapToItem(leafRoot.ground, mouse.x, mouse.y)
                         var pos = leafRoot.ground.positionAt(at.x, at.y)
-                        if (view.spelling.askAt(leafRoot, pos)) return
-                        if (leafRoot.faceOnly && !view.pageReadOnly && typstFace.cellAt(at.x, at.y)) view.cellMenu.openFor(leafRoot, pos, leafRoot.ground, at.x, at.y)
+                        var cell = leafRoot.faceOnly && !view.pageReadOnly && typstFace.cellAt(at.x, at.y) ? function() { view.cellMenu.openFor(leafRoot, pos, leafRoot.ground, at.x, at.y) } : null
+                        if (view.spelling.askAt(leafRoot, pos, cell)) return
+                        if (cell) cell()
                         else mouse.accepted = false
                     }
                 }

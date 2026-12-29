@@ -16,7 +16,17 @@ Rectangle {
     // The cards stay when something is said in one: who writes there goes on.
     property var tags: []
     readonly property string all: view.threads.map(function(c) { return c.tag }).join(" ")
-    onAllChanged: tags = all === "" ? [] : all.split(" ")
+    // Nor does one move from under the pointer: a new one is below them till that is gone.
+    onAllChanged: order()
+    HoverHandler { id: over; onHoveredChanged: commentsRail.order() }
+    function order() {
+        var now = all === "" ? [] : all.split(" ")
+        if (over.hovered) {
+            var were = tags.filter(function(t) { return now.indexOf(t) >= 0 })
+            now = were.concat(now.filter(function(t) { return were.indexOf(t) < 0 }))
+        }
+        if (now.join(" ") !== tags.join(" ")) tags = now
+    }
 
     // What is commented on, in a line: a figure by its caption, and not by its code.
     function brief(quote) {
@@ -203,7 +213,7 @@ Rectangle {
                     Label {
                         objectName: "commentGone"
                         visible: commentCard.gone
-                        text: "this text was removed"
+                        text: "what this was about is gone"
                         color: view.th.dimmer; font.family: view.proseFont; font.pixelSize: 11
                     }
                     RowLayout {

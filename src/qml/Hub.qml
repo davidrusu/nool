@@ -29,7 +29,7 @@ QtObject {
         if (!view.session.ready || !view.session.backend || typeof view.session.backend[method] !== "function")
             return
         // Refused here: the hub would only say so after the change had shown.
-        if ((view.readOnly && edits.test(method)) || ((view.shownVersion !== "" || view.trashed.on) && pageEdits.test(method))) {
+        if ((view.readOnly && edits.test(method)) || ((view.shownVersion !== "" || view.trashed.on) && pageEdits.test(method) && !(args && args.canvas) && method !== "undo_group")) {
             view.sayReadOnly()
             if (onErr) onErr({ kind: "domain", code: "read-only", message: "", detail: "" })
             return

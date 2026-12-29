@@ -45,6 +45,7 @@ Panel {
     function ask() {
         note.text = ready && ready.note || ""
         changes = []
+        told = false
         known = false
         commits = []
         open()
@@ -74,6 +75,7 @@ Panel {
         hub.call(method, args, function() { rp.view.toast.show(what, rp.th.accent); rp.close() },
                  function(e) { rp.problem = rp.said(e) })
     }
+    property bool told: false
     // What is committed is what the list shows: written in since it was read, it is shown first.
     function commit() {
         // (Of a first commit there is no list: it is all new.)
@@ -83,7 +85,8 @@ Panel {
         reading = false
         hub.direct("page_changes", args, function(r) {
             if (!rp.opened) return
-            if (rp.take(r.changes || [])) rp.problem = "somebody wrote in it just now. look again, then commit."
+            // Once it was said, what is there now is what is meant: they may never stop.
+            if (rp.take(r.changes || []) && !told) { rp.told = true; rp.problem = "somebody wrote in it just now. look again: Return commits what is there then." }
             else rp.act("commit_page", {}, "committed")
         }, function(e) { rp.problem = rp.said(e) })
     }

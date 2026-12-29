@@ -91,6 +91,16 @@ TestCase {
         compare(did("ab", Markup.setLine("ab", 1, "=")), "= ab")
         compare(did("= ab", Markup.setLine("= ab", 3, "=")), "ab")
         compare(did("- a", Markup.indent("- a", 3, 1)), "  - a")
+        var n = Markup.indent("1. a\n2. b\n3. c", 9, 1)
+        compare(did("1. a\n2. b\n3. c", n), "1. a\n  + b\n+ c"); compare(n.caret, 10)
+        // Another's row below is not gone into, and a figure gets a row before its caption.
+        var g = "#table(\n  columns: (auto, auto),\n  [a], [b],\n  [c], [d],\n)", p = g.indexOf("[b") + 2
+        compare(did(g, Markup.nextCell(g, p, 1, true)), g.replace("[d]", "[d],\n  [], []")); compare(Markup.nextCell(g, p, 1).inserted, "")
+        var f = "#figure(table(columns: 2, [a], [b]), caption: [c])"
+        compare(did(f, Markup.nextCell(f, f.indexOf("[b]") + 2, 1)), "#figure(table(columns: 2, [a], [b],\n  [], []), caption: [c])")
+        // A row that was new here as a column went.
+        var had = "#table(\n  columns: (auto, auto, auto),\n  [a], [x], [b],\n  [1], [2], [3],\n)", has = "#table(\n  columns: (auto, auto),\n  [a], [b],\n  [1], [2], [3],\n)"
+        compare(Markup.taken(has, Markup.evened(has, 45, had).steps), "#table(\n  columns: (auto, auto),\n  [a], [b],\n  [1], [3],\n)")
         compare(did("a\nb", Markup.eachLine("a\nb", 0, 3, function(l) { return Markup.asItem(l, "-") })), "- a\n- b")
         verify(Markup.isItem("3. x", "+") && !Markup.isItem("= x", "-"))
     }
@@ -227,6 +237,7 @@ TestCase {
     }
     // And back.
     function test_plain_text_for_elsewhere() {
+        compare(Markup.bareText("So #align(center, image(\"a.png\")) it is"), "So  it is")
         compare(Markup.bareText("= A *b*\n\nmail jo\\@x.org \\#12, \\$5 \\\n- *it* _is_ `raw_x` $x^2$ #link(\"https://x.org\")[here] <l>"), "A b\n\nmail jo@x.org #12, $5\n- it is raw_x $x^2$ here (https://x.org) ")
         compare(Markup.bareText("#table(\n  columns: 2,\n  table.header([*A*], [B]),\n  [1], [2 \\$],\n)"), "A\tB\n1\t2 $")
         compare(Markup.bareText("+ a\n+ b\n\n#line(length: 100%)"), "1. a\n2. b\n\n---")
@@ -274,24 +285,20 @@ TestCase {
         compare(did("---", Markup.enter("---", 3)), "#line(length: 100%)")
         compare(write("``|", "`"), "```\n```")
         // What is only text to its writer.
-        compare(write("for $5 and|$", " "), "for \\$5 and ")
-        compare(write("for $1,000.|$", " "), "for \\$1,000. ")
-        compare(write("pay $15 now.|$", " "), "pay \\$15 now. "); compare(write("$5 & tubes|$", " "), "\\$5 & tubes "); compare(write("$30 later,|$", " "), "\\$30 later, ")
-        compare(Markup.money("$2 x$", 4, " "), null); compare(Markup.money("$3 frac$", 7, " "), null)
-        compare(Markup.money("$2 pi$", 5, " "), null)
-        compare(Markup.money("$5$", 2, " "), null)
         compare(write("takes ~|", "5"), "takes \\~5")
+        compare(write("T~|", "4"), "T\\~4"); compare(write("see https://x.org/~|", "a"), "see https://x.org/~a"); compare(write("see https://x.org/a|", "_"), "see https://x.org/a_")
+        // A price is closed by a second dollar, and is a formula then.
+        function dollar(t) { var p = at(t); return did(p.t, Markup.dollar(p.t, p.i)) }
+        compare(dollar("of \\$2 pi|"), "of $2 pi$"); compare(dollar("\\$2 x\\_1|"), "$2 x_1$"); compare(dollar("\\$5 and \\$2x|"), "\\$5 and $2x$")
+        compare(dollar("\\$20 and |"), "\\$20 and $$"); compare(dollar("\\$20-|"), "\\$20-$$"); compare(dollar("\\$20/|"), "\\$20/$$"); compare(dollar("about ~|"), "about \\~$$")
+        // Letters between < and > are a label only behind what can have one.
+        compare(write("need <x|", ">"), "need \\<x>"); compare(write("a<b|", ">"), "a\\<b>"); compare(write("so <|", "5"), "so \\<5"); compare(write("to <tomas|", "@"), "to \\<tomas\\@")
+        compare(Markup.typed("$ x $ <eq", 9, ">"), null); compare(Markup.typed("= Two <two", 10, ">"), null)
         compare(write("1:2 ~|", " "), "1:2 \\~ ")
-        // An amount whose formula nobody closed.
-        function left(t) { var e = Markup.priced(t, Markup.formulaAt(t, t.indexOf("$") + 1, t.indexOf("$") + 1)); return e ? did(t, e) : t }
-        compare(left("was $12$"), "was \\$12"); compare(left("$7.50$ each"), "\\$7.50 each"); compare(left("$5.$"), "\\$5."); compare(left("$3-4k$"), "\\$3-4k")
-        compare(left("$2 x$"), "$2 x$"); compare(left("$2x$"), "$2x$"); compare(left("$$"), "$$")
         compare(Markup.formula("salinity"), '$"salinity"$'); compare(Markup.formula("alpha"), "$alpha$"); compare(Markup.formula("x^2"), "$x^2$"); compare(Markup.formula("x"), "$x$")
         compare(write("ana|", "@"), "ana\\@")
         compare(write("and/|", "/"), "and/\\/")
         compare(Markup.typed("https:/", 7, "/"), null)
-        compare(write("for $5 to|$", " "), "for \\$5 to ")
-        compare(write("the <draft>|", " "), "the \\<draft> ")
         compare(Markup.typed("= Two <two>", 11, " "), null)
         compare(Markup.typed("so $x$ <two>", 12, " "), null)
     }

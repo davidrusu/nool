@@ -13,6 +13,7 @@ Popup {
     property real wide: 560
     readonly property real room: parent ? parent.height - y - 24 : 600  // the tallest it may be
     onSpaceChanged: close()
+    onAboutToHide: view.stayPut()
     onClosed: view.takeKeys()
 
     parent: view

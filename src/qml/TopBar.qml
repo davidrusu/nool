@@ -156,10 +156,11 @@ Rectangle {
             color: view.th.card
             Label { id: napRow; anchors.centerIn: parent; text: "offline"; color: view.th.dim; font.pixelSize: 12
                     font.family: view.proseFont }
-            HoverHandler { id: napHover }
+            HoverHandler { id: napHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: if (view.session.backend && view.session.backend.offline) view.hub.setOffline(false) }
             ToolTip.visible: napHover.hovered
             ToolTip.delay: 600
-            ToolTip.text: "edits are saved here and sync when you're back"
+            ToolTip.text: "edits are saved here and sync when you're back" + (view.session.backend && view.session.backend.offline ? ": click to go online" : "")
         }
         Tools { visible: !view.whole.two && view.joinedSpace !== ""; view: topBar.view }
         // Lights on / lights off.

@@ -794,6 +794,11 @@ Rectangle {
     // nothing is said yet is only for whom is about to.
     property var stayed: ({})
     readonly property bool commentsShut: whole.commentsShut || commentsWait
+    // Who was writing in one is back on the page.
+    onCommentsShutChanged: {
+        var it = root.Window.activeFocusItem
+        if (commentsShut && it && it.objectName === "replyField") { leaveWriting(); takeKeys() }
+    }
     property bool commentsWait: false  // on this page, until they are asked for
     property string threadLit: ""  // the one that is pointed at
     property bool showResolved: false
@@ -1458,6 +1463,9 @@ Rectangle {
     property var pendingFocusRestore: null
     // Set while the caret is placed without following it.
     property bool keepScroll: false
+    // The keyboard goes back to where the caret is, and the page is not taken there.
+    function stayPut() { keepScroll = true; putting.restart() }
+    Timer { id: putting; interval: 60; onTriggered: root.keepScroll = false }
     // The block last dropped, until the hub puts the caret in it: it is under the
     // pointer, so the page stays where it is.
     property string droppedObj: ""
@@ -1620,12 +1628,12 @@ Rectangle {
         hub.call("follow_caret", { object: s.object, base: s.base, caret: s.caret }, function(r) {
             s.asked = 0
             if (strayed !== s || !r) return
-            // Two wrote the same where it stood: which is ours the hub tells.
-            if (!r.object && s.twin) {
-                strayed = null
-                if (!s.on && editSeq === seq && r.caret !== undefined && (on = caretBlock()) && on.object === s.at && on.caretPos() === s.pos && r.caret !== s.pos) on.moveTo(r.caret)
-                return
+            // Two wrote the same where it stood, or in several places at once: where it is the hub tells.
+            if (!r.object && !s.on && s.at === s.object && editSeq === seq && r.caret !== undefined && (on = caretBlock()) && on.object === s.at && on.caretPos() === s.pos && r.caret !== s.pos) {
+                on.moveTo(r.caret)
+                s.pos = r.caret
             }
+            if (!r.object && s.twin) { strayed = null; return }
             s.base = r.now || s.base
             // Nowhere: it was not carried off, or the word of that is still to come.
             // Nor was it by now: from here on it goes with what has been written since.
@@ -1869,8 +1877,11 @@ Rectangle {
     function leafEdgeFor(l, x, y) {
         // Beside it is at its ends, and only once it has been taken sideways:
         // the handle is at the left end, and up and down from there is only that.
-        var pt = l.mapFromItem(root, x, y), end = Math.min(l.width * 0.2, 90)
-        if (pt.x < Math.max(end, 90) && x - dragFrom > 60) return "left"
+        var pt = l.mapFromItem(root, x, y), end = Math.min(l.width * 0.2, 90), it = l.pictureSpan(), by = Math.abs(x - dragFrom) > 60
+        // Of a picture they are its own, however small it is.
+        if (it && by && pt.x < it.x + it.w * 0.25) return "left"
+        if (it && by && pt.x > it.x + it.w * 0.75) return "right"
+        if (pt.x < Math.max(end, 90) && by) return "left"
         if (pt.x > l.width - end) return "right"
         return pt.y < l.height / 2 ? "top" : "bottom"
     }
@@ -1899,14 +1910,19 @@ Rectangle {
         moved = { obj: droppedObj, at: Date.now() }
         hold()
         if (l ? all.indexOf(l.origin) >= 0 : !below) return
+        // Beside each other, two pictures are as large as they were: of a half they take twice as much.
+        var own = nodeByOrigin[src] ? leafOf(nodeByOrigin[src].obj) : null, halves = l && own && all.length === 1 && (edge === "left" || edge === "right") && alone(l) && alone(own) ? [l, own] : []
         hub.together(function() {
+            halves.forEach(function(h) { h.halved() })
             all.forEach(function(one, i) {
                 if (!l) hub.dropToEnd(one)  // below the last block, inside the document column
                 else if (i === 0) hub.dropBlock(one, l.origin, edge)
                 else hub.dropBlock(one, all[i - 1], "bottom")
             })
-        }, all.length > 1)
+        }, all.length > 1 || halves.length > 0)
     }
+    // A picture that has the page's width to itself.
+    function alone(l) { return l.pictureSpan() !== null && l.width > blocksHost.width * 0.9 }
     function pageRowUnder(x, y) {
         var hit = null
         root.maps.pageRowRegistry.forEach(function(r) {
@@ -2574,7 +2590,8 @@ Rectangle {
                         // Those that are shut away still wait for an answer.
                         Label {
                             objectName: "openComments"
-                            readonly property int count: root.comments.length - root.resolvedCount
+                            // (One that somebody has only begun is not told yet.)
+                            readonly property int count: root.plainList(root.comments).filter(function(c) { return !c.resolved && (c.messages.length > 0 || c.tag === root.newComment) }).length
                             visible: count > 0 ? root.commentsShut && !root.trashed.on : root.resolvedCount > 0 && (root.commentsShut || root.threads.length === 0) && !root.trashed.on
                             leftPadding: 14
                             text: count === 1 ? "1 comment" : count > 0 ? count + " comments" : root.resolvedCount + " resolved"

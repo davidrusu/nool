@@ -12,6 +12,7 @@ Rectangle {
     objectName: "seeker"
     property var from: null      // { i, pos }: where the caret was, and with C-Space
     property var mark: null      // { obj, pos }: what is chosen from
+    property var chosen: null    // what it left chosen: { obj, from, to }
     property real scrolled: 0    // and how far down
     property var at: null        // the match shown: { i, pos, end, n }, the n-th
     property var texts: []       // of each block { said: { text, at }, source: the same of all of it }
@@ -121,24 +122,28 @@ Rectangle {
     // Where the caret goes: over the match, in the direction looked.
     function point() { return { obj: view.flatLeaves[at.i].obj, pos: seekField.dir > 0 ? at.end : at.pos } }
     function away() {
+        chosen = null
         visible = false
         light()
         at = null; all = []; lit = null
     }
     // Leaves the caret at the match, or where it was.
     function done(keep) {
+        if (!at) keep = false
         var n = view.flatLeaves[from.i], to = keep && at ? point() : n ? { obj: n.obj, pos: from.pos } : null
         var open = keep ? lit : null, m = mark, word = keep && at && stays ? { from: at.pos, to: at.end } : null
         if (seekField.text !== "") before = seekField.text
         if (lit && !open) lit.opened = false
         away()
+        // Nothing was found, or wanted: the page stays as it is read.
+        if (!keep) view.stayPut()
         if (!to) { view.picked.clear(); view.focusEditor(); return }
         if (open) open.open()
         if (m) { view.picked.carry = true; view.picked.set(m, to) }
         else { if (view.picked.active) view.picked.clear(); view.focusBlockAt(to.obj, to.pos) }
         // Found by ⌘F it is chosen, to be written over.
         var on = !m && word ? view.leafOf(to.obj) : null
-        if (on && on.typeset) on.pick(word.from, word.to)
+        if (on && on.typeset) { on.pick(word.from, word.to); chosen = { obj: to.obj, from: word.from, to: word.to } }
         // (Not where a page only was as it sprang back.)
         var f = view.docScroll.contentItem
         if (!keep) f.contentY = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), scrolled))

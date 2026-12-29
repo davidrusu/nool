@@ -415,7 +415,7 @@ function outOfCells(t, p) {
 }
 // A row of a table has as many cells as the others, each on a line of its own: what makes it so, with
 // the caret still where it is in the text. Or null.
-function evened(t, p) {
+function evened(t, p, old) {
     var g = tableAt(t, p, true)
     if (!g) return null
     var rows = []
@@ -423,17 +423,32 @@ function evened(t, p) {
         if (i === 0 || t.substring(g.cells[i - 1].to, c.from).indexOf("\n") >= 0) rows.push([])
         rows[rows.length - 1].push(c)
     })
+    // One with a cell for a column that has been taken out since.
+    var was = old ? tableAt(old, g.from + 1, true) : null, steps = []
+    // Who did not have the row yet leaves it to the one who made it.
+    var mine = function(r) { return !old || old.indexOf(t.substring(r[0].from - 1, r[r.length - 1].to + 1)) >= 0 }
+    if (was && was.from === g.from && was.wide === g.wide + 1 && rows[0].length === g.wide) {
+        var says = function(s, c) { return s.substring(c.from, c.to) }, col = rows[0].findIndex(function(c, i) { return says(t, c) !== says(old, was.cells[i]) })
+        if (col < 0) col = g.wide
+        rows.slice(1).reverse().forEach(function(r) {
+            if (r.length !== was.wide || !mine(r)) return
+            var from = col === 0 ? r[0].from - 1 : r[col - 1].to + 1
+            steps.push({ pos: from, removed: (col === 0 ? r[1].from - 1 : r[col].to + 1) - from, inserted: "" })
+        })
+        return steps.length === 0 ? null : { steps: steps, caret: steps.reduce(function(q, s) { return s.pos + s.removed <= p ? q - s.removed : s.pos < p ? s.pos - 1 : q }, p) }
+    }
     var full = rows.filter(function(r) { return r.length === g.wide }), short = rows.filter(function(r) { return r.length < g.wide })
     if (short.length === 0 || short.length + full.length < rows.length || full.length < short.length) return null
     // Where the others have nothing yet is the new column.
-    var none = function(c) { return c.from === c.to }, steps = []
+    var none = function(c) { return c.from === c.to }
     var bare = full[0].map(function(c, i) { return i }).filter(function(i) { return full.every(function(r) { return none(r[i]) }) })
-    short.reverse().forEach(function(r) {
+    short.reverse().filter(mine).forEach(function(r) {
         for (var k = g.wide - r.length; k > 0; k--) {
             var at = bare.length >= k ? bare[k - 1] - (k - 1) : r.length, to = at <= 0 ? r[0].from - 1 : r[Math.min(at, r.length) - 1].to + 1
             steps.push({ pos: to, removed: 0, inserted: at <= 0 ? "[], " : ", []" })
         }
     })
+    if (steps.length === 0) return null
     steps.sort(function(x, y) { return y.pos - x.pos })
     return { steps: steps, caret: steps.reduce(function(q, s) { return s.pos < p ? q + s.inserted.length : q }, p) }
 }
@@ -454,9 +469,18 @@ function least(pos, was, put) {
     return [{ pos: pos, removed: was.length, inserted: put }]
 }
 // Tab in a table: the next cell, chosen; behind the last one, a new row.
-function nextCell(t, p, by) {
+// `own`: the row was the last one when the caret came into it, so what is below it now is somebody else's.
+function nextCell(t, p, by, own) {
     var k = callAt(t, p, p)
     if (!k || !/^#(table|grid|figure)\b/.test(k.raw)) return null
+    var g = by > 0 ? tableAt(t, p) : null, at = g ? g.cells.findIndex(function(c) { return c.from <= p && p <= c.to }) : -1
+    if (at >= 0 && (at === g.cells.length - 1 || own && (at + 1) % g.wide === 0)) {
+        var end = g.cells[g.cells.length - 1].to + 1
+        // Under a heading, and not in it.
+        var closed = g.cells.length === g.wide && /table\.header\([^)]*$/.test(t.substring(g.columns.to, g.cells[0].from)) && /^\s*,?\s*\)/.exec(t.substring(end))
+        if (closed) end += closed[0].length
+        return { pos: end, removed: 0, inserted: ",\n  " + new Array(g.wide + 1).join("[], ").slice(0, -2), caret: end + 5, row: true }
+    }
     var all = cells(k.raw), n = all.findIndex(function(c) { return k.from + c.from <= p && p <= k.from + c.to })
     if (n < 0) return null
     var to = all[n + by]
@@ -465,12 +489,14 @@ function nextCell(t, p, by) {
         var m = /^([*_]?)[^*_]*\1$/.exec(k.raw.substring(to.from, to.to)), in_ = m ? m[1].length : 0
         return { pos: p, removed: 0, inserted: "", caret: p, from: k.from + to.from + in_, to: k.from + to.to - in_ }
     }
-    var g = tableAt(t, p)
-    if (by < 0 || !g) return { pos: p, removed: 0, inserted: "", caret: p }
-    var row = [], end = k.from + all[n].to + 1
-    for (var i = 0; i < g.wide; i++) row.push("[]")
-    var put = ",\n  " + row.join(", ")
-    return { pos: end, removed: 0, inserted: put, caret: end + 5, row: true }
+    return { pos: p, removed: 0, inserted: "", caret: p }
+}
+// The row of its table that `p` is in: { row, last }, or null.
+function rowAt(t, p) {
+    var g = tableAt(t, p), n = g ? g.cells.findIndex(function(c) { return c.from <= p && p <= c.to }) : -1
+    if (n < 0) return null
+    var row = Math.floor(n / g.wide)
+    return { row: row, last: (row + 1) * g.wide === g.cells.length }
 }
 function without(tokens, a, b) {
     var open = [], keep = tokens.map(function(k) { return k.kind === "at" || k.to <= a || k.from >= b })
@@ -606,6 +632,11 @@ function dollar(t, p) {
     // `$$x$$`, by habit.
     var before = formulaAt(t, p - 1, p - 1)
     if (before && isDisplay(t.substring(before.from, before.to))) return over
+    // The end of what began with a number: a formula after all, and no price. (Not of $20-$30.)
+    var m = /^[^]*\\\$(\d(?:[^$\n]*[^$\s\\,;:(=+\/-])?)$/.exec(t.substring(lineStart(t, p), p))
+    if (m) return { pos: p - m[1].length - 2, removed: m[1].length + 2, inserted: "$" + m[1].replace(/\\([\\#$*_`<>@~\[\]\/])/g, "$1") + "$" }
+    // About $20: no space that keeps two words together.
+    if (/(^|[^\\~])~$/.test(t.substring(0, p))) return { pos: p - 1, removed: 1, inserted: "\\~$$", caret: p + 2 }
     return { pos: p, removed: 0, inserted: "$$", caret: p + 1 }
 }
 function enter(t, p) {
@@ -666,7 +697,13 @@ function ticked(t, p) {
 function indent(t, p, by) {
     var m = lineMark(t, p), s = lineStart(t, p)
     if (!m || m.mark[0] === "=") return null
-    if (by > 0) return { pos: s, removed: 0, inserted: "  ", caret: p + 2 }
+    if (by > 0) {
+        // Typed as 2., it is the first of its own there, and the ones below go on without it.
+        if (!/^\d/.test(m.mark) || !/(^|\n)[ \t]*(\d+\.|\+) [^\n]*\n$/.test(t.substring(0, s))) return { pos: s, removed: 0, inserted: "  ", caret: p + 2 }
+        var below = /^(\n[ \t]*(\d+\.|\+|-) [^\n]*)*/.exec(t.substring(lineEnd(t, p)))[0], to = lineEnd(t, p) + below.length
+        var put = "  " + t.substring(s, to).replace(/(^|\n)([ \t]*)\d+\. /g, "$1$2+ ")
+        return { pos: s, removed: to - s, inserted: put, caret: Math.max(m.from, p - m.mark.length + 1) + 2 }
+    }
     var n = Math.min(2, m.indent.length)
     return n === 0 ? null : { pos: s, removed: n, inserted: "", caret: Math.max(s, p - n) }
 }
@@ -796,16 +833,6 @@ function raw(t, a, b) {
     return { pos: a, removed: b - a, inserted: "`" + s + "`", from: a + 1, to: b + 1 }
 }
 
-// `$5 and `, `$5. `: money, and no formula, once the space is typed.
-function money(t, p, c) {
-    var f = c === " " || c === "\n" ? formulaAt(t, p, p) : null, m = f && p === f.to - 1 ? t.substring(f.from + 1, p) : ""
-    // An amount, and a word that is no name in a formula: 5 now, 5 & tubes, 5, that.
-    var w = /^\d[\d.,]*[kKmMbB%]?(?:[.!?]|[,;:)]?(?: [&+\/-])? \(?([A-Za-z\u00C0-\u024F]+)['\u2019]?[a-z]*[.,;:!?)]?)$/.exec(m)
-    if (!w || w[1] && (w[1].length < 2 && !/^[aI]$/.test(w[1]) || !/^(in|or|and|of|to|a|I)$/.test(w[1]) && SIGNS.test(w[1]))) return null
-    // Return parts the paragraph there.
-    if (c === "\n") return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m, caret: f.from + m.length + 2, split: f.from + m.length + 2 }
-    return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m + " ", caret: f.from + m.length + 3 }
-}
 // Behind an equation it is behind its label.
 function pastLabel(t, p) { return t[p - 1] === "$" ? behindLabel(t, p) : p }
 function behindLabel(t, p) { var m = /^\s*<[\w:.-]+>/.exec(t.substring(p)); return m ? p + m[0].length : p }
@@ -824,10 +851,10 @@ function formula(raw) {
         && !SIGNS.test(raw)
     return word ? '$"' + raw + '"$' : "$" + raw + "$"
 }
-// A formula that is left with nothing but an amount in it, and whose end nobody typed: $12.
-function priced(t, f) {
-    var m = t.substring(f.from + 1, f.to - 1)
-    return /^\d[\d.,]*[kKmMbB]?(-\d[\d.,]*[kKmMbB]?)?[.,;:!?)]?$/.test(m) ? { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m } : null
+// Whether a label may stand behind `line`: a heading, an equation, a figure.
+function labels(line) {
+    var last = seen(line.trim()).filter(function(k) { return k.kind !== "at" }).slice(-1)[0]
+    return /^\s*=+ /.test(line) || !!last && (last.kind === "]" || last.kind === "code" && /^[$#]/.test(last.raw))
 }
 // What is written in Markdown by habit, once `c` at `p` ends it.
 function habit(t, p, c) {
@@ -840,12 +867,14 @@ function habit(t, p, c) {
     if (c === "~" && (m = /~~([^~\s](?:[^~]*[^~\s])?)~$/.exec(line))) put = "#strike[" + m[1] + "]"
     // Raw text on lines of its own.
     if (c === "`" && line.trim() === "``" && lineEnd(t, p) === p) return { pos: p, removed: 0, inserted: "`\n```", caret: p + 1, code: true }
-    // Less than, and no label.
-    if (c === " " && (m = /(^|[^\\#])<([^\s<>]*)$/.exec(line))) return { pos: p - m[2].length - 1, removed: m[2].length + 1, inserted: "\\<" + m[2] + " ", caret: p + 2 }
-    // Words in angle brackets are a label only behind what can have one.
-    if (c === " " && (m = /[^\s\\$)\]] +<([\w:.-]+)>$/.exec(line)) && !/^\s*=/.test(line)) return { pos: p - m[1].length - 2, removed: m[1].length + 2, inserted: "\\<" + m[1] + "> ", caret: p + 2 }
+    // Less than, and no label: that has only letters, and is behind what can have one.
+    var open = put ? null : /(^|[^\\#])<([^\s<>]*)$/.exec(line), name = open ? open[2] : ""
+    if (open && (c === ">" ? !labels(line.slice(0, -name.length - 1)) : !/[\w:.-]/.test(c) || name === "" && /\d/.test(c))) {
+        var sign = /[@#$*_`~\[\]\\]/.test(c) ? "\\" + c : c
+        return { pos: p - name.length - 1, removed: name.length + 1, inserted: "\\<" + name + sign, caret: p + 1 + sign.length }
+    }
     // Signs that are something else to Typst: about 5, an address of a mail, no comment.
-    if (c !== "~" && /(^|[\s(])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
+    if (c !== "~" && /(^|[^\\~])~$/.test(line)) return { pos: p - 1, removed: 1, inserted: "\\~" + c, caret: p + 2 }
     // Something to be done.
     if (c === " " && (m = /^\s*(?:[-+] +)?(\\?\[([ xX]?)\\?\])$/.exec(line)) && !inside(t, p)) {
         put = (/[-+]/.test(line) ? "" : "- ") + (/x/i.test(m[2]) ? "☑ " : "☐ ")
@@ -865,9 +894,13 @@ function habit(t, p, c) {
     return put ? { pos: p - m[0].length, removed: m[0].length, inserted: put, caret: p - m[0].length + put.length } : null
 }
 
+// Whether `p` is in an address, or behind it with nothing between.
+function inAddress(t, p) { return /https?:\/\/[^\s"<>\])]*$/.test(t.substring(lineStart(t, p), p)) && !inside(t, p) }
 // ── typing ── What the key `c` does at `p`, when it is not just the letter: null then.
 function typed(t, p, c) {
-    var into = cellAt(t, p, p), by = into ? into.code ? money(t, p, c) : null : habit(t, p, c)
+    // An address goes on to the next space, whatever is in it.
+    if (!/[\s"<>\])]/.test(c) && inAddress(t, p)) return { pos: p, removed: 0, inserted: c, caret: p + 1 }
+    var into = cellAt(t, p, p), by = into ? null : habit(t, p, c)
     if (by) return by
     // An empty cell in a head of bold ones.
     var g = into && !into.code && into.from === into.to && isWord(c) ? tableAt(t, p) : null, n = g ? g.cells.findIndex(function(k) { return k.from === into.from }) : -1
@@ -975,13 +1008,13 @@ function bareText(t, says) {
             out += m.to === undefined ? m.end : /^nool:/.test(m.to) || out.substring(m.at) === m.to ? "" : " (" + m.to + ")"
         } else if (k.kind === "code" && !/^(\/\/|<)/.test(r)) {
             var g = tableAt(r, 0), come = says && /^[#@]/.test(r) ? says(k.from, k.from + r.length) : ""
-            if (come && !/^#image\(/.test(r) && !(g && typedOut(g))) out += come
+            if (come && !/^#(align\([^,()]*,\s*)?image\(/.test(r) && !(g && typedOut(g))) out += come
             else if ((m = /^(`+)([^]*?)\1$/.exec(r))) out += m[1].length > 2 ? m[2].replace(/^\w*\n?|\n$/g, "") : m[2]
             else if (g) {
                 g.cells.forEach(function(c, i) { out += (i === 0 ? "" : i % g.wide ? "\t" : "\n") + bareText(r.substring(c.from, c.to), says && function(from, to) { return says(k.from + c.from + from, k.from + c.from + to) }).replace(/\s+/g, " ") })
                 if ((m = /caption:\s*\[([^\]]*)\]/.exec(r.substring(g.cells[g.cells.length - 1].to)))) out += "\n" + bareText(m[1])
             }
-            else if (/^#(figure|image)\(/.test(r)) out += (m = /caption:\s*\[([^\]]*)\]/.exec(r)) ? bareText(m[1]) : ""
+            else if (/^#(align\([^,()]*,\s*)?(figure|image)\(/.test(r)) out += (m = /caption:\s*\[([^\]]*)\]/.exec(r)) ? bareText(m[1]) : ""
             else if (/^#line\(/.test(r)) out += "---"
             else out += r
         }

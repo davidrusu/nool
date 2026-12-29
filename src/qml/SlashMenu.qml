@@ -82,7 +82,8 @@ Popup {
     function moved(p) {
         var was = pointer
         pointer = p
-        return was !== null && (was.x !== p.x || was.y !== p.y)
+        // (As it opens it grows under a pointer that rests.)
+        return opened && was !== null && (was.x !== p.x || was.y !== p.y)
     }
     function openFor(leaf, ed, at, by) {
         if (by === "@") cite(leaf, ed, at)

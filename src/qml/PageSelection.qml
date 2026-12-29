@@ -126,7 +126,7 @@ Item {
         var n = leaf.plainText().length, fig = leaf.isFigure, q, l
         // Blocks out of the document are passed over.
         function shown(k, dir) {
-            for (k += dir; k >= 0 && k < ls.length; k += dir) { var l = page.leafOf(ls[k].obj); if (l && !l.passed) return l }
+            for (k += dir; k >= 0 && k < ls.length; k += dir) { var l = page.leafOf(ls[k].obj); if (l && l.passed && l.told.length > 0) l.open(); if (l && (!l.passed || l.told.length > 0)) return l }
             return null
         }
         function next() { var l = shown(i, 1); return l ? { obj: l.object, pos: l.edgeOf(false) } : { obj: p.obj, pos: p.pos } }

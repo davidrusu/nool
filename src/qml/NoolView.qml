@@ -242,18 +242,22 @@ Rectangle {
     readonly property var peerTints: ["#3b82d6", "#5a9e3a", "#d9468f", "#66707f", "#2f63b0", "#7d8c2a", "#b3487f", "#4d6f8f"]
     // Which of them can be told apart at a glance: blue, green, pink, grey.
     readonly property var hues: [0, 1, 2, 3, 0, 1, 2, 0]
-    property var tintOf: ({})    // by name, of those met in this space
-    // Their own, unless one of that hue is here before them.
-    function peerTint(name) {
-        var own = peerTints.indexOf(tint(name))
-        if (!name) return peerTints[own]
-        if (tintOf[name] === undefined) {
-            var taken = Object.keys(tintOf).map(function(n) { return hues[tintOf[n]] }), at = own
+    // Of those who are here, by name: their own, unless one of that hue is before them in the
+    // alphabet. So everybody has the same for the same.
+    readonly property var tintOf: {
+        var names = {}, out = {}, taken = []
+        side.plainList(side.presence).forEach(function(p) { if (p.name) names[p.name] = true })
+        if (handle !== "") names[handle] = true
+        Object.keys(names).sort().forEach(function(name) {
+            var own = peerTints.indexOf(tint(name)), at = own
             for (var i = 0; i < hues.length && taken.indexOf(hues[at]) >= 0; i++) at = (own + i + 1) % hues.length
-            tintOf[name] = at
-        }
-        return peerTints[tintOf[name]]
+            if (taken.indexOf(hues[at]) >= 0) at = own
+            taken.push(hues[at])
+            out[name] = peerTints[at]
+        })
+        return out
     }
+    function peerTint(name) { return tintOf[name] || tint(name) }
     function tint(name) {
         var h = 0
         name = name || ""
@@ -280,7 +284,7 @@ Rectangle {
     property var seenPeers: ({})
     readonly property string space: side ? side.joinedSpace : ""
     onSpaceChanged: {
-        seenPeers = ({}); tintOf = ({}); joinedAt = Date.now()
+        seenPeers = ({}); joinedAt = Date.now()
         if (space !== "") keepPlace(placeIn(space))
     }
     function greetPeer(name) {
