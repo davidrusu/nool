@@ -846,6 +846,22 @@ Item {
             console.log("20 block_updated echoes with", n, "blocks:", Date.now() - t4, "ms")
         }
 
+        // Where a line is wrapped, the end of one and the start of the next are drawn apart, and are one place.
+        function test_the_end_of_a_wrapped_line() {
+            backend.pageKind = "typst"
+            reset([top.leaf("a1", "one two")])
+            var l = v().leafOf(top.oid("a1")), face = top.findBy(l, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            tryVerify(function() { return l.face && face.lines.length > 0 })
+            function line(y, from, to) { var s = []; for (var i = from; i <= to; i++) s.push({ at: i, x: Math.min(3, i - from) * 6 }); return { y: y, h: 12, stops: s } }
+            face.picture = Object.assign({}, face.picture, { lines: [line(0, 0, 4), line(20, 4, 7)] })
+            compare(face.beside(3, 1), 4)
+            compare(face.spot(4).y, 20)
+            // To the end of what is seen of it: there is nothing to cut there but the space.
+            v().focusBlockAt(l.object, 3)
+            l.press({ key: Qt.Key_K, modifiers: Qt.MetaModifier, text: "", matches: function() { return false } })
+            compare(l.plainText(), "one two")
+            backend.pageKind = ""
+        }
         // A space at the end of a line is not drawn: what is typed after it does not take the caret back over it.
         function test_the_caret_only_goes_on_after_a_space() {
             backend.pageKind = "typst"

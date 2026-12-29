@@ -97,7 +97,9 @@ Item {
     // Where the caret stood last tells which it is of two places for the same text.
     property var hint: null
     // { x, y, h, line } for `pos`; for one that is not drawn, the end of what is before it.
-    function spot(pos) {
+    // Of the end of a line and the start of the next, the start: but for where it stood.
+    function spot(pos) { return spotBy(pos, hint) }
+    function spotBy(pos, hint) {
         for (var e = 0; e < grids.length; e++) {
             var g = grids[e].g, i = g.cells.findIndex(function(c) { return c.from === pos && c.to === pos })
             if (i >= 0) { var row = g.ys[Math.floor(i / g.wide)]; return { x: g.xs[i % g.wide].from, y: row.from, h: row.h, line: -1 } }
@@ -108,7 +110,7 @@ Item {
             for (var j = 0; j < s.length; j++) {
                 if (s[j].at > pos || s[j].at < less) continue
                 var far = hint ? Math.abs(lines[i].y - hint.y) + Math.abs(s[j].x - hint.x) / 1000 : 0
-                if (s[j].at === less && far >= near) continue
+                if (s[j].at === less && (far > near || far === near && best.line === i)) continue
                 less = s[j].at
                 near = far
                 best = { x: s[j].x, y: lines[i].y, h: lines[i].h, line: i }
@@ -250,7 +252,7 @@ Item {
         if (change || !picture || Markup.formulaAt(text, pos, pos) || Markup.formulaAt(text, pos + dir, pos + dir)) return Markup.beside(text, pos, dir)
         var i = places.indexOf(settle(pos, -dir)), was = spot(places[i])
         for (i += dir; i >= 0 && i < places.length; i += dir) {
-            var is = spot(places[i])
+            var is = spotBy(places[i], null)
             if (Math.abs(is.x - was.x) > 0.6 || is.line !== was.line || Math.abs(is.y - was.y) > 2) return places[i]
         }
         return -1
