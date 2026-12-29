@@ -1079,6 +1079,9 @@ Item {
             f.contentY = l("e0").mapToItem(f.contentItem, 0, 0).y - 300
             mouseClick(l("e0"), 60, 14)
             tryVerify(function() { return l("e0").editorFocused && l("d1").hidden })
+            // What is set in the margin of another gives the keys back to the block that had them.
+            l("d1").defs.here(); v().titleField.forceActiveFocus(); l("d1").defs.back()
+            verify(l("e0").editorFocused)
             f.contentY = 0
             l("d1").goTo("xs")
             tryVerify(function() { return !l("d1").hidden && l("d1").height > 400 })

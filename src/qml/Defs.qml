@@ -107,7 +107,7 @@ Column {
             if (!active) { defs.turnEnd(); defs.held = ""; return }
             var n = defs.held !== "" ? Markup.settingOf(defs.leaf.textNow, defs.held) : null
             if (!n || n.raw === "") return
-            if (field.visible) field.leave()
+            if (field.visible) defs.back()
             defs.begin(defs.held)
         }
         onCentroidChanged: {
@@ -117,10 +117,20 @@ Column {
         }
     }
 
-    // The field, over the value it sets: not in its line, which is made anew as the page follows.
-    function write(name) {
+    // By a key: to the block it was in, or to the page.
+    function back() {
+        if (aside) writer.forceActiveFocus()
+        else if (from && from.object && view.leafOf(from.object) === from && !from.hidden) view.focusBlockAt(from.object, from.caretPos())
+        else view.leaveWriting()
+    }
+    function here() {
         aside = leaf.written
         from = view.caretBlock() || view.caretIn
+    }
+
+    // The field, over the value it sets: not in its line, which is made anew as the page follows.
+    function write(name) {
+        here()
         if (!begin(name)) { aside = false; return }
         field.text = turned
         field.good = true
@@ -169,17 +179,11 @@ Column {
             if (good) defs.turned = n.text
             return good
         }
-        // By a key: back to the block, or to the page.
-        function leave() {
-            if (defs.aside) defs.writer.forceActiveFocus()
-            else if (defs.from && defs.from.object && defs.view.leafOf(defs.from.object) === defs.from && !defs.from.hidden) defs.view.focusBlockAt(defs.from.object, defs.from.caretPos())
-            else defs.view.leaveWriting()
-        }
         Keys.onPressed: function(event) {
             var up = event.key === Qt.Key_Up
             if (up || event.key === Qt.Key_Down) step((up ? 1 : -1) * (event.modifiers & Qt.ShiftModifier ? 10 : 1))
-            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) { if (take()) leave() }
-            else if (event.key === Qt.Key_Escape) { text = defs.turning.text; leave() }
+            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) { if (take()) defs.back() }
+            else if (event.key === Qt.Key_Escape) { text = defs.turning.text; defs.back() }
             else if (!defs.view.fields.press(field, event)) return
             event.accepted = true
         }
@@ -335,11 +339,6 @@ Column {
             if (n >= 1 && defs.made && n !== defs.made.limit)
                 defs.view.setKind(defs.leaf.object, n === defs.usual ? "" : "typst:" + Math.min(60, n))
         }
-        // By a key: back to the block, or to the page.
-        function leave() {
-            if (defs.aside) defs.writer.forceActiveFocus()
-            else defs.view.leaveWriting()
-        }
         Row {
             id: said
             x: 12
@@ -357,10 +356,10 @@ Column {
                 color: press.containsMouse || time.writing ? defs.view.th.text : defs.view.th.dimmer
                 selectionColor: defs.view.th.sel; selectedTextColor: defs.view.th.text
                 font.family: "Menlo"; font.pixelSize: 11
-                onAccepted: time.leave()
+                onAccepted: defs.back()
                 onTextEdited: if (Number(text) > 60) text = "60"
                 onActiveFocusChanged: if (!activeFocus) { time.set(Number(text)); text = Qt.binding(function() { return defs.made ? defs.made.limit : "" }); defs.aside = false; defs.leaf.settle() }
-                Keys.onEscapePressed: { text = defs.made.limit; time.leave() }
+                Keys.onEscapePressed: { text = defs.made.limit; defs.back() }
                 Keys.onPressed: function(event) { event.accepted = defs.view.fields.press(seconds, event) }
                 Rectangle { visible: time.writing; width: parent.width; height: 1; y: parent.height; color: defs.view.th.dimmer }
             }
@@ -375,7 +374,7 @@ Column {
             onClicked: {
                 seconds.text = defs.made.limit
                 time.writing = true
-                defs.aside = defs.leaf.written
+                defs.here()
                 seconds.forceActiveFocus()
                 seconds.selectAll()
             }
