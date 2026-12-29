@@ -2042,7 +2042,7 @@ public:
     }
 
     Result<ui::Upload_finalize_response> upload_finalize(Invocation&, const ui::Upload_finalize_request& r) override {
-        return run<ui::Upload_finalize_response>([&](Err& e) {
+        return answer<ui::Upload_finalize_response>([&](Err& e, auto& out) {
             auto node = uploads_.extract(r.session);
             if (node.empty()) return fail(e, "not-found", "no such upload");
             Upload& up = node.mapped();
@@ -2055,10 +2055,12 @@ public:
             q.block = up.object;
             q.bytes = std::move(up.bytes);
             q.name = std::move(up.filename);
-            if (!ok_of(c->kb_insert_image(q), e)) {
+            const auto ok = ok_of(c->kb_insert_image(q), e);
+            if (!ok) {
                 if (e.code == "too-large") e.detail = "too large for the network: " + e.detail;
                 return false;
             }
+            out.last = hex(ok->last);
             after_locked(*c, std::nullopt);
             return true;
         });

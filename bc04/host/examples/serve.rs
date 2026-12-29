@@ -198,6 +198,7 @@ fn reply(side: usize, method: &str, req: &Json) -> Json {
             if let Some(f) = made.get("failure") {
                 said["failure"] = f.clone();
             }
+            said["last"] = made["last"].clone();
             EVENTS.lock().unwrap().push(json!({ "side": side, "name": "upload_finished", "data": said }));
             SOME.notify_one();
             made

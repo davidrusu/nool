@@ -626,18 +626,22 @@ Rectangle {
     property var filesDue: []
     function insertFiles(object, urls) {
         if (urls.length > 1 && !several) { several = true; hub.call("undo_group", { on: true }) }
-        filesDue = filesDue.concat(urls.map(function(u) { return { object: object, url: String(u) } }))
+        filesDue = filesDue.concat(urls.map(function(u, i) { return { object: object, url: String(u), next: i > 0 } }))
         if (!uploading) insertNext()
     }
     property bool several: false  // several, to be undone as one
     property string uploadingUrl: ""
+    property string fileEnd: ""   // the last block that came of a file
     property var filesRefused: []
     function insertNext() {
         if (filesDue.length === 0) {
             if (several) { several = false; hub.call("undo_group", { on: false }) }
+            fileEnd = ""
             return
         }
         var it = filesDue[0]
+        // Behind the last block of the one before it.
+        if (it.next && fileEnd !== "") it.object = fileEnd
         filesDue = filesDue.slice(1)
         uploadingUrl = it.url
         uploading = true
@@ -645,8 +649,9 @@ Rectangle {
                    null,  // under way: uploadFinished ends it
                    function(err) { if (root.uploading && root.uploadingUrl === it.url) root.inserted(err) })  // (told already, mostly)
     }
-    function inserted(failure) {
+    function inserted(failure, last) {
         uploading = false
+        if (last) fileEnd = last
         // The others are taken all the same.
         if (failure) filesRefused = filesRefused.concat([decodeURIComponent(uploadingUrl.split("/").pop()) + ": " + errText(failure)])
         if (filesDue.length === 0 && filesRefused.length > 0) {
@@ -671,14 +676,14 @@ Rectangle {
             return { origin: l.origin, edge: above ? "top" : "bottom", object: above && i > 0 ? all[i - 1].obj : l.object, first: above && i === 0 }
         }
         function over(x, y) { var p = place(x, y); root.hoverDrop = p.origin !== "" ? { kind: "leaf", origin: p.origin, edge: p.edge } : null }
-        // Each goes right after the block, so the last is first; but an empty block is filled by the first.
+        // An empty block is filled by the first.
         function put(object, urls) {
-            var l = root.leafAt(object), into = l && l.plainText() === "" ? 1 : 0
+            var l = root.leafAt(object), into = l && l.plainText() === ""
             // Seen from its top, however tall it is.
             root.moved = { obj: "", at: 0 }
             root.stands = { obj: object, at: Date.now() }
             root.filling = into && /\.(md|markdown|csv|tsv|json|ya?ml|toml|txt)$/i.test(String(urls[0])) ? object : ""
-            root.insertFiles(object, urls.slice(0, into).concat(urls.slice(into).reverse()))
+            root.insertFiles(object, urls)
         }
         // Below all there is, once the empty block for them is there.
         property var due: []
@@ -761,7 +766,7 @@ Rectangle {
         target: d.bc04 ? d.backend : null
         ignoreUnknownSignals: true
         function onUploadFinished(ev) {
-            root.inserted(ev && ev.failure)
+            root.inserted(ev && ev.failure, ev && ev.last)
         }
         function onOriginalReady(ev) { root.showOriginal(ev.artifact, ev.data_url) }
         function onOriginalMissing(ev) { root.maps.originals[ev.artifact] = undefined }

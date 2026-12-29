@@ -723,7 +723,8 @@ nool_view.upload_chunk_request = {
 nool_view.upload_chunk_response = {} / { failure: nool_view.failure }
 
 nool_view.upload_finalize_request = { session: tstr .size (1..64) }
-nool_view.upload_finalize_response = {} / { failure: nool_view.failure }
+; `last`: the last block that came of the file, for the next one to follow.
+nool_view.upload_finalize_response = { last: nool_view.hex } / { failure: nool_view.failure }
 
 ; Gives a session up; one that is already gone is fine.
 nool_view.upload_cancel_request = { session: tstr .size (1..64) }

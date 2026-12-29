@@ -227,6 +227,7 @@ void NoolBackend::finishUpload(int side, const QString& object, const QVariantMa
 {
     QVariantMap ev{{QStringLiteral("object"), object}};
     if (isFailure(result)) ev.insert(QStringLiteral("failure"), result.value(QStringLiteral("failure")));
+    else ev.insert(QStringLiteral("last"), result.value(QStringLiteral("last")));
     if (side > 0) sayBeside(QStringLiteral("upload_finished"), ev);
     else Q_EMIT uploadFinished(ev);
 }
