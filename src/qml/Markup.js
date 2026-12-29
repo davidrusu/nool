@@ -604,7 +604,10 @@ function asLines(t, a, b) {
 // What is taken along of `t`: { from, text }.
 function along(t, a, b) {
     var all = asLines(t, a, b) || { from: fromMark(t, a, b), to: b }
-    return { from: all.from, text: t.substring(all.from, all.to) }
+    // Raw text that is cut in two is raw text in both.
+    function raw(p) { return seen(t).some(function(k) { return k.kind === "code" && /^`(?!`)/.test(k.raw) && k.from < p && p < k.to }) ? "`" : "" }
+    var text = t.substring(all.from, all.to), one = raw(a) !== "" && seen(t).some(function(k) { return k.kind === "code" && k.from < a && b < k.to })
+    return { from: all.from, text: one ? text : raw(a) + text + raw(b) }
 }
 // Whether it is lines of a list, to the end of the last.
 function areLines(t) { return /^[ \t]*([-+]|\d{1,3}\.) [^]*\n$/.test(t) && !/\n[ \t]*\n/.test(t) }

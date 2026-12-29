@@ -114,6 +114,7 @@ TestCase {
     }
     function test_lines() {
         compare([Markup.fromMark("x\n- ☐ a\n- ☐ b", 6, 13), Markup.fromMark("- a b", 2, 4), Markup.fromMark("= a\nb", 2, 5)], [2, 2, 2])
+        compare(["run `make te` now", "a `b c` d", "a `b c` d"].map(function(t, i) { return Markup.along(t, [9, 0, 3][i], [17, 4, 6][i]).text }), ["` te` now", "a `b`", "b c"])
         compare(did("ab", Markup.setLine("ab", 1, "=")), "= ab")
         compare(did("= ab", Markup.setLine("= ab", 3, "=")), "ab")
         compare(did("- a", Markup.indent("- a", 3, 1)), "  - a")
