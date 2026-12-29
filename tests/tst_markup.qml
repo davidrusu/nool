@@ -289,6 +289,11 @@ TestCase {
         compare(write("``|", "`"), "```\n```")
         // What is only text to its writer.
         compare(write("takes ~|", "5"), "takes \\~5")
+        // Taken out of a listing, or out of code, the caret stays where it was.
+        var list = "```proto\n  a = 1;     // one\n  b = 2;\n}\n```", e = Markup.change(list, 20, 21, "")
+        compare([Markup.taken(list, [e]), e.caret], [list.replace("     //", "    //"), 20])
+        e = Markup.change("so `abcd` it", 5, 6, ""); compare([e.pos, e.removed, e.inserted, e.caret], [5, 1, "", 5])
+        e = Markup.change("so `abcd` it", 5, 7, "x"); compare([Markup.taken("so `abcd` it", [e]), e.caret], ["so `axd` it", 6])
         compare(write("*|*", "/"), "*\\/*"); compare(Markup.pastLabel("#figure(a) <l>", 10), 14); compare(Markup.pastLabel("so (a) <l>", 6), 6)
         compare(did("a /b", Markup.mark("a /b", 2, 4, "b")), "a *\\/b*")
         compare(write("- ``|", "`").indexOf("- ```\n```"), 0)

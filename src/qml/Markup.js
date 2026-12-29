@@ -551,6 +551,12 @@ function change(t, a, b, put) {
         return edit(t, { text: s, caret: Math.min(a, s.length) + (on ? (put || "").length : 0) })
     }
     if (c) return c.code ? { pos: a, removed: b - a, inserted: put || "", caret: a + (put || "").length } : inCell(t, c, function(s) { return change(s, a - c.from, b - c.from, put) })
+    var says = put || ""
+    // In code, or a listing, a letter is a letter, as long as something is left there.
+    if (seen(t).some(function(k) {
+        var w = k.kind === "code" ? /^`*/.exec(k.raw)[0].length : 0
+        return w > 0 && k.from + w <= a && b <= k.to - w && k.to - k.from - 2 * w + says.length > b - a
+    })) return { pos: a, removed: b - a, inserted: says, caret: a + says.length }
     var tokens = without(read(t, a), a, b)
     tokens.forEach(function(k) { if (k.kind === "at") k.raw = put || "" })
     return edit(t, write(tokens))
