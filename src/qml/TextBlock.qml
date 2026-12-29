@@ -259,12 +259,14 @@ FocusScope {
         // A search from here may come back, or go on with what is chosen.
         else if ((!Window.window || Window.window.activeFocusItem) && !view.seeker.visible && !view.spelling.asking) written = false
     }
-    // Lines of code that were left without their end get it.
-    function fence() {
-        var t = plainText()
-        if (typeset && !view.pageReadOnly && /^```[^`]*$/.test(t)) edit({ pos: t.length, removed: 0, inserted: /\n$/.test(t) ? "```" : "\n```" })
+    // What was left without its end: lines of code get it, and a star is a star.
+    function mend() {
+        if (!typeset || view.pageReadOnly) return
+        var t = plainText(), lone = Markup.loneMarks(t)
+        if (/^```[^`]*$/.test(t)) edit({ pos: t.length, removed: 0, inserted: /\n$/.test(t) ? "```" : "\n```" })
+        else if (lone.length > 0) edit({ steps: lone, caret: lone.filter(function(s) { return s.pos < blockEditor.cursorPosition }).length + blockEditor.cursorPosition })
     }
-    onWrittenChanged: if (!written && isSource) { closedOn = "\n"; fence(); showResult(); leaving = view.pressing; if (!leaving) opened = false; Qt.callLater(view.typst.leave) } else leaving = false
+    onWrittenChanged: if (!written && isSource) { closedOn = "\n"; mend(); showResult(); leaving = view.pressing; if (!leaving) opened = false; Qt.callLater(view.typst.leave) } else leaving = false
     // Left by the mouse: what is pressed stays under it until that is done, a double click too.
     property bool leaving: false
     Timer { interval: 400; running: leafRoot.leaving && !view.pressing; onTriggered: { leafRoot.leaving = false; leafRoot.opened = false } }
@@ -2212,7 +2214,7 @@ FocusScope {
                         if (leafRoot.isSource && (event.modifiers & Qt.ControlModifier) && view.mayEdit()
                                 && (!leafRoot.inPlace || Markup.fencedAt(leafRoot.plainText(), cursorPosition))) {
                             event.accepted = true
-                            view.hub.together(function() { leafRoot.fence(); view.splitBlock(leafRoot.object, length) }, true)
+                            view.hub.together(function() { leafRoot.mend(); view.splitBlock(leafRoot.object, length) }, true)
                             return
                         }
                         // And out of a table.
@@ -2246,7 +2248,7 @@ FocusScope {
                                     && /\n$/.test(leafRoot.plainText()) && selectionStart === selectionEnd)
                                 view.hub.together(function() {
                                     leafRoot.edit({ pos: length - 1, removed: 1, inserted: "" })
-                                    leafRoot.fence()
+                                    leafRoot.mend()
                                     view.splitBlock(leafRoot.object, length)
                                 }, true)
                             else if (event.accepted)

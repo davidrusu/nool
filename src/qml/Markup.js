@@ -799,6 +799,11 @@ function seenTo(t) {
     }
     return to === t.length ? edge(t, true) : to
 }
+// The stars and underscores that begin what nothing ends, made letters: #rate * 2. The places, the last first.
+function loneMarks(t) {
+    return seen(t).filter(function(k) { return k.kind === "c" && (k.raw === "*" || k.raw === "_") && !(isWord(t[k.from - 1]) && isWord(t[k.to])) })
+        .map(function(k) { return { pos: k.from, removed: 0, inserted: "\\" } }).reverse()
+}
 // Whether `t` is a paragraph with some code in it, all of which is there: it can go on in the next.
 function isSaid(t) {
     var all = seen(t), first = all[0], deep = 0

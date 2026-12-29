@@ -104,6 +104,11 @@ TestCase {
     }
     function test_enter(d) { var c = at(d.t), e = Markup.enter(c.t, c.i); compare(did(c.t, e), d.to); compare(e.split, d.split) }
 
+    function test_lone_marks() {
+        var on = function(t) { return Markup.taken(t, Markup.loneMarks(t)) }
+        compare(on("It is #lam * 2 in all, a*b."), "It is #lam \\* 2 in all, a*b.")
+        compare(on("It is #lam *big* and _so_ \\* `*`"), "It is #lam *big* and _so_ \\* `*`")
+    }
     function test_lines() {
         compare([Markup.fromMark("x\n- ☐ a\n- ☐ b", 6, 13), Markup.fromMark("- a b", 2, 4), Markup.fromMark("= a\nb", 2, 5)], [2, 2, 2])
         compare(did("ab", Markup.setLine("ab", 1, "=")), "= ab")
