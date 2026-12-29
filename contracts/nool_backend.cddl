@@ -661,7 +661,8 @@ nool_view.delete_block_request = { object: nool_view.hex, seq: uint64 }
 nool_view.delete_block_response = {} / { failure: nool_view.failure }
 
 ; Several at once, for a selection of them; as many calls to the hub, and one read after.
-nool_view.delete_blocks_request = { objects: [* nool_view.hex], seq: uint64 }
+; `bases`: the version of each that was seen, 0 for none; what was written in one since then stays.
+nool_view.delete_blocks_request = { objects: [* nool_view.hex], ? bases: [* uint64], seq: uint64 }
 nool_view.delete_blocks_response = {} / { failure: nool_view.failure }
 
 nool_view.block_kind = { object: nool_view.hex, kind: tstr .size (0..256) }

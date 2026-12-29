@@ -1634,7 +1634,7 @@ Item {
             tryVerify(function() { return up !== null }, 5000)
             verify(!up.failure, JSON.stringify(up))
             settled()
-            compare(leaf(4).plainText().replace(/-[0-9a-f]{8}\./, "."), "#let boats = csv(\"boats.csv\")\n#table(columns: 2, ..boats.flatten())")
+            compare(leaf(4).plainText().replace(/-[0-9a-f]{8}\./, "."), "#let boats = csv(\"boats.csv\")\n#table(columns: 2, table.header(..boats.first().map(strong)), ..boats.slice(1).flatten())")
             leaf(4).setContent({ text: leaf(4).plainText().split("\n")[0], spans: [], embeds: [] }); leaf(4).focusAt(0); keyClick(Qt.Key_Space); keyClick(Qt.Key_Backspace); settled()
             mouseClick(leaf(3).ground, 10, 8)
             top.view.openBlock(leaf(4).object)

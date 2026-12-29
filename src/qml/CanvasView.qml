@@ -877,7 +877,7 @@ Item {
     }
     // As the menu and the question before deleting take it.
     function aboutOf(it) {
-        return it.key ? { board: false, obj: it.obj, title: it.title, ref: it.ref, boardObj: it.board, notes: it.notes, blank: it.outline.length === 0,
+        return it.key ? { board: false, obj: it.obj, title: it.title, ref: it.ref, boardObj: it.board, notes: it.notes, typst: it.set !== "", blank: it.outline.length === 0,
                         formatting: it.obj === formatting }
                       : { board: true, obj: it.obj, title: it.title, blank: it.kids.length === 0 }
     }
@@ -1301,6 +1301,9 @@ Item {
     // At the pointer (B, N), or from the toolbar on the board in view, at its centre.
     function newAt(kind, inView) {
         if (!boards[rootId]) return
+        // With the arrows in use, or the pointer off the board one is in, that board is meant.
+        var on = currentBoard(), under = boardAt(toWorld(pointerX, pointerY))
+        if (pick !== "" || !surfaceHover.hovered || under !== on && inside(on.obj, under.obj)) inView = true
         var w = toWorld(inView ? width / 2 : pointerX, inView ? height / 2 : pointerY)
         newOn(kind, inView ? currentBoard() : boardAt(w), inView ? null : w)
     }
@@ -1896,6 +1899,7 @@ Item {
         var cmd = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0
         if (event.key === Qt.Key_Escape) {
             if (historyOpen) historyOpen = false
+            else if (pick !== "") stepOut()
             else zoomStep(-1)
         } else if (cmd && (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore)) {
             zoomStep(-1)
@@ -1903,6 +1907,8 @@ Item {
             zoomStep(1)
         } else if (event.key === Qt.Key_0) {
             fitCurrent()
+        } else if (event.text === "?") {
+            hub.view.keysPanel.open()
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (!openPick()) return
         } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
@@ -3114,7 +3120,7 @@ Item {
         }
         Choice {
             text: "a Typst copy"
-            visible: !cardMenu.target.board && cardMenu.may
+            visible: !cardMenu.target.board && !cardMenu.target.typst && cardMenu.may
             onTriggered: cv.gesture("canvas_create_doc", { parent: cardMenu.target.boardObj || "", typst: true, like: cardMenu.target.obj },
                                     function(r) { if (r && r.node) cv.pendingOpen = r.node })
         }

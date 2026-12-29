@@ -121,12 +121,17 @@ Popup {
         // tiles line up with the text edge.
         var below = face.mapToItem(view, 0, cr.y + cr.height).y + 4
         var h = implicitHeight > 0 ? implicitHeight : allItems.length * 32 + 8
-        above = below + h > view.height - 8
+        var over = below - cr.height - 8 - 52, under = view.height - 8 - below
+        above = h > under && over > under
+        room = Math.max(3 * 32 + 8, above ? over : under)
         open()
     }
     // Above the line, the menu's bottom edge stays on it as filtering
     // shrinks the list (it was placed once, for the full list's height).
     property bool above: false
+    property real room: 1000
+    height: Math.min(implicitHeight, room)
+    onActiveChanged: Qt.callLater(rows.reveal)
     // Where the "/" is: known for sure only once the page is set with it.
     readonly property rect spot: {
         var f = target ? target.ground : null
@@ -187,7 +192,18 @@ Popup {
         else view.hub.makeBlockRegion(del.object, act)
     }
 
-    contentItem: Column {
+    contentItem: Flickable {
+        id: rows
+        implicitWidth: list.implicitWidth
+        implicitHeight: list.implicitHeight
+        contentHeight: list.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: rows.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+        function reveal() { contentY = Math.max(0, Math.min(contentY, slashMenu.active * 32), slashMenu.active * 32 + 32 - height) }
+    Column {
+        id: list
         spacing: 0
         Label {
             visible: slashMenu.none
@@ -253,5 +269,6 @@ Popup {
                 }
             }
         }
+    }
     }
 }

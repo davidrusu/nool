@@ -68,6 +68,7 @@ Row {
     Parts.KbTool {
         view: tools.view
         text: "zoom out"
+        visible: !tools.view.whole || tools.view.whole.width >= 600  // Esc does it as well
         onClicked: {
             if (!view.canvasOpen) view.zoomOutToCanvas()
             else if (view.spaceDagOpen) view.spaceDagOpen = false

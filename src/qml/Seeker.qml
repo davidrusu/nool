@@ -19,7 +19,6 @@ Rectangle {
     property bool inSource: false
     property int inCode: 0       // how many more there are in the source
     property bool stays: false   // Return goes to the next match, and Esc stays there: it is not Emacs' search
-    property bool went: false    // to another one
     property string before: ""   // the last search
     readonly property bool missing: seekField.text !== "" && !at
     visible: false
@@ -42,7 +41,6 @@ Rectangle {
     // `stays`: with cmd+F.
     function ask(dir, stays) {
         seeker.stays = stays === true
-        went = false
         if (visible) { seekField.forceActiveFocus(); seekField.selectAll(); return }
         var p = view.picked, l = view.caretBlock()
         from = p.active ? { i: view.leafIndex(p.head.obj), pos: p.head.pos } : l ? { i: view.leafIndex(l.object), pos: l.caretPos() } : { i: 0, pos: 0 }
@@ -109,7 +107,6 @@ Rectangle {
         for (var i = 0; i < view.flatLeaves.length; i++) { var l = leaf(i); if (l && (by[i] || l.found.length > 0)) l.found = by[i] || [] }
     }
     function next(dir) {
-        went = true
         if (seekField.text === "") { seekField.dir = dir; seekField.text = before; return }
         seekField.dir = dir
         if (!at) return
@@ -142,7 +139,9 @@ Rectangle {
         // Found by ⌘F it is chosen, to be written over.
         var on = !m && word ? view.leafOf(to.obj) : null
         if (on && on.typeset) on.pick(word.from, word.to)
-        if (!keep) view.docScroll.contentItem.contentY = scrolled
+        // (Not where a page only was as it sprang back.)
+        var f = view.docScroll.contentItem
+        if (!keep) f.contentY = Math.max(0, Math.min(Math.max(0, f.contentHeight - f.height), scrolled))
     }
     Connections {
         target: view
@@ -173,7 +172,7 @@ Rectangle {
             var shift = event.modifiers & Qt.ShiftModifier
             var again = event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)
             var cmd = view.emacsKeys && !Emacs.isModifier(event.key) ? Emacs.command(event.key, event.modifiers, false) : ""
-            if (event.key === Qt.Key_Escape || cmd === "cancel") seeker.done(seeker.stays && seeker.went)
+            if (event.key === Qt.Key_Escape || cmd === "cancel") seeker.done(seeker.stays)
             else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (seeker.stays) seeker.next(shift ? -1 : 1); else seeker.done(true) }
             else if (event.key === Qt.Key_Down || cmd === "search" || (again && !shift)) seeker.next(1)
             else if (event.key === Qt.Key_Up || cmd === "searchBack" || again) seeker.next(-1)

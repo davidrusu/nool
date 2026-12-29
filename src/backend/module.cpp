@@ -1354,10 +1354,12 @@ public:
 
     Result<ui::Delete_blocks_response> delete_blocks(Invocation&, const ui::Delete_blocks_request& r) override {
         return shown_gesture<ui::Delete_blocks_response>(r.seq, {}, [&](HubClient& c, Err& e) {
-            for (const auto& object : r.objects) {
+            for (std::size_t i = 0; i < r.objects.size(); ++i) {
+                const std::string& object = r.objects[i];
                 auto block = id_arg(object, e);
                 if (!block) return false;
                 hw::Kb_delete_block_request q;
+                if (r.bases && i < r.bases->size() && (*r.bases)[i] > 0) q.base = base_of(object, (*r.bases)[i]);
                 q.space = space_;
                 q.page = *page_;
                 q.block = *block;

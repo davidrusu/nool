@@ -389,6 +389,13 @@ FocusScope {
     readonly property bool inPlace: typeset && !opened && view.typst.run.indexOf(object) < 0 && (written || shows)
     readonly property bool rendered: typeset && (inPlace || !written && !opened)
     readonly property bool faceOnly: rendered && (!!face || bare || written || awaited)
+    // Another that has the pointer is so near that its buttons would be on these.
+    readonly property bool crowded: {
+        var by = view.pointed
+        if (!by || by === leafRoot || !opened) return false
+        var d = by.mapToItem(leafRoot, 0, 0).y
+        return d > -52 && d < 52
+    }
     // Its words, while a block before it takes its time.
     readonly property bool awaited: rendered && !face && view.typst.at !== null && (made ? made.waits : written) && Markup.speaks(written ? textNow : authText)
     // What says where a place in the text is.
@@ -707,7 +714,7 @@ FocusScope {
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, c = Markup.cellAt(plainText(), a, b)
         var e = !own && c && !c.code && /[\t\n]/.test(t.trim()) ? Markup.pour(plainText(), a, t) : null
         if (e) { apply(e); return }
-        if (own || c && c.code || !Markup.foreign(t) || !view.mayEdit()) { pasteText(t); return }
+        if (own || c && c.code || !Markup.foreign(t) || !view.mayEdit()) { pasteText(t, own); return }
         view.hub.call("as_typst", { text: t, formula: false }, function(r) {
             pasteText(Array.prototype.join.call(r.blocks, "\n\n") || t)
         }, function() { pasteText(t) })
@@ -740,9 +747,11 @@ FocusScope {
                 if (before) { view.splitBlock(object, blockEditor.cursorPosition); l = view.caretBlock() }
                 var next = null
                 if (after && l.plainText().substring(l.caretPos()).trim() !== "") {
-                    var pos = l.caretPos()
+                    // (At its start, the empty one comes above.)
+                    var pos = l.caretPos(), i = view.leafIndex(l.object)
                     view.splitBlock(l.object, pos)
-                    next = view.caretBlock().object
+                    next = view.flatLeaves[i + 1].obj
+                    l = view.leafOf(view.flatLeaves[i].obj)
                     view.focusBlockAt(l.object, pos)
                 }
                 if (t.trim() !== "") { l.pasteText(t.trim()); l = view.caretBlock() }
@@ -785,6 +794,8 @@ FocusScope {
         // In a line there is no other line to a formula.
         var f = a === b ? Markup.formulaAt(t, a, a) : null
         var raw = f ? t.substring(f.from, f.to) : "", next = f && !soft && /(^|[^\\])(\\\\)*\\ ?$/.test(t.substring(f.from, a)), over = f && !soft && !next && /^\$\s+\S/.test(raw) && !Markup.isDisplay(raw)
+        var cost = f && !soft && view.mayEdit() ? Markup.money(t, a, "\n") : null
+        if (cost) { view.hub.together(function() { apply(cost); view.splitBlock(object, cost.split) }, true); return }
         if (f && !soft && !next && !over && !Markup.isDisplay(raw)) { moveTo(f.to); return }
         if (!view.mayEdit()) return
         // Behind a backslash is its next line.
@@ -1921,6 +1932,7 @@ FocusScope {
                         leafRoot.settle()
                         view.replyFocusTag = ""
                         view.caretIn = leafRoot
+                        leafRoot.atEnd = cursorPosition === length
                         leafRoot.keepPlace()
                         if (leafRoot.isImageBlock) {  // a click or a peer's edit put us here
                             Qt.callLater(leafRoot.focusAt, 0)  // not mid focus change
@@ -2757,7 +2769,7 @@ FocusScope {
                     id: sideButtons
                     objectName: "sideButtons"
                     readonly property bool can: !leafRoot.hidden && (leafRoot.isSource ? leafRoot.textNow : (leafRoot.textRev, leafRoot.plainText())).trim() !== ""
-                    readonly property bool of: can && (leafRoot.under || leafRoot.opened || !view.pointed && blockEditor.activeFocus && selBar.chosen)
+                    readonly property bool of: can && (leafRoot.under || leafRoot.opened && !leafRoot.crowded || !view.pointed && blockEditor.activeFocus && selBar.chosen)
                     // Another is to the right of it.
                     readonly property bool followed: leafRoot.width < view.blocksHost.width - 1
                         && (leafRoot.under, leafRoot.mapToItem(view.blocksHost, leafRoot.width, 0).x) < view.blocksHost.width - 1

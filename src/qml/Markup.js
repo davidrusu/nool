@@ -798,8 +798,12 @@ function raw(t, a, b) {
 
 // `$5 and `, `$5. `: money, and no formula, once the space is typed.
 function money(t, p, c) {
-    var f = c === " " ? formulaAt(t, p, p) : null, m = f && p === f.to - 1 ? t.substring(f.from + 1, p) : ""
-    if (!/^\d[\d.,]*[kKmMbB]?(,? (and|or|for|to|per|each|of|on|in|a|an|at|by|from|with|if|than|plus|but|which|is|was|more|less|\(\w+)|[.!?])$/.test(m)) return null
+    var f = c === " " || c === "\n" ? formulaAt(t, p, p) : null, m = f && p === f.to - 1 ? t.substring(f.from + 1, p) : ""
+    // An amount, and a word that is no name in a formula: 5 now, 5 & tubes, 5, that.
+    var w = /^\d[\d.,]*[kKmMbB%]?(?:[.!?]|[,;:)]?(?: [&+\/-])? \(?([A-Za-z\u00C0-\u024F]+)['\u2019]?[a-z]*[.,;:!?)]?)$/.exec(m)
+    if (!w || w[1] && (w[1].length < 2 && !/^[aI]$/.test(w[1]) || !/^(in|or|and|of|to|a|I)$/.test(w[1]) && SIGNS.test(w[1]))) return null
+    // Return parts the paragraph there.
+    if (c === "\n") return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m, caret: f.from + m.length + 2, split: f.from + m.length + 2 }
     return { pos: f.from, removed: f.to - f.from, inserted: "\\$" + m + " ", caret: f.from + m.length + 3 }
 }
 // Behind an equation it is behind its label.
@@ -814,9 +818,10 @@ function refAt(t, p) { return seen(t).some(function(k) { return k.raw[0] === "@"
 // Whether `p` is at the end of a small index, x₂ or R², which a space ends.
 function endsIndex(t, p) { return t[p] === "]" && /#(sub|super)\[[^\[\]]+$/.test(t.substring(0, p)) }
 // `raw` as a formula, or a formula as what is in it: words stay words, but for the names of signs.
+var SIGNS = /^(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|sum|product|integral|infinity|sin|cos|tan|sinh|cosh|tanh|exp|log|ln|lg|lim|min|max|sup|inf|det|gcd|dim|mod|dot|dots|times|div|plus|minus|partial|nabla|sqrt|root|frac|binom|vec|mat|cases|hat|tilde|bar|arrow|bold|upright|cal|frak|bb|abs|norm|floor|ceil|approx|prop|eq|lt|gt|in|degree|quad|space|thin|ell|hbar|dif|prime|tr|RR|NN|ZZ|QQ|CC)$/i
 function formula(raw) {
     var word = /^[A-Za-z\u00C0-\u024F]{2,}([ -][A-Za-z\u00C0-\u024F]+)*$/.test(raw)
-        && !/^(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|sum|product|integral|infinity|sin|cos|tan|exp|log|ln|lim|min|max|det|dot|times|plus|minus|partial|nabla|sqrt|RR|NN|ZZ|QQ|CC)$/i.test(raw)
+        && !SIGNS.test(raw)
     return word ? '$"' + raw + '"$' : "$" + raw + "$"
 }
 // A formula that is left with nothing but an amount in it, and whose end nobody typed: $12.
@@ -891,13 +896,17 @@ function within(t, p, c) {
 function relabel(t, taken) {
     var given = {}
     t.replace(/[^\s(,\\][ \t\n]*<([A-Za-z][\w:.-]*)>/g, function(all, name) { given[name] = true; return all })
+    var to = {}
     Object.keys(given).filter(taken).forEach(function(name) {
         var n = 2, stem = name.replace(/-\d+$/, "")
         while (taken(stem + "-" + n) || given[stem + "-" + n]) n++
-        var is = name.replace(/\./g, "\\."), to = stem + "-" + n
-        t = t.replace(new RegExp("<" + is + ">", "g"), "<" + to + ">").replace(new RegExp("@" + is + "(?![\\w:-]|\\.\\w)", "g"), "@" + to)
+        given[to[name] = stem + "-" + n] = true
     })
-    return t
+    // All in one go: what one is called now may be what another was.
+    return t.replace(/<([A-Za-z][\w:.-]*)>|@([A-Za-z](?:[\w:-]|\.(?=\w))*)/g, function(all, label, ref) {
+        var is = to[label || ref]
+        return !is ? all : label ? "<" + is + ">" : "@" + is
+    })
 }
 // A star, or an underscore, is one until another ends what it began: _private, my_var, 2 *3.
 function star(t, p, c) {

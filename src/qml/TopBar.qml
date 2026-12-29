@@ -247,6 +247,12 @@ Rectangle {
                 }
                 Parts.NoolMenuItem {
                     view: topBar.view
+                    objectName: "keysItem"
+                    text: "keys"
+                    onTriggered: view.keysPanel.open()
+                }
+                Parts.NoolMenuItem {
+                    view: topBar.view
                     text: "switch space"
                     enabled: view.joinedSpace !== ""
                     onTriggered: { view.whole.leaveSpace() }

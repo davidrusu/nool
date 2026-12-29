@@ -200,11 +200,15 @@ Item {
     }
     function copy() {
         page.emacsLast = ""
-        page.kill(markdown(), false, parts().some(function(p) { return p.leaf.typeset }), says)
+        // Up to where the next paragraph begins, or from where the one before ends: the break is taken too.
+        var ps = parts(), a = ps[0], b = ps[ps.length - 1], t = markdown(), two = ps.length > 1 && a.leaf.typeset
+        ahead = two && !a.whole && a.from === a.to ? 2 : 0
+        page.kill((ahead > 0 ? "\n\n" : "") + t + (two && !b.whole && b.to === 0 ? "\n\n" : ""), false, ps.some(function(p) { return p.leaf.typeset }), says)
     }
+    property int ahead: 0
     // What the code at `from` to `to` in `markdown()` comes to.
     function says(from, to) {
-        var at = 0, some = parts().filter(function(p) { return p.whole || p.from < p.to })
+        var at = ahead, some = parts().filter(function(p) { return p.whole || p.from < p.to })
         for (var i = 0; i < some.length; i++) {
             var p = some[i], begin = p.whole ? 0 : p.from, n = (p.whole ? p.leaf.plainText().length : p.to) - begin
             if (from <= at + n) return p.leaf.says(begin + from - at, begin + to - at)

@@ -43,6 +43,7 @@ Rectangle {
     readonly property alias picked: picked
     readonly property alias reviewPanel: reviewPanel
     readonly property alias trashPanel: trashPanel
+    readonly property alias keysPanel: keysPanel
     readonly property alias agentsPanel: agentsPanel
     readonly property alias seeker: seeker
     readonly property alias slashMenu: slashMenu
@@ -300,7 +301,10 @@ Rectangle {
     // edits), and a space being synced changes all the time.
     property bool spaceDagOpen: false
     onSpaceDagOpenChanged: if (spaceDagOpen) refreshSpaceDag(); else if (canvasOpen) canvasView.forceActiveFocus()
-    onCanvasOpenChanged: if (!canvasOpen) { spaceDagOpen = false; typst.tidy() }
+    onCanvasOpenChanged: {
+        rested.restart()
+        if (!canvasOpen) { spaceDagOpen = false; typst.tidy() }
+    }
     function refreshSpaceDag() {
         if (!spaceDagOpen || spaceDagView.loading) return
         spaceDagView.loading = true
@@ -619,6 +623,8 @@ Rectangle {
         if (!uploading) insertNext()
     }
     property bool several: false  // several, to be undone as one
+    property string uploadingUrl: ""
+    property var filesRefused: []
     function insertNext() {
         if (filesDue.length === 0) {
             if (several) { several = false; hub.call("undo_group", { on: false }) }
@@ -626,16 +632,19 @@ Rectangle {
         }
         var it = filesDue[0]
         filesDue = filesDue.slice(1)
+        uploadingUrl = it.url
         uploading = true
         hub.direct("upload_image", it,
                    null,  // under way: uploadFinished ends it
-                   function(err) { root.inserted(err) })
+                   function(err) { if (root.uploading && root.uploadingUrl === it.url) root.inserted(err) })  // (told already, mostly)
     }
     function inserted(failure) {
         uploading = false
-        if (failure) {
-            filesDue = []
-            errorBar.show("it was not inserted (" + errText(failure) + ")")
+        // The others are taken all the same.
+        if (failure) filesRefused = filesRefused.concat([decodeURIComponent(uploadingUrl.split("/").pop()) + ": " + errText(failure)])
+        if (filesDue.length === 0 && filesRefused.length > 0) {
+            errorBar.show("not inserted. " + filesRefused.join("; "))
+            filesRefused = []
         }
         insertNext()
     }
@@ -668,7 +677,17 @@ Rectangle {
         property var due: []
         property string into: ""   // the page they are for, if it is still to come
         // On the canvas they make a page, called as the first of them is.
-        function onCanvas(x, y, urls) {
+        // What cannot be shown yet is said, by its name.
+        function shown(urls) {
+            var no = urls.filter(function(u) { return /\.(pdf|docx?|xlsx?|pptx?|odt|ods|pages|numbers|key|zip|heic|mov|mp4)$/i.test(String(u)) })
+            if (no.length > 0) errorBar.show("not inserted. " + no.map(function(u) {
+                return decodeURIComponent(String(u).split("/").pop()) + ": Nool cannot show ." + String(u).split(".").pop().toLowerCase() + " files yet"
+            }).join("; "))
+            return urls.filter(function(u) { return no.indexOf(u) < 0 })
+        }
+        function onCanvas(x, y, all) {
+            var urls = shown(all)
+            if (urls.length === 0) return
             var name = decodeURIComponent(String(urls[0]).split("/").pop()).replace(/\.[^.]*$/, ""), at = canvasView.mapFromItem(root, x, y)
             due = urls
             canvasView.newFor(at.x, at.y, name, function(obj) { dropped.into = obj; dropped.atEnd() })
@@ -684,7 +703,9 @@ Rectangle {
             into = ""
             put(end, urls)
         }
-        function take(x, y, urls) {
+        function take(x, y, all) {
+            var urls = shown(all)
+            if (urls.length === 0) return
             var to = place(x, y), on = root.leafAt(to.object)
             if (on && on.plainText() !== "" && root.mayEdit()) {
                 if (to.first) root.splitBlock(to.object, 0)  // the empty one above takes it
@@ -1298,7 +1319,7 @@ Rectangle {
     }
     function deleteBlocks(objects) {
         var op = { do: "close", objs: objects }
-        gesture("delete_blocks", { objects: objects }, op, [])
+        gesture("delete_blocks", { objects: objects, bases: objects.map(function(o) { return root.maps.tookRev[o] || 0 }) }, op, [])
         pageState.make(op)
     }
     function setKinds(kinds) {
@@ -1794,6 +1815,8 @@ Rectangle {
         for (var t = flatLeaves[i += delta]; t; t = flatLeaves[i += delta]) {
             var l = leafOf(t.obj)
             if (l && !l.passed) return focusBlockAt(t.obj, caret)
+            // Out of it for a mistake: there to be mended.
+            if (l && l.told.length > 0) { l.open(); return focusBlockAt(t.obj, caret) }
         }
         return false
     }
@@ -1929,6 +1952,7 @@ Rectangle {
         if (caretBlock()) leaveWriting()
         // Another page starts at its top, not where the last one was read to.
         if (docScroll.contentItem && docScroll.contentItem.contentY !== undefined) docScroll.contentItem.contentY = 0
+        rested.restart()
         if (currentPage !== "") {
             if (wasAt !== "" && wasAt !== currentPage) { Qt.callLater(maybeRestorePage); return }
             if (active) whole.lastPage = currentPage
@@ -2165,6 +2189,7 @@ Rectangle {
     PeoplePanel { id: peoplePanel; view: root }
     ReviewPanel { id: reviewPanel; view: root }
     TrashPanel { id: trashPanel; view: root }
+    KeysPanel { id: keysPanel; view: root }
     AgentsPanel { id: agentsPanel; view: root }
     Finder { id: finder; view: root }
 
@@ -2719,8 +2744,11 @@ Rectangle {
                                 show(text.slice(0, nl))
                                 commit()
                                 var first = root.flatLeaves.length > 0 ? root.flatLeaves[0] : null
-                                if (first && rest.trim() !== "")
-                                    hub.pasteMarkdown(first.obj, 0, rest)
+                                if (!first || rest.trim() === "") return
+                                // As if it was pasted there.
+                                var into = root.leafOf(first.obj)
+                                if (into && into.typeset) { root.focusBlockAt(first.obj, 0); into.paste(rest, false) }
+                                else hub.pasteMarkdown(first.obj, 0, rest)
                                 return
                             }
                             titleDebounce.restart()

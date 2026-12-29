@@ -128,6 +128,8 @@ TestCase {
         var taken = function(n) { return ["a", "a-2", "b.c"].indexOf(n) >= 0 }
         compare(Markup.relabel("#figure([x]) <a>\n\nSee @a. And @ab, #link(<b.c>)[there].", taken), "#figure([x]) <a-3>\n\nSee @a-3. And @ab, #link(<b.c>)[there].")
         compare(Markup.relabel("$ x $ <new>", taken), "$ x $ <new>")
+        taken = function(n) { return ["e-1", "e-2"].indexOf(n) >= 0 }
+        compare(Markup.relabel("$a$ <e-1>\n$b$ <e-2>\nSee @e-1 and @e-2.", taken), "$a$ <e-3>\n$b$ <e-4>\nSee @e-3 and @e-4.")
         var type = function(t) { var c = at(t), e = Markup.dollar(c.t, c.i); return did(c.t, e).substring(0, e.caret) + "|" + did(c.t, e).substring(e.caret) }
         compare(type("a |"), "a $|$")
         compare(type("$|$"), "$ | $")
@@ -274,6 +276,8 @@ TestCase {
         // What is only text to its writer.
         compare(write("for $5 and|$", " "), "for \\$5 and ")
         compare(write("for $1,000.|$", " "), "for \\$1,000. ")
+        compare(write("pay $15 now.|$", " "), "pay \\$15 now. "); compare(write("$5 & tubes|$", " "), "\\$5 & tubes "); compare(write("$30 later,|$", " "), "\\$30 later, ")
+        compare(Markup.money("$2 x$", 4, " "), null); compare(Markup.money("$3 frac$", 7, " "), null)
         compare(Markup.money("$2 pi$", 5, " "), null)
         compare(Markup.money("$5$", 2, " "), null)
         compare(write("takes ~|", "5"), "takes \\~5")

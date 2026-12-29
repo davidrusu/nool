@@ -102,6 +102,8 @@ Panel {
         var out = ""
         for (var i = 0; i < c.parts.length; i++) {
             var p = Object.assign({}, c.parts[i])
+            // The words of a link to a page.
+            p.text = p.text.replace(/#link\("nool:[^"]*"\)(?=\[)/g, "")
             // A numbered item, not something that was added.
             p.text = p.text.replace(i === 0 ? /(^|\n)(\s*)\+ /g : /(\n)(\s*)\+ /g, "$1$2\u2022 ")
             if (p.op === "added")
