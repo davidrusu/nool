@@ -567,7 +567,13 @@ function change(t, a, b, put) {
         return w > 0 && k.from + w <= a && b <= k.to - w && k.to - k.from - 2 * w + says.length > b - a
     })) return { pos: a, removed: b - a, inserted: says, caret: a + says.length }
     var tokens = without(read(t, a), a, b)
-    tokens.forEach(function(k) { if (k.kind === "at") k.raw = put || "" })
+    // Bold that is put in is bold there too, whatever it comes to stand beside.
+    var styled = says.length > 2 && /[*_]/.test(says) && says.indexOf("\n") < 0
+    tokens = [].concat.apply([], tokens.map(function(k) {
+        if (k.kind !== "at") return [k]
+        if (!styled) { k.raw = says; return [k] }
+        return read(says).map(function(s) { s.b = s.b || k.b; s.i = s.i || k.i; return s }).concat([k])
+    }))
     return edit(t, write(tokens))
 }
 // Whether the letter `c` at `p` is no more than that: nothing there minds what is beside it.

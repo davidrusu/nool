@@ -67,6 +67,8 @@ TestCase {
             { tag: "all that is bold", t: "a *«bc»* d", put: "", to: "a  d" },
             { tag: "one bracket of two", t: "See [12«]»", put: "", to: "See \\[12" },
             { tag: "the first of them", t: "See «[»12] ok", put: "", to: "See 12\\] ok" },
+            { tag: "bold put before a letter", t: "some «»word", put: "*big*", to: "some #strong[big]word" },
+            { tag: "bold among words", t: "some «» word", put: "*big*", to: "some *big* word" },
             { tag: "both", t: "a«[12]» b", put: "", to: "a b" },
             { tag: "beside brackets", t: "f[1](x)[2] «b»c", put: "", to: "f[1](x)[2] c" },
             { tag: "in brackets in bold", t: "*a [b«c»] d*", put: "", to: "*a [b] d*" },
