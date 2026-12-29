@@ -350,11 +350,12 @@ Column {
                 objectName: "limit"
                 enabled: time.writing
                 text: defs.made ? defs.made.limit : ""
-                validator: IntValidator { bottom: 1; top: 60 }
+                validator: IntValidator { bottom: 1; top: 999 }
                 color: press.containsMouse || time.writing ? defs.view.th.text : defs.view.th.dimmer
                 selectionColor: defs.view.th.sel; selectedTextColor: defs.view.th.text
                 font.family: "Menlo"; font.pixelSize: 11
                 onAccepted: time.leave()
+                onTextEdited: if (Number(text) > 60) text = "60"
                 onActiveFocusChanged: if (!activeFocus) { time.set(Number(text)); defs.aside = false; defs.leaf.settle() }
                 Keys.onEscapePressed: { text = defs.made.limit; time.leave() }
                 Keys.onPressed: function(event) { event.accepted = defs.view.fields.press(seconds, event) }

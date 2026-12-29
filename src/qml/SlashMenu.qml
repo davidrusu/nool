@@ -26,6 +26,9 @@ Popup {
         { key: "❝",  label: "quote",         hint: "",    text: "#quote(block: true)[Quote]", pick: "Quote" },
         { key: "◐",  label: "picture or data", hint: "",act: "image", also: "image figure file csv json table" },
         { key: "→",  label: "page link",     hint: "",   act: "pagelink", also: "link" },
+        { key: "¹",  label: "footnote",      hint: "",   text: "#footnote[Note]", pick: "Note", inline: true, also: "note reference" },
+        { key: "≡",  label: "contents",      hint: "",   text: "#outline()", also: "table of contents outline toc" },
+        { key: "—",  label: "line",          hint: "",   text: "#line(length: 100%)", also: "rule divider separator" },
     ]
     property string mark: "/"
     property var refs: []
@@ -48,10 +51,13 @@ Popup {
         { key: "◐",  label: "image",         hint: "",   act: "image" },
         { key: "→",  label: "page link",     hint: "",    act: "pagelink", also: "link" },
     ]
+    // First what is called so.
+    function begins(it) { return query !== "" && it.label.toLowerCase().indexOf(query.toLowerCase()) === 0 ? 1 : 0 }
     readonly property var filtered: allItems.filter(function(it) {
         return (it.label + " " + (it.also || "")).toLowerCase().indexOf(query.toLowerCase()) !== -1
-    }).slice(0, mark === "@" ? 9 : 99)
-    onFilteredChanged: { active = 0; if (visible && filtered.length === 0) close() }
+    }).sort(function(a, b) { return begins(b) - begins(a) }).slice(0, mark === "@" ? 9 : 99)
+    onFilteredChanged: { active = 0; if (visible && filtered.length === 0 && !/^[a-z]{1,14}$/i.test(query)) close() }
+    readonly property bool none: filtered.length === 0  // it says so, and only Esc is for it
     padding: 4
     background: Rectangle {
         color: view.th.bg; radius: 8; border.color: view.th.border
@@ -139,7 +145,9 @@ Popup {
         var t = leaf.plainText()
         if (it.line) { leaf.apply(Markup.setLine(t, at, it.line)); return }
         // A thing of its own is on lines of its own.
-        var before = Markup.lineStart(t, at) === at || it.text === "#" ? "" : "\n", after = Markup.lineEnd(t, at) === at || it.text === "#" ? "" : "\n"
+        var before = Markup.lineStart(t, at) === at || it.text === "#" || it.inline ? "" : "\n", after = Markup.lineEnd(t, at) === at || it.text === "#" || it.inline ? "" : "\n"
+        // A note stands right behind the word it is to.
+        if (it.inline && t[at - 1] === " ") { leaf.apply({ pos: at - 1, removed: 1, inserted: it.text, from: at - 1 + it.text.indexOf(it.pick), to: at - 1 + it.text.indexOf(it.pick) + it.pick.length }); return }
         var from = at + before.length + (it.pick ? it.text.indexOf(it.pick) : it.text.length)
         leaf.apply({ pos: at, removed: 0, inserted: before + it.text + after, from: from, to: from + (it.pick || "").length })
         if (it.code) leaf.open()
@@ -156,6 +164,14 @@ Popup {
 
     contentItem: Column {
         spacing: 0
+        Label {
+            visible: slashMenu.none
+            textFormat: Text.PlainText
+            leftPadding: 10; rightPadding: 10; topPadding: 6; bottomPadding: 6
+            text: "nothing called “" + slashMenu.query + "”"
+            color: view.th.dim
+            font.family: view.proseFont; font.pixelSize: 13
+        }
         Repeater {
             model: slashMenu.filtered
             Rectangle {

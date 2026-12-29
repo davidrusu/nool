@@ -49,7 +49,7 @@ Rectangle {
                 objectName: "commentsShut"
                 text: "\u2715"
                 Layout.rightMargin: 6
-                onClicked: view.commentsShut = true
+                onClicked: view.whole.commentsShut = true
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
                 ToolTip.text: "put them away: they are under \u22ef"
@@ -74,6 +74,7 @@ Rectangle {
                 color: view.th.bg
                 border.color: view.threadLit === modelData.tag ? view.th.accent2 : view.th.border
                 clip: true
+                readonly property bool gone: modelData.fragments.length === 0  // the words it is on
                 readonly property bool settled: !!modelData.resolved && !resolving
                 // The words it is about show which they are.
                 HoverHandler { onHoveredChanged: view.threadLit = hovered ? commentCard.modelData.tag : view.threadLit === commentCard.modelData.tag ? "" : view.threadLit }
@@ -114,8 +115,9 @@ Rectangle {
                             id: quoteLabel
                             Layout.fillWidth: true
                             objectName: "commentQuote"
-                            text: commentCard.modelData.fragments.length > 0
-                                  ? commentsRail.brief(commentCard.modelData.fragments[0].quote) : ""
+                            text: commentsRail.brief(commentCard.gone ? commentCard.modelData.was_on || ""
+                                                                      : commentCard.modelData.fragments[0].quote)
+                            font.strikeout: commentCard.gone
                             elide: Text.ElideRight
                             color: view.th.amberText
                             font.family: view.proseFont
@@ -130,6 +132,7 @@ Rectangle {
                             }
                             MouseArea {
                                 anchors.fill: parent
+                                enabled: !commentCard.gone
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     var f = commentCard.modelData.fragments[0]
@@ -162,6 +165,12 @@ Rectangle {
                             ToolTip.delay: 600
                             ToolTip.text: "resolve"
                         }
+                    }
+                    Label {
+                        objectName: "commentGone"
+                        visible: commentCard.gone
+                        text: "this text was removed"
+                        color: view.th.dimmer; font.family: view.proseFont; font.pixelSize: 11
                     }
                     RowLayout {
                         visible: commentCard.settled

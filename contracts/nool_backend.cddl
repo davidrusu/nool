@@ -103,7 +103,8 @@ nool_view.message = {
 nool_view.thread = {
   tag: nool_view.hex,
   thread_obj: nool_view.hex,
-  fragments: [* nool_view.fragment],
+  fragments: [* nool_view.fragment],  ; none once those words are gone from the page
+  was_on: tstr,                       ; then: what they were
   messages: [* nool_view.message],
   resolved: bool,
 }
@@ -644,14 +645,15 @@ nool_view.join_block_response = {} / { failure: nool_view.failure }
 
 ; Where `caret` of version `base` of a block is, when a peer split the block or joined it to
 ; another: with the text it stood after, and so is what was written there since. No `object` when it
-; stays there, or nobody can say. `now` is that version as the hub knows it, to ask again by.
+; stays there, or nobody can say; `rev` is the version of that one it counts in. `now` is the version
+; asked about as the hub knows it, to ask again by.
 nool_view.follow_caret_request = {
   object: nool_view.hex,
   base: uint64,
   caret: uint32,
 }
 nool_view.follow_caret_response =
-  { now: uint64, ? object: nool_view.hex, ? caret: uint32 } /
+  { now: uint64, ? object: nool_view.hex, ? caret: uint32, ? rev: uint64 } /
   { failure: nool_view.failure }
 
 nool_view.delete_block_request = { object: nool_view.hex, seq: uint64 }

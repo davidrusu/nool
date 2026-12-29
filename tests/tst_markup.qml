@@ -178,6 +178,7 @@ TestCase {
     function test_plain_text_for_elsewhere() {
         compare(Markup.bareText("= A *b*\n\nmail jo\\@x.org \\#12, \\$5 \\\n- *it* _is_ `raw_x` $x^2$ #link(\"https://x.org\")[here] <l>"), "A b\n\nmail jo@x.org #12, $5\n- it is raw_x $x^2$ here (https://x.org) ")
         compare(Markup.bareText("#table(\n  columns: 2,\n  table.header([*A*], [B]),\n  [1], [2 \\$],\n)"), "A\tB\n1\t2 $")
+        compare(Markup.bareText("+ a\n+ b\n\n#line(length: 100%)"), "1. a\n2. b\n\n---")
         compare(Markup.bareText("```py\nx = 1\n```"), "x = 1")
         compare(Markup.bareText("so#footnote[a note] [it]"), "so (a note) [it]")
         compare(Markup.bareText("#let x = 5"), "#let x = 5")
@@ -194,6 +195,7 @@ TestCase {
         compare(did(t, Markup.pour(t, p, "x\ty\n1\t#2\n")), "#table(\n  columns: 2,\n  table.header([*x*], [*y*]),\n  [1], [\\#2],\n)")
         var big = did(t, Markup.pour(t, p, "a\tb\tc\n1\t2\t3\n4\t5\t6")), g = Markup.tableAt(big, 0)
         compare([g.wide, g.cells.length, g.cells.map(function(c) { return big.substring(c.from, c.to).replace(/\*/g, "") }).join("")], [3, 9, "abc123456"])
+        verify(big.indexOf("[*c*]") > 0, "headed like the others: " + big)
         compare(Markup.pour("so", 1, "a\tb"), null)
     }
     function test_parts() {

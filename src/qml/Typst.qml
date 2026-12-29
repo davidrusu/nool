@@ -82,7 +82,11 @@ Item {
     }
     // What is told of a block's mistakes: the first, and of names all.
     function tells(leaf) {
-        var all = leaf.made ? leaf.made.mistakes : [], names = missing[leaf.object] || []
+        var all = leaf.made ? leaf.made.mistakes : [], names = missing[leaf.object] || [], text = leaf.textNow
+        // One the block itself means to define is missed for what is wrong before.
+        names = names.filter(function(name) { return text.indexOf("#let " + name) < 0 || all[0].what === "unknown variable: " + name })
+        // A name nobody knows stands there as its word: that it is no number is not worth telling.
+        if (all.some(function(m) { return noName.test(m.what) })) all = all.filter(function(m) { return !/\bcontent\b/.test(m.what) })
         var m = all.filter(function(m) { return !noName.test(m.what) || names.indexOf(m.what.replace(noName, "")) >= 0 })[0]
         m = all.filter(function(m) { return noName.test(m.what) && names.indexOf(m.what.replace(noName, "")) >= 0 })[0] || m
         return !m ? null : names.length > 1 && noName.test(m.what) ? Object.assign({}, m, { what: "unknown variables: " + names.join(", ") }) : m
@@ -290,6 +294,8 @@ Item {
         if (b.waits || !p && wrong.length > 0 && was) {
             var it = Object.assign({ height: 0, picture: null, defs: [], old: false, known: false }, was)
             it.old = it.old || !b.waits
+            // Of what was wrong itself nothing is worth keeping.
+            if (!b.waits && it.flawed) { it.picture = null; it.height = 0 }
             it.mistakes = wrong  // none yet, while it waits
             it.broken = it.broken || wrong.length > 0
             it.running = b.waits && b.doing !== undefined && b.took >= brief
@@ -307,6 +313,7 @@ Item {
             picture: p ? urls[p.name] || (urls[p.name] = picture(p)) : null,
             defs: view.plainList(b.defs),
             mistakes: wrong,
+            flawed: wrong.length > 0,  // when it was drawn
             broken: wrong.length > 0,  // or it was, and is not made again yet
             limit: b.limit, took: b.took / 1000, waits: false, running: false, doing: "", known: true,
         }

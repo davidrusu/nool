@@ -206,7 +206,8 @@ Item {
                          .map(function(p) { return p.obj })
             // A page keeps a block.
             if (gone.length === page.leaves().filter(function(l) { return every || !l.hidden }).length) caret = { obj: page.openBlock(b.obj), pos: 0 }
-            else if (stay && a.whole && b.whole && a.leaf.typeset) caret = { obj: page.openBlock(b.obj), pos: 0 }
+            // Paragraphs leave one, for what comes in their place.
+            else if (a.whole && b.whole && a.leaf.typeset && (stay || a.leaf.isText || b.leaf.isText)) caret = { obj: page.openBlock(b.obj), pos: 0 }
             else if (!a.whole) caret = { obj: a.obj, pos: a.from }
             else if (!b.whole) caret = { obj: b.obj, pos: 0 }
             else {
@@ -223,14 +224,20 @@ Item {
         })
         return caret
     }
-    // `t` in its place.
-    function typeOver(t) {
+    // `t` in its place; `own`: that is Typst.
+    function typeOver(t, own) {
+        var first = parts()[0]
+        if (!first || own || !first.leaf.typeset || !Markup.foreign(t)) { replace(t); return }
+        // Asked for before anything goes, so that it is one step to undo.
+        page.hub.call("as_typst", { text: t, formula: false }, function(r) { replace(Array.prototype.join.call(r.blocks, "\n\n") || t) }, function() { replace(t) })
+    }
+    function replace(t) {
         page.together(function() {
             var c = remove(), leaf = c ? page.leafOf(c.obj) : null
             if (!leaf) return
             if (leaf.isFigure) { c = { obj: page.openBlock(c.obj), pos: 0 }; leaf = page.leafOf(c.obj) }
             var pos = Math.min(c.pos, leaf.plainText().length)
-            if (leaf.typeset) { page.focusBlockAt(c.obj, pos); leaf.paste(t) }
+            if (leaf.typeset) { page.focusBlockAt(c.obj, pos); leaf.pasteText(t) }
             else if (t.indexOf("\n") >= 0 && !leaf.isCodePanel) page.pasteAt(c.obj, pos, t)
             else { leaf.edit({ pos: pos, removed: 0, inserted: t }); page.focusBlockAt(c.obj, pos + t.length) }
         })
@@ -321,8 +328,11 @@ Item {
         if (event.matches(StandardKey.Copy)) { copy(); return true }
         if (em === "copyRegion") { copy(); collapseToHead(); return true }
         if (event.matches(StandardKey.Cut) || em === "killRegion") { cut(); return true }
-        if (event.matches(StandardKey.Paste)) return false
-        if (em === "yank") { keys.paste(); return true }
+        if (event.matches(StandardKey.Paste) || em === "yank") {
+            var t = page.fromClipboard(true)
+            if (t !== "") typeOver(t, t !== page.fromClipboard() || t === page.kills[0])
+            return true
+        }
         if (event.key === Qt.Key_Escape || em === "cancel") { collapseToHead(); return true }
         if (em === "exchange") { var a = anchor; anchor = head; head = a; reveal(); return true }
         if (em === "newline" || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {

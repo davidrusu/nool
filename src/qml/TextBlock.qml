@@ -261,7 +261,10 @@ FocusScope {
         var t = plainText()
         if (typeset && !view.pageReadOnly && /^```[^`]*$/.test(t)) edit({ pos: t.length, removed: 0, inserted: /\n$/.test(t) ? "```" : "\n```" })
     }
-    onWrittenChanged: if (!written && isSource) { fence(); showResult(); opened = false; Qt.callLater(view.typst.leave) }
+    onWrittenChanged: if (!written && isSource) { fence(); showResult(); leaving = view.pressing; if (!leaving) opened = false; Qt.callLater(view.typst.leave) } else leaving = false
+    // Left by the mouse: what is pressed stays under it until that is done, a double click too.
+    property bool leaving: false
+    Timer { interval: 400; running: leafRoot.leaving && !view.pressing; onTriggered: { leafRoot.leaving = false; leafRoot.opened = false } }
     // On the page, or to be.
     readonly property bool shows: !!face || bare || !made || !made.known || Markup.speaks(textNow)
     // Of what has been written nothing is on the page, and that is no letter still on its way.
@@ -297,7 +300,7 @@ FocusScope {
     function shut() {
         opened = false
         // There is nothing to stay on.
-        if (!shows) view.leaveWriting()
+        if (!shows) { if (!view.focusNeighbor(object, 1, 0) && !view.focusNeighbor(object, -1, -1)) view.leaveWriting() }
         else blockEditor.cursorPosition = typstFace.settle(blockEditor.cursorPosition, 1)
     }
     readonly property bool onButtons: sideButtons.hovered
@@ -332,7 +335,7 @@ FocusScope {
             defined = kept.length > 0 ? kept.concat(made.defs) : made.defs
         }
         var now = { picture: face, height: made ? made.height : 0 }
-        if (!faceOnly && written && made && (made.waits || made.mistakes.length > 0 || typing.running && !face !== !result.picture)) return
+        if (!faceOnly && written && made && !(made.flawed && !face) && (made.waits || made.mistakes.length > 0 || typing.running && !face !== !result.picture)) return
         if (now.picture !== result.picture || now.height !== result.height) result = now
     }
     onMadeChanged: showResult()
@@ -568,6 +571,12 @@ FocusScope {
         blockEditor.forceActiveFocus()
         linkOver(a, b, "nool:" + page, a < b ? t.substring(a, b) : title.replace(/[\\\]\[#$*_`<>@~]/g, "\\$&"))
     }
+    // To the address that was copied, or to a page that is asked for.
+    function linkChosen() {
+        var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, to = view.fromClipboard().trim()
+        if (/^(https?:\/\/|mailto:)[^\s"\\]+$/.test(to) && a < b && view.mayEdit()) linkOver(a, b, to, plainText().substring(a, b))
+        else view.finder.ask(toLink())
+    }
     function toLink() {
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd
         return a < b && !view.pageReadOnly ? view.hub.based({ object: object, pos: a, end: b }) : null
@@ -669,7 +678,7 @@ FocusScope {
         }
         t = t.replace(/\r\n?/g, "\n").replace(on ? /\s+$/ : /^\n+|\s+$/g, function(s) { return s.indexOf("\n") >= 0 ? "" : s })
         // An address ends where the word begins that it is put before.
-        if (/^https?:\/\/\S+$/.test(t) && /[^\s\])]/.test(now[blockEditor.selectionEnd] || " ")) t += " "
+        if (blockEditor.selectionStart === blockEditor.selectionEnd && /^https?:\/\/\S+$/.test(t) && /[^\s\])]/.test(now[blockEditor.selectionEnd] || " ")) t += " "
         var a = blockEditor.selectionStart, b = blockEditor.selectionEnd, parts = Markup.parts(t)
         if (a < b && /^(https?:\/\/|mailto:)[^\s"\\]+$/.test(t) && plainText().substring(a, b).indexOf("\n") < 0) { linkOver(a, b, t, plainText().substring(a, b)); return }
         if (parts.length === 0 || Markup.inside(plainText(), a)) { cut(a, b, t); return }
@@ -696,6 +705,8 @@ FocusScope {
             a = b
         }
         if (a === b) a = b = Markup.pastLink(t, a)
+        // A note is done, and what it is to goes on.
+        if (a === b && t[a] === "]" && /#footnote\[[^\[\]]*$/.test(t.substring(0, a))) { moveTo(a + 1); return }
         // In a line there is no other line to a formula.
         var f = a === b ? Markup.formulaAt(t, a, a) : null
         if (f && !soft && !Markup.isDisplay(t.substring(f.from, f.to))) { moveTo(f.to); return }
@@ -765,7 +776,10 @@ FocusScope {
             // What is drawn as nothing, or as the bullet of an item to come.
             if (q < 0 && p > 0 && (p > typstFace.edge(true) || Markup.bare(t))) { edit({ pos: p - 1, removed: 1, inserted: "" }); return }
         }
-        if (q >= 0) cut(Math.min(p, q), Math.max(p, q))
+        // A table or a figure is much for one key: the first shows what the next takes.
+        var whole = !word && Markup.callAt(t, p + dir, p + dir)
+        if (whole && p === (dir < 0 ? whole.to : whole.from) && /^#(table|figure|grid|image)\b/.test(whole.raw)) pick(whole.from, whole.to)
+        else if (q >= 0) cut(Math.min(p, q), Math.max(p, q))
         else if (dir < 0) view.joinBlock(object)
         else { var below = textBelow(); if (below !== "") view.joinBlock(below) }
     }
@@ -886,6 +900,12 @@ FocusScope {
         if (c === "" || c < " " || c === "\u007f") return false
         if (view.pageReadOnly) { view.sayReadOnly(); return true }
         view.emacsLast = ""
+        // Between the cells of a table nothing is written: after an undo the caret may be there.
+        if (a === b && !opened && Markup.tableAt(t, p) && Markup.cellAt(t, p, p) && Markup.cellAt(t, p, p).code && typstFace.settle(p, -1) !== p) {
+            p = a = b = typstFace.settle(p, -1)
+            moveTo(p)
+        }
+        if (a === b && Markup.inBold(t, p) !== p) p = a = b = ed.cursorPosition = Markup.inBold(t, p)
         if (a === b && Markup.pastLink(t, p) !== p) {
             stepping = true
             p = a = b = ed.cursorPosition = Markup.pastLink(t, p)
@@ -897,6 +917,14 @@ FocusScope {
             return true
         }
         if (c === "$") return apply(Markup.dollar(t, p))
+        // After a word it may have been a function after all.
+        var call = a === b && (c === "[" || c === "(") && /\\#(footnote|link|super|sub|h|cite|highlight|text|emph|strong|underline|strike)$/.exec(t.substring(0, p))
+        if (call) {
+            var says = call[0].substring(1) + (c === "[" ? "[]" : "()")
+            return apply({ pos: call.index, removed: call[0].length, inserted: says, caret: call.index + says.length - 1 })
+        }
+        // Its end is there already.
+        if (a === b && c === "]" && t[p] === "]" && /#[\w.-]+(\([^()]*\))?\[[^\[\]]*$/.test(t.substring(0, p))) { moveTo(p + 1); return true }
         // Code is written as code.
         if (c === "#" && !f && Markup.isWord(t[p - 1])) return apply(Markup.change(t, p, p, "\\#"))
         if (c === "#" && !f) {
@@ -973,7 +1001,9 @@ FocusScope {
     function lineEdge(pos, end) {
         var r = ground.positionToRectangle(pos), cell = faceOnly ? Markup.cellAt(textNow, pos, pos) : null
         if (cell && !cell.code) return Math.max(cell.from, Math.min(cell.to, ground.positionAt(end ? r.x + 1e5 : r.x - 1e5, r.y + r.height / 2)))
-        return ground.positionAt(end ? ground.width : 0, r.y + r.height / 2)
+        // A full stop may hang over the end.
+        var to = ground.positionAt(end ? ground.width + 50 : 0, r.y + r.height / 2), box = faceOnly && !end ? Markup.lineMark(textNow, to) : null
+        return box && box.box && to < box.to && pos > to ? Math.min(pos, box.to) : to
     }
     // As if it were pressed here.
     function press(event) { return inPlace && keyInPlace(event) || emacs(event) }
@@ -1500,11 +1530,11 @@ FocusScope {
         && view.hoverDrop.origin === origin
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "top"
-        anchors.top: parent.top; width: parent.width; height: 2; color: view.th.green
+        anchors.top: parent.top; anchors.topMargin: -5; width: parent.width; height: 2; color: view.th.green
     }
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "bottom"
-        anchors.bottom: parent.bottom; width: parent.width; height: 2; color: view.th.green
+        anchors.bottom: parent.bottom; anchors.bottomMargin: -5; width: parent.width; height: 2; color: view.th.green
     }
     Rectangle {
         visible: leafRoot.dropHovered && view.hoverDrop.edge === "left"
@@ -2000,6 +2030,7 @@ FocusScope {
 
                     Keys.onEnterPressed: function(event) { Keys.returnPressed(event) }  // the keypad's
                     Keys.onReturnPressed: function(event) {
+                        if (view.slashMenu.visible && view.slashMenu.none) view.slashMenu.close()
                         if (view.slashMenu.visible && view.slashMenu.target === leafRoot) {
                             event.accepted = true
                             view.slashMenu.runActive()
@@ -2053,6 +2084,10 @@ FocusScope {
                         }, selectionStart !== selectionEnd)
                     }
                     Keys.onPressed: function(event) {
+                        if (view.waits(event)) {
+                            event.accepted = true
+                            return
+                        }
                         if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
                             event.accepted = true
                             view.undo(event.matches(StandardKey.Redo))
@@ -2069,6 +2104,7 @@ FocusScope {
                             view.picked.all()
                             return
                         }
+                        if (view.slashMenu.visible && view.slashMenu.none && event.key !== Qt.Key_Escape && event.text < " ") view.slashMenu.close()
                         if (view.slashMenu.visible && view.slashMenu.target === leafRoot) {
                             var ctl = view.emacsKeys && event.modifiers === Qt.MetaModifier
                             if (event.key === Qt.Key_Down || (ctl && event.key === Qt.Key_N)) {
@@ -2282,7 +2318,14 @@ FocusScope {
                             else if (presses === 2 && thing) leafRoot.open(thing.from, thing.to)
                             else if (thing && presses === 1 && !(mouse.modifiers & Qt.ShiftModifier)) leafRoot.pick(thing.from, thing.to)
                             else if (presses === 2) leafRoot.pick(Math.max(typstFace.first, Emacs.wordLeft(leafRoot.textNow, Math.min(leafRoot.textNow.length, pos + 1))), Emacs.wordRight(leafRoot.textNow, pos))
-                            else if (presses === 3) leafRoot.pick(typstFace.first, typstFace.last)
+                            else if (presses === 3) {
+                                var cell = Markup.cellAt(leafRoot.textNow, pos, pos)
+                                if (cell && !cell.code) {
+                                    var bold = Markup.inBold(leafRoot.textNow, cell.to) < cell.to ? 1 : 0
+                                    leafRoot.pick(cell.from + bold, cell.to - bold)
+                                }
+                                else leafRoot.pick(typstFace.first, typstFace.last)
+                            }
                             else leafRoot.pick(anchor, pos)
                         }
                         onPositionChanged: function(mouse) {
@@ -2523,7 +2566,7 @@ FocusScope {
                                 { t: "I",  kind: "italic" },
                                 { t: "</>", kind: "code" },
                                 { t: "∑",  kind: "math" },
-                            ]
+                            ].concat(leafRoot.typeset ? [{ t: "link", kind: "link", wide: 38 }] : [])
                             delegate: Rectangle {
                                 required property var modelData
                                 width: modelData.wide || 28; height: 26; radius: 6
@@ -2546,6 +2589,7 @@ FocusScope {
                                     onClicked: {
                                         var k = parent.modelData.kind
                                         if (leafRoot.chosenPicture) leafRoot.shapePicture(k)
+                                        else if (k === "link") leafRoot.linkChosen()
                                         else leafRoot.toggleMark(k)
                                     }
                                 }

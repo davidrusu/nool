@@ -16,7 +16,12 @@ Parts.NoolMenu {
         property string what
         property bool out: false
         view: menu.view
-        onTriggered: if (menu.view.mayEdit()) menu.leaf.apply(Markup.reshape(menu.leaf.plainText(), menu.at, what, out))
+        onTriggered: {
+            if (!menu.view.mayEdit()) return
+            var e = Markup.reshape(menu.leaf.plainText(), menu.at, what, out)
+            menu.leaf.apply(e)
+            if (e) menu.view.focusBlockAt(menu.leaf.object, e.caret)
+        }
     }
     Does { text: "add a row below"; what: "row" }
     Does { text: "add a column after"; what: "column" }

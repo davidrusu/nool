@@ -308,6 +308,12 @@ function pastLink(t, p) {
     while (deep > 0 && --n >= 0) deep += all[n].kind === "]" ? 1 : all[n].kind === "[" ? -1 : 0
     return n >= 0 && /^#link\(/.test(all[n].raw) && all[n].to < p ? to : p
 }
+// What is written at the end of a cell that is all bold, as a header's, is bold too.
+function inBold(t, p) {
+    if (t[p - 1] !== "*") return p
+    var c = cellAt(t, p, p), own = c && !c.code ? t.substring(c.from, c.to) : ""
+    return c && p === c.to && /^\*[^*]+\*$/.test(own) ? p - 1 : p
+}
 // What `f` does to it, done to all of `t`.
 function inCell(t, c, f) {
     var e = f(t.substring(c.from, c.to))
@@ -444,11 +450,11 @@ function lineStart(t, p) { return p <= 0 ? 0 : t.lastIndexOf("\n", p - 1) + 1 }
 function lineEnd(t, p) { var i = t.indexOf("\n", p); return i < 0 ? t.length : i }
 // What the line at `p` starts with, that makes it a heading or an item: { from, to, mark, box, indent }, `box`: of what is to be done.
 function lineMark(t, p) {
-    var s = lineStart(t, p), m = /^([ \t]*)(=+[ \t]+|(?:[-+]|\d{1,3}\.)[ \t]+(?:([☐☑])(?:[ \t]+|$))?)/.exec(t.substring(s, lineEnd(t, p)))
-    return m ? { from: s + m[1].length, to: s + m[0].length, mark: m[3] ? m[2].replace(/\s*[☐☑]\s*$/, "") : m[2].trim(), box: m[3] || "", indent: m[1] } : null
+    var s = lineStart(t, p), m = /^([ \t]*)(=+[ \t]+|(?:[-+]|\d{1,3}\.)[ \t]+(?:([☐☑]+)(?:[ \t]+|$))?)/.exec(t.substring(s, lineEnd(t, p)))
+    return m ? { from: s + m[1].length, to: s + m[0].length, mark: m[3] ? m[2].replace(/\s*[☐☑]+\s*$/, "") : m[2].trim(), box: m[3] || "", indent: m[1] } : null
 }
 // Nothing to see yet: no text, or only the start of a heading or a list.
-function bare(t) { return t.trim().length < 20 && /^\s*(=+|-|\+|\d{1,3}\.)?\s*$/.test(t) }
+function bare(t) { return t.trim().length < 20 && /^\s*(=+|-|\+|\/|\d{1,3}\.)?\s*$/.test(t) }
 // Whether text put behind it would be behind what code makes. (A formula is part of the text.)
 function endsInCode(t) { var k = seen(t).slice(-1)[0]; return !!k && (k.kind === "line" || k.kind === "]" || k.kind === "code" && k.raw[0] === "#") }
 // Whether the block ends, or begins, with what is on lines of its own: a table, a picture, lines of code.
@@ -578,7 +584,8 @@ function setLine(t, p, mark) {
 // The box at `p` ticked, or not any more; null if there is none.
 function ticked(t, p) {
     var m = lineMark(t, p), i = m && m.box ? t.indexOf(m.box, m.from) : -1
-    return i >= 0 && (p === i || p === i + 1) ? { pos: i, removed: 1, inserted: m.box === "☐" ? "☑" : "☐" } : null
+    // Two who tick it at once may leave two: they become one again.
+    return i >= 0 && p >= i && p <= i + m.box.length ? { pos: i, removed: m.box.length, inserted: m.box === "☐" ? "☑" : "☐" } : null
 }
 function indent(t, p, by) {
     var m = lineMark(t, p), s = lineStart(t, p)
@@ -862,11 +869,11 @@ function pour(t, p, text) {
     while (g && g.wide < wide) grow(g.cells[g.wide - 1], "column")
     while (g && g.cells.length / g.wide < row + rows.length) grow(g.cells[g.cells.length - 1], "row")
     if (!g) return null
-    var caret = 0
+    var caret = 0, bold = function(c) { return /^\*[^*]*\*$/.test(now.substring(c.from, c.to)) }
     for (var i = rows.length - 1; i >= 0; i--) for (var j = rows[i].length - 1; j >= 0; j--) {
         var c = g.cells[(row + i) * g.wide + col + j], put = literal(rows[i][j].trim())
-        // What is all bold stays so.
-        if (put !== "" && /^\*[^*]*\*$/.test(now.substring(c.from, c.to))) put = "*" + put + "*"
+        // What is all bold stays so, and a new column is headed like the first.
+        if (put !== "" && (bold(c) || row + i === 0 && bold(g.cells[0]))) put = "*" + put + "*"
         now = now.substring(0, c.from) + put + now.substring(c.to)
         caret = caret === 0 ? c.from + put.length : caret + put.length - (c.to - c.from)
     }

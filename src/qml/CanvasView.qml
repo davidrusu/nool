@@ -3435,14 +3435,22 @@ Item {
         // How often its pictures are halved: far off, and out of view, they are kept no larger than
         // they show. A large space has hundreds, of 3 MB each, and as much again to draw them.
         readonly property int halved: !c.seen ? 4 : Math.max(0, Math.min(4, Math.floor(Math.log2(cv.faces.dots / (sheet.by * c.px * Screen.devicePixelRatio)))))
-        property real title: 0
+        property real room: 0
+        property bool oneNear: false  // the smaller title of a card close up is on one line, and leaves no hole
+        property real line: 0
+        readonly property real title: c.lod === "near" && oneNear ? line : room
         readonly property string named: c.p.title
         // The title's, as on the page.
         readonly property string family: c.page ? cv.faces.view.typst.face(c.page.font) : cv.proseFont
         onNamedChanged: measure()
         onFamilyChanged: measure()
         Component.onCompleted: measure()
-        function measure() { title = cv.heightOf(named, cv.cardW - 2 * cv.faceX, 38, 650, 2, 1, family) }
+        function measure() {
+            var wide = cv.cardW - 2 * cv.faceX
+            room = cv.heightOf(named, wide, 38, 650, 2, 1, family)
+            line = cv.heightOf("X", wide, 38, 650, 2, 1, family)
+            oneNear = cv.heightOf(named, wide, 28, 650, 2, 1, family) < line
+        }
         FaceTitle { id: setTitle; c: setPage.c; family: setPage.family; height: c.lod === "dot" ? 4 * c.nameSize : setPage.title }
         Item {
             id: sheet

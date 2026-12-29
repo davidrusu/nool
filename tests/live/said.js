@@ -53,6 +53,6 @@ var is = {
     "refs: ref 2": [["= The first part <the-first-part>","$ e = m c^2 $ <eq-1>","See @the-first-part and @eq-1."],"2:30","000"],
     "menu: money": [["Costs \\$5 and more, or $x$ of \\$10. No"],"0:38","0"],
     "menu: table": [["Costs \\$5 and more, or $x$ of \\$10. No","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)"],"1:29","00"],
-    "menu: a menu after a table": [["Costs \\$5 and more, or $x$ of \\$10. No","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)","/"],"2:1","001"],
+    "menu: a menu after a table": [["Costs \\$5 and more, or $x$ of \\$10. No","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)","/"],"2:1","000"],
     "menu: and not": [["Costs \\$5 and more, or $x$ of \\$10. No","#table(\n  columns: 3,\n  [*One*], [*Two*], [*Three*],\n  [a], [b], [c],\n)",""],"2:0","000"],
 }

@@ -1317,6 +1317,7 @@ public:
             if (ok->focus) {
                 out.object = hex(ok->focus->block);
                 out.caret = ok->focus->caret;
+                out.rev = ok->rev;
             }
             return true;
         });
@@ -2064,6 +2065,7 @@ public:
         return block_gesture<ui::Add_comment_response>(r.object, [&](HubClient& c, const Id& b, Err& e) {
             hw::Kb_add_comment_request q;
             q.space = space_;
+            q.page = *page_;
             q.block = b;
             q.start = r.start;
             q.end = r.end;
@@ -2511,7 +2513,7 @@ private:
 
     // The first one that is there to be read.
     void open_first_page_locked(HubClient& c) {
-        const auto first = std::find_if(hub_pages_.begin(), hub_pages_.end(), [](const auto& p) { return p.kind != "formatting"; });
+        const auto first = std::find_if(hub_pages_.begin(), hub_pages_.end(), [](const auto& p) { return p.kind != "formatting" && p.kind != "board"; });
         if (first != hub_pages_.end()) open_page_locked(c, first->obj);
     }
 
@@ -2806,6 +2808,7 @@ private:
                 u.tag = hex(t.tag);
                 u.thread_obj = hex(t.thread_obj);
                 u.resolved = t.resolved;
+                u.was_on = t.was_on.value_or("");
                 for (const auto& m : t.messages) {
                     ui::Message um;
                     um.author = m.author;
