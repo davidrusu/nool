@@ -849,8 +849,8 @@ Item {
         // Where a line is wrapped, the end of one and the start of the next are drawn apart, and are one place.
         function test_the_end_of_a_wrapped_line() {
             backend.pageKind = "typst"
-            reset([top.leaf("a1", "one two")])
-            var l = v().leafOf(top.oid("a1")), face = top.findBy(l, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
+            reset([top.leaf("w1", "one two")])
+            var l = v().leafOf(top.oid("w1")), face = top.findBy(l, function(it) { return it.lineBeside !== undefined && it.boxes !== undefined })
             tryVerify(function() { return l.face && face.lines.length > 0 })
             function line(y, from, to) { var s = []; for (var i = from; i <= to; i++) s.push({ at: i, x: Math.min(3, i - from) * 6 }); return { y: y, h: 12, stops: s } }
             face.picture = Object.assign({}, face.picture, { lines: [line(0, 0, 4), line(20, 4, 7)] })
