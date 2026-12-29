@@ -799,7 +799,7 @@ FocusScope {
         if (a === b && (t[a] === "]" && /#footnote\[[^\[\]]*$/.test(t.substring(0, a)) || Markup.endsIndex(t, a))) { moveTo(a + 1); return }
         // In a line there is no other line to a formula.
         var f = a === b ? Markup.formulaAt(t, a, a) : null
-        var raw = f ? t.substring(f.from, f.to) : "", next = f && !soft && /(^|[^\\])(\\\\)*\\ ?$/.test(t.substring(f.from, a)), over = f && !soft && !next && /^\$\s+\S/.test(raw) && !Markup.isDisplay(raw)
+        var raw = f ? t.substring(f.from, f.to) : "", next = f && /(^|[^\\])(\\\\)*\\ ?$/.test(t.substring(f.from, a)), over = f && !soft && !next && /^\$\s+\S/.test(raw) && !Markup.isDisplay(raw)
         if (f && !soft && !next && !over && !Markup.isDisplay(raw)) { moveTo(f.to); return }
         if (!view.mayEdit()) return
         // Behind a backslash is its next line.
